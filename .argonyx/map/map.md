@@ -1,0 +1,61 @@
+# Map: Argonyx on Node/TypeScript and the Pi SDK
+
+## Destination
+
+An ordered set of buildable specs in `.argonyx/spec/`. The MVP specs come first. Stage 3 and Stage 4 specs are charted only after the MVP runs, so the MVP can be used to build them. Each spec is buildable by a mid-tier agent with no open decisions. Each spec is mirrored by a GitHub issue in the problem space (problem, context, scope, binding constraints, and acceptance criteria in the Kairon-derived structure; the design lives in the spec file), tagged with an `epic:` label and grouped on one GitHub Projects board per epic (MVP, Stage 3, Stage 4).
+
+## Notes
+
+Domain: a workflow harness with a rich TUI, built on the Pi SDK. Stages 3 and 4 in `docs/maturity-model/` are the north star and binding. Stage 5 is aspirational only.
+
+Ordering principle: get something working (monitor GitHub, create issues, build issues into PRs), then get it right (all Stage 3, then all Stage 4). Decided with the owner: the Stage 3 and Stage 4 fog is held until the MVP is running, and the MVP then helps build the Stage 3 and 4 PRs. The MVP must not preclude them: the schema and definition format already carry the fields they need. The rich TUI comes after Stage 3. Stage work outranks UI polish.
+
+Settled at charting:
+
+- Application shape: standalone Node/TS app embedding Pi through its SDK, drawing its own TUI with Pi's TUI components.
+- Pi is the only runtime abstraction. Pi providers are the extension point; there is no Argonyx Harness interface. CLI-backed providers (for example the claude-cli extension) remain non-certifying per the Stage 5 ruling in `docs/maturity-model/README.md`.
+- Kairon (`github.com/jbrinkman/kairon`) is a read-only reference. Nothing is ported line by line and Kairon is not used to build Argonyx. It depends on Kiro, which is not a long-term tool for this project.
+- Rich logging goes to SQLite from day one (may move to a more robust database later). Where a provider reports no token or cost data, Argonyx always records an estimate, flags it as an estimate, and documents the estimation methodology.
+- The map is local (`.argonyx/map/`), committed. GitHub holds only the public problem-space record and Projects boards.
+- The old specs are archived in `.argonyx/spec/archive/`. New specs restart at `vibe-01`.
+
+Ticket files live in `tickets/`. Types: `research` (AFK), `grilling` (HITL), `prototype` (HITL), `task`. A ticket is on the frontier when its status is `open`, it has no claim, and every ticket in `Blocked by` is `closed`.
+
+## Decisions so far
+
+<!-- one line per closed ticket: [title](tickets/file.md): gist -->
+
+- [Pi SDK capability check](tickets/pi-sdk-capability-check.md): the SDK supports embedding, tool restriction, extensions and providers, and standalone pi-tui; Pi records per-message tokens and cost with a provider-reported flag; parallel in-process sessions are unverified.
+- [Observability and audit schema (SQLite)](tickets/observability-and-audit-schema.md): run, step, LLM call hierarchy in `node:sqlite`; transcript and payloads in the DB; every cost flagged billed, notional, or estimated with a documented method; insert-only tables; per-run `project_id`; DB never committed. Amended for provider-based runs: `paused` and terminal `interrupted` states, one active run per issue, intent rows for external writes, resume and reject events with actor, and definition provenance and eval status on each run.
+- [Project model](tickets/project-model.md): standalone multi-project app from day one; project is a repo with a generated `project_id`; private config repo holds the shared library and settings, with local paths kept outside it; one global SQLite DB; work in worktrees under `<repo>/.argonyx/worktrees`; definitions read from the run's worktree; no credentials stored by default (the `gh` provider delegates auth to `gh`; unauthenticated providers preferred), with issue-source and code-host blocks per project; evals live with each definition and pass status follows a content hash; nothing blocks runs in the MVP.
+- [Kairon concepts to carry](tickets/kairon-concepts-to-carry.md): findings are inputs for discussion, not decisions. Worth considering: static prompt audit, deterministic-first evals with a fail-closed judge, pure between-step guards, a two-tier failure contract, fresh `gh` reads before spawn. Gaps to design fresh: workflow success rate, tested punch-out bypass, adversarial review, production per-step cost. Nine open questions handed to other tickets.
+- [What survives from archived vibe-01](tickets/what-survives-from-archived-vibe-01.md): Harness interface, adapter matrix, Go MCP server, and credential references dropped. Surviving: profile as a tier-to-model map over Pi models, tiers with explicit override, no model restrictions, explicit per-agent tool allowlists, small validated result envelopes, sequential steps per run. The delegate-only orchestrator also survived here but was later dropped: the engine runs the workflow deterministically with engine-run guards, enforced transitions, and engine-decided completion (see Workflow and agent definition format). Pi concurrency is verified for in-process sessions (see Argonyx subagent capability).
+- [Workflow and agent definition format](tickets/workflow-and-agent-definition-format.md): definitions are Markdown or YAML data in directories with evals beside them, hashed two ways (`content_hash` for audit identity, `status_hash` for change detection). No LLM orchestrator: the engine runs an ordered workflow (`if`, bounded `loop`, `punch_out`, `plan`, `execute_plan`) deterministically, driven by an architect-authored plan over an expandable agent catalog. Plans carry no commands; each project defines its own gates in settings read from the default branch. Guards are built-in, command, or agent; custom modules from outside Argonyx are a future addition. Amended for provider-based tracker writes: plans may carry validated `follow_ups` created unadmitted, punch-outs resume by removing the `needs-human` marker, routing is ordered first-match, and a lost run is re-admitted as a new run.
+- [Node/TS stack and repo layout](tickets/node-ts-stack-and-repo-layout.md): Node 26 base (subagents package keeps Pi's 22.19 floor), pnpm workspace with `packages/argonyx` and `packages/subagents`, strict ESM TypeScript, Vitest, Biome, pino, Husky plus CI-enforced Conventional Commits, GitHub Actions matrix, run from a clone. Definitions resolve from project, user library, and a built-in library shipped with the version; `argonyx update` stops on a running instance and does pull, install, build; settings stay additive. AGENTS.md replacement drafted for review.
+- [GitHub integration shape](tickets/github-integration-shape.md): GitHub is the first implementation of two provider interfaces, `IssueSource` and `CodeHost`, speaking abstract markers; the file-based local provider is the second planned implementation, Jira a later stress test; no credentials by default. One trigger label plus running, needs-human, failed, and done modifiers, projected from SQLite state. Polling only. The planner writes only through audited engine actions (comments, unadmitted follow-ups). Human approve is removing `needs-human`, reject is removing the trigger. One active run per issue, recovery and resume and new run defined separately, idempotent writes through intent rows, ordered first-match routing.
+- [Argonyx subagent capability](tickets/argonyx-subagent-capability.md): `packages/subagents` is built from scratch on the Pi SDK, in-process, with no code copied from pi-subagents or Pi's example. Isolation from the machine's Pi setup is verified by running (a fixed locked loader, exact tool allowlists, only the worktree's AGENTS.md). Concurrent sessions and per-session abort work. API is one `runAgent(spec, hooks, signal)` with injected hooks and a `submit_result` tool for the validated envelope. No mid-run crash recovery: a lost run is closed `interrupted`, its worktree discarded, and re-admitted as a new run, capped at 3 consecutive interruptions.
+- [Issue mirroring convention and Projects board layout](tickets/issue-mirroring-and-projects-layout.md): mirroring is `gh`-specific repo process. `issue-<alias>-<n>-<slug>` specs come from an issue; `vibe-<alias>-<nn>-<slug>` specs come from any other process, with the issue created afterward. A spec points to its issue, never the reverse (vibe issues are the one exception). Issues follow the Kairon-derived problem-space structure, with binding client constraints allowed, and a strict `Dependencies:` line that admission honors with per-issue backoff. Epics are `epic:<name>` labels, one board per epic with label auto-add; no sub-issues.
+- [MVP scope and spec breakdown](tickets/mvp-scope-and-spec-breakdown.md): the MVP is sixteen `vibe-arg-<nn>` specs in dependency order (scaffolding, subagents runner, observability store, definitions, provider interfaces, file provider, `gh` provider, settings and registry, engine core, guards and gates, plan step, execute plan, run lifecycle, watcher and admission, delivery actions, built-in library). Self-hosting starts after the last one; the first fifteen are built by hand. Node floor 24 (pin 26). Spikes sit in the first task of the spec that needs them, each with a written fallback. The built-in library is four agents and one workflow with no evals. Each spec names the stage criteria it advances; the MVP leaves evals, adversarial review, tested bypass, and the trended end-to-end number to the held Stage 3 and 4 work.
+
+## Not yet specified
+
+Held until the MVP runs (decided with the owner; the MVP is used to build these):
+
+- Stage 3 eval framework design (structure audit, load-bearing mapping, judge, thresholds). Hangs on the Node/TS stack. The Kairon concepts and the definition format are settled.
+- Stage 3 evidence workflow: documented iterations, EDD red/green/refactor, anti-fabrication verification.
+- Stage 4 guardrails: adversarial review agents, hooks, sentinel files, positioned between steps.
+- Stage 4 punch-outs and actively tested bypass attempts, including separating "fail workflow" from "punch to human".
+- How the end-to-end success rate is measured and trended.
+- The rich TUI: views, navigation, how it reads the observability store.
+
+Next work for the MVP (no decision left open):
+
+- Write the sixteen specs from the closed tickets, mirror each as an issue, and commit `.argonyx/`.
+- Manual setup once specs exist: the `epic:` and `argonyx` labels, one Projects board per epic with label auto-add, and the `gh` `project` token scopes.
+
+## Out of scope
+
+- Building anything. This map produces specs only.
+- Using Kairon at runtime or as a build engine.
+- An Argonyx-owned Harness interface or per-harness adapter specs. (The `IssueSource` and `CodeHost` provider interfaces are in scope; Jira and Octokit implementations are not.)
+- Stage 5 items (dispatch-only coordinator, multi-workflow scoping). Aspirational; may be noted in specs but never block them.
