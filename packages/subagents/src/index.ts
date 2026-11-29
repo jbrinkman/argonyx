@@ -1,1 +1,18 @@
-export const PACKAGE_NAME = "@argonyx/subagents";
+export { runAgent } from "./runner.js";
+export type {
+  AgentRunResult,
+  AgentRunSpec,
+  AgentSessionEvent,
+  ExtensionRef,
+  ModelRuntime,
+  RunHooks,
+  RunLimits,
+  RunOptions,
+  StructuredLogger,
+  ThinkingLevel,
+  ToolCallInfo,
+  ToolDecision,
+  UsageCost,
+  UsageRecord,
+  UsageTotals,
+} from "./types.js";

@@ -1,0 +1,232 @@
+import { expect, test } from "vitest";
+import { runAgent, type StructuredLogger, type UsageRecord } from "../src/index.js";
+import { baseSpec, fakeRun, submit, writeTree } from "./helpers.js";
+
+test("a valid submit_result completes the run with the envelope and no further model call", async () => {
+  const fake = await fakeRun([submit({ verdict: "pass", score: 3 }), { text: "should never run" }]);
+  const result = await runAgent(baseSpec(fake), {}, new AbortController().signal, {
+    modelRuntime: fake.modelRuntime,
+  });
+  expect(result).toMatchObject({ status: "completed", envelope: { verdict: "pass", score: 3 } });
+  expect(fake.callCount()).toBe(1);
+});
+
+const ok = () => new AbortController().signal;
+
+test("onUsage fires once per assistant message and the totals sum them", async () => {
+  const fake = await fakeRun([
+    {
+      text: "hm",
+      toolCalls: [{ name: "read", arguments: { path: "missing.txt" } }],
+      usage: {
+        input: 10,
+        output: 5,
+        cacheRead: 2,
+        cacheWrite: 1,
+        cost: 0.01,
+        costFromProvider: true,
+      },
+    },
+    { ...submit({ verdict: "v" }), usage: { input: 20, output: 7, cost: 0.02 } },
+  ]);
+  const records: UsageRecord[] = [];
+  const result = await runAgent(
+    baseSpec(fake, { tools: ["read"] }),
+    { onUsage: (u) => void records.push(u) },
+    ok(),
+    { modelRuntime: fake.modelRuntime },
+  );
+  expect(result.status).toBe("completed");
+  expect(records).toHaveLength(2);
+  expect(records[0]).toMatchObject({
+    provider: "fake",
+    model: "fake-model",
+    input: 10,
+    output: 5,
+    cacheRead: 2,
+    cacheWrite: 1,
+    totalTokens: 18,
+    costFromProvider: true,
+  });
+  expect(records[0]?.cost.total).toBeCloseTo(0.01);
+  expect(records[1]?.costFromProvider).toBe(false);
+  expect(result.usage).toMatchObject({ input: 30, output: 12, totalTokens: 45, messages: 2 });
+  expect(result.usage.cost.total).toBeCloseTo(0.03);
+});
+
+test("onEvent receives Pi's own session events", async () => {
+  const fake = await fakeRun([submit({ verdict: "v" })]);
+  const types = new Set<string>();
+  await runAgent(baseSpec(fake), { onEvent: (e) => void types.add(e.type) }, ok(), {
+    modelRuntime: fake.modelRuntime,
+  });
+  expect(types).toContain("message_end");
+  expect(types).toContain("tool_execution_end");
+});
+
+test("a denied tool call is blocked and the agent receives the reason", async () => {
+  const fake = await fakeRun([
+    { toolCalls: [{ name: "read", arguments: { path: "secret.txt" } }] },
+    submit({ verdict: "v" }),
+  ]);
+  const spec = baseSpec(fake, { tools: ["read"] });
+  writeTree(spec.cwd, { "secret.txt": "TOP-SECRET-CONTENT" });
+  const calls: string[] = [];
+  const result = await runAgent(
+    spec,
+    {
+      beforeToolCall: (call) => {
+        calls.push(call.toolName);
+        return call.toolName === "read"
+          ? { allow: false, reason: "reads are forbidden here" }
+          : { allow: true };
+      },
+    },
+    ok(),
+    { modelRuntime: fake.modelRuntime },
+  );
+  expect(result.status).toBe("completed");
+  expect(calls).toEqual(["read", "submit_result"]);
+  const seen = JSON.stringify(fake.requests[1]?.messages);
+  expect(seen).toContain("reads are forbidden here");
+  expect(seen).not.toContain("TOP-SECRET-CONTENT");
+});
+
+test("an allowed tool call executes", async () => {
+  const fake = await fakeRun([
+    { toolCalls: [{ name: "read", arguments: { path: "note.txt" } }] },
+    submit({ verdict: "v" }),
+  ]);
+  const spec = baseSpec(fake, { tools: ["read"] });
+  writeTree(spec.cwd, { "note.txt": "VISIBLE-CONTENT" });
+  await runAgent(spec, { beforeToolCall: () => ({ allow: true }) }, ok(), {
+    modelRuntime: fake.modelRuntime,
+  });
+  expect(JSON.stringify(fake.requests[1]?.messages)).toContain("VISIBLE-CONTENT");
+});
+
+test("a beforeToolCall hook that throws denies the call and is logged", async () => {
+  const fake = await fakeRun([
+    { toolCalls: [{ name: "read", arguments: { path: "note.txt" } }] },
+    submit({ verdict: "v" }),
+  ]);
+  const spec = baseSpec(fake, { tools: ["read"] });
+  writeTree(spec.cwd, { "note.txt": "VISIBLE-CONTENT" });
+  const warnings: object[] = [];
+  const result = await runAgent(
+    spec,
+    {
+      beforeToolCall: (call) => {
+        if (call.toolName === "read") throw new Error("boom");
+        return { allow: true };
+      },
+      logger: logger(warnings),
+    },
+    ok(),
+    { modelRuntime: fake.modelRuntime },
+  );
+  expect(result.status).toBe("completed");
+  expect(JSON.stringify(fake.requests[1]?.messages)).not.toContain("VISIBLE-CONTENT");
+  expect(warnings.length).toBeGreaterThan(0);
+});
+
+test("onEvent and onUsage hooks that throw or reject are logged and do not fail the run", async () => {
+  const fake = await fakeRun([submit({ verdict: "v" })]);
+  const warnings: object[] = [];
+  const result = await runAgent(
+    baseSpec(fake),
+    {
+      onEvent: () => {
+        throw new Error("event boom");
+      },
+      onUsage: () => Promise.reject(new Error("usage boom")),
+      logger: logger(warnings),
+    },
+    ok(),
+    { modelRuntime: fake.modelRuntime },
+  );
+  expect(result.status).toBe("completed");
+  expect(warnings.length).toBeGreaterThan(0);
+});
+
+test("aborting the signal ends the run with status aborted", async () => {
+  const fake = await fakeRun([{ text: "slow", delayMs: 5_000 }]);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 100);
+  const started = Date.now();
+  const result = await runAgent(baseSpec(fake), {}, controller.signal, {
+    modelRuntime: fake.modelRuntime,
+  });
+  expect(result.status).toBe("aborted");
+  expect(Date.now() - started).toBeLessThan(3_000);
+});
+
+test("an already-aborted signal returns aborted without calling the model", async () => {
+  const fake = await fakeRun([submit({ verdict: "v" })]);
+  const controller = new AbortController();
+  controller.abort();
+  const result = await runAgent(baseSpec(fake), {}, controller.signal, {
+    modelRuntime: fake.modelRuntime,
+  });
+  expect(result.status).toBe("aborted");
+  expect(fake.callCount()).toBe(0);
+});
+
+test("the step timeout ends the run with status timeout", async () => {
+  const fake = await fakeRun([{ text: "slow", delayMs: 5_000 }]);
+  const started = Date.now();
+  const result = await runAgent(baseSpec(fake, { limits: { stepTimeoutMs: 150 } }), {}, ok(), {
+    modelRuntime: fake.modelRuntime,
+  });
+  expect(result.status).toBe("timeout");
+  expect(Date.now() - started).toBeLessThan(3_000);
+});
+
+test("a model error turn gives status error", async () => {
+  const fake = await fakeRun([{ error: "upstream exploded" }]);
+  const result = await runAgent(baseSpec(fake), {}, ok(), { modelRuntime: fake.modelRuntime });
+  expect(result).toMatchObject({
+    status: "error",
+    error: { name: "ModelError", message: "upstream exploded" },
+  });
+});
+
+test("an unknown model gives status error", async () => {
+  const fake = await fakeRun([submit({ verdict: "v" })]);
+  const result = await runAgent(baseSpec(fake, { model: "nope/none" }), {}, ok(), {
+    modelRuntime: fake.modelRuntime,
+  });
+  expect(result).toMatchObject({
+    status: "error",
+    error: { message: expect.stringContaining("model not found") },
+  });
+});
+
+test("concurrent runs with different cwd and tools do not cross, and aborting one leaves the other", async () => {
+  const slowFake = await fakeRun([{ text: "slow", delayMs: 5_000 }]);
+  const fastFake = await fakeRun([
+    { toolCalls: [{ name: "read", arguments: { path: "mine.txt" } }] },
+    submit({ verdict: "fast" }),
+  ]);
+  const slowSpec = baseSpec(slowFake, { tools: ["bash"] });
+  const fastSpec = baseSpec(fastFake, { tools: ["read"] });
+  writeTree(fastSpec.cwd, { "mine.txt": "FAST-FILE" });
+  const controller = new AbortController();
+  const slow = runAgent(slowSpec, {}, controller.signal, { modelRuntime: slowFake.modelRuntime });
+  const fast = runAgent(fastSpec, {}, ok(), { modelRuntime: fastFake.modelRuntime });
+  setTimeout(() => controller.abort(), 100);
+  const [slowResult, fastResult] = await Promise.all([slow, fast]);
+  expect(slowResult.status).toBe("aborted");
+  expect(fastResult).toMatchObject({ status: "completed", envelope: { verdict: "fast" } });
+  expect(JSON.stringify(fastFake.requests[1]?.messages)).toContain("FAST-FILE");
+  expect(slowFake.requests[0]?.toolNames).toContain("bash");
+  expect(slowFake.requests[0]?.toolNames).not.toContain("read");
+  expect(fastFake.requests[0]?.toolNames).not.toContain("bash");
+  expect(slowFake.requests[0]?.systemPrompt).toContain(slowSpec.cwd);
+  expect(fastFake.requests[0]?.systemPrompt).toContain(fastSpec.cwd);
+});
+
+function logger(sink: object[]): StructuredLogger {
+  const push = (obj: object) => void sink.push(obj);
+  return { debug: push, info: push, warn: push, error: push };
+}
