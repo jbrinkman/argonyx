@@ -55,3 +55,11 @@ Crash recovery is simplified, because every write happens in a disposable worktr
 - **Polling settings.** Item 6's seconds-based interval and floor are replaced by `poll_interval_minutes` (integer, at least 1, default 1) and `poll_max_backoff_minutes` (integer, default 30). Waiting issues back off on a per-issue schedule that doubles up to the maximum and is stored in the DB. Project-level backoff uses the same doubling and maximum.
 - **Interface.** `IssueSource` gains `getIssueState(ref)`, usable for batched reads of dependency states.
 - **Grouping.** `epic:<name>` labels are provider-neutral attributes that routing rules may match on later. They are not engine markers.
+
+**Correction (from spec review).** The default `poll_max_backoff_minutes` is 15, not 30, decided by the owner during spec review. Wherever this ticket says 30 for the maximum backoff or the worst-case wait, read 15.
+
+## Amendment (from spec review)
+
+Item 7's rule that the issue body is never edited has one exception, decided by the owner: when a human-written issue is not in the standard structure, a non-interactive intake step rewrites it into the standard structure and the engine replaces the issue body, as Kairon did. If details are missing, the run punches out with exactly what is missing and nothing is edited. The original text is always preserved in a comment before the body is replaced, the new body must pass the issue standard, and the change is recorded on the run with before and after hashes. Planners and builders still never edit the issue body, and the body hash recorded at admission remains that of the original text. `IssueSource` gains `updateBody`.
+
+**Correction (from spec review).** `argonyx poll --now` is not in the MVP (owner decision). Wherever this ticket resets a backoff on `poll --now`, the reset happens only when the issue changes, and the longest extra wait is `poll_max_backoff_minutes` (default 15).

@@ -1,0 +1,29 @@
+{
+  "name": "argonyx-workspace",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -b packages/subagents/tsconfig.build.json packages/argonyx/tsconfig.build.json",
+    "typecheck": "pnpm -r exec tsc -p tsconfig.json --noEmit",
+    "lint": "biome check .",
+    "format:check": "biome format .",
+    "format": "biome format --write .",
+    "test": "vitest run",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "argonyx": "node packages/argonyx/bin/argonyx.js",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@types/node": "^26.6.11",
+    "husky": "^9.1.7",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

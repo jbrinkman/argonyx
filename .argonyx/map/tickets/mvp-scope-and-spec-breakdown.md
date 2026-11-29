@@ -62,3 +62,7 @@ Closed. Decided live with the owner. This supersedes the Working notes above whe
 ## What remains for the MVP
 
 No decision is open. The next work is writing the sixteen specs, drawing each one's decisions from the closed tickets so a builder never needs the map, then mirroring each as an issue (spec first, issue afterward, `epic:mvp`, no `argonyx` label) and doing the manual setup: the `epic:` and `argonyx` labels, one board per epic with label auto-add, and the `gh` `project` token scopes. The `.argonyx/` directory is still uncommitted.
+
+**Correction (from spec review).** The spec 10 row above says "restricted environment"; gates now run in the user's normal environment (see the amendment in the workflow and agent definition format ticket).
+
+**Correction (from spec review).** The built-in library (spec 16) has five agents, not four: an `intake` agent standardizes human-written issues before planning.

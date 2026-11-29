@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Instructions for any coding agent working in this repository, whatever harness runs it. This file is the single source of truth. Harness-specific files such as `CLAUDE.md` only point here.
+Instructions for any coding agent working in this repository, whatever harness runs it. This file is the single source of truth. Harness-specific files such as `CLAUDE.md` only point here. Contribution rules for people are in `CONTRIBUTING.md` and match this file.
 
 ## Project
 
-Argonyx is a cross-platform terminal UI, written in Go, for building end-to-end AI workflows. A workflow has one orchestrator agent that routes work to specialized subagents. The application runs agents through headless harnesses selected by configuration profiles.
+Argonyx is a standalone, multi-project application, written in TypeScript on Node, for building end-to-end AI workflows. It watches the issue sources of registered projects (GitHub first), plans each issue into tasks, runs specialized agents on those tasks through a deterministic workflow engine, and delivers a pull request. It embeds the Pi SDK for agent sessions and for its TUI components.
 
-Module: `github.com/jbrinkman/argonyx`. Entry point: `cmd/argonyx`.
+Entry point: the CLI in `packages/argonyx`. Agent session runner: `packages/subagents`.
 
 ## Non-negotiable requirements
 
@@ -15,38 +15,75 @@ Read `docs/maturity-model/README.md` and the stage documents it lists (`stage-3.
 - Nothing may violate these documents. They outrank every specification, issue, and instruction in this file.
 - If a spec or task conflicts with a stage document, stop and report the conflict. Do not work around it and do not quietly narrow either side.
 - Prefer work that moves toward the stages, even ahead of UI polish or other features.
-- Runtime modes are ruled in `docs/maturity-model/README.md`: Pi is the certifying mode, and CLI agent harnesses (Claude, Codex, Kiro, Devin) are supported but non-certifying. Everything certification-relevant must be achievable on Pi alone. Documentation states which configurations follow the strict maturity model and which do not.
+- Pi is the certifying runtime, as ruled in `docs/maturity-model/README.md`. Providers that run CLI agents through Pi (for example claude-cli, kiro-cli-acp, devin-cli-acp) are supported but non-certifying. Everything certification-relevant must be achievable on Pi alone. Documentation states which configurations follow the strict maturity model and which do not.
 
 ## Specifications
 
-- Specs live in `.argonyx/spec/`.
-- `vibe-<nn>-<name>.md` is a hand-directed spec with an increasing index. `issue-<n>-<name>.md` is a spec produced from a tracked issue.
-- A spec contains a design, a Scope Coverage table, a step-by-step breakdown, validation commands, and a machine-readable `kiro-plan` block. Implement the plan tasks in dependency order.
+- Specs live in `.argonyx/spec/`. The ticket map that produced them lives in `.argonyx/map/`.
+- `issue-<alias>-<n>-<slug>.md` is a spec Argonyx produces from an issue. `vibe-<alias>-<nn>-<slug>.md` is a spec produced by any other process, with an increasing per-project index. `<alias>` is the project's short alias (lowercase letters and digits, 2 to 8 characters, starting with a letter). A spec points to its issue in its header (`Issue:`, `project_id`, alias). An issue does not point to a spec, except that a vibe issue, created after its spec, carries one Context line naming it. Every PR references an issue. Issues follow the Kairon-derived standard (problem, context, scope, acceptance criteria with `Verify:` lines, binding constraints, and a strict `Dependencies:` line) and carry exactly one `epic:<name>` label.
+- A spec contains a design, a Scope Coverage table, a step-by-step breakdown, validation commands, and a machine-readable plan block. Implement plan tasks in dependency order.
 - Do not change a spec's scope while implementing it. Report a spec problem instead of deciding it yourself.
 - Each spec states which stage criteria it advances.
 
-## Harness neutrality
+## Architecture rules
 
-- Do not write code that assumes a single harness. Anything specific to one harness (Pi, Claude, Codex, Kiro, Devin) lives only in its adapter package under `internal/harness/<kind>/`.
-- Core packages (`config`, `workflow`, `delegate`) depend on the `Harness` interface, never on an adapter.
-- When a harness difference forces an adjustment, make it in the adapter or in a documented, narrow extension point, not in shared code paths.
+- **Multi-project from day one.** One Argonyx process serves every registered project. A project is one Git repository with a generated, stable `project_id`. Nothing may assume a single project or a global singleton for config, the DB handle, or limits.
+- **Pi is the only runtime abstraction.** Pi providers are the extension point. There is no Argonyx-owned Harness interface and no per-harness adapter.
+- **The engine is deterministic.** There is no LLM orchestrator. The workflow engine runs an ordered workflow and routes from conditions on validated step results. Judgment lives in agents and reaches the engine only as structured result fields. Expected outcomes (a guard verdict, a failed gate, a rejected plan) are returned as typed values and are never thrown.
+- **Guards are engine code.** Guard kinds are built-in (TypeScript in this repo), command (a project's own gates), and agent (a reviewer agent returning a verdict). Plans never carry shell commands. Custom guard modules from outside this repo are not supported.
+- **Gates come from the default branch.** A project's validation commands are read from its default branch settings through git, never from the worktree a run is changing. A gate may not change the worktree and runs with a timeout. Gates and agent shells run in the user's normal environment; the risk is accepted and a real sandbox is later work.
+- **All work happens in worktrees** at `<repo>/.argonyx/worktrees/<run-or-issue>`, excluded through `.git/info/exclude`. Argonyx never touches a user's working copy and never keeps a managed clone.
+- **Issue tracking and code hosting are provider interfaces.** `IssueSource` (issues and markers) and `CodeHost` (pull requests) are separate interfaces, and the engine speaks only in abstract markers (`trigger`, `running`, `needs-human`, `failed`, `done`). The MVP implementations are GitHub through `gh` and a local file-based provider whose issue files live outside every repo and worktree. Provider-specific settings live in a typed provider block in project settings and are never read by core code. Core stores no credentials by default. The `gh` provider delegates auth to `gh` and Argonyx does not read `GH_TOKEN`. Unauthenticated providers are preferred, and an authenticated provider is allowed only as an extension, storing a reference and never a value.
+- **Runs are disposable.** Agent sessions are in-memory and not resumable. A run lost to a crash is closed `interrupted`, its worktree is discarded, and it is re-admitted as a new run (capped by `max_consecutive_interruptions`). Resuming applies only to a run a human unpauses at a punch-out. Every external write goes through an intent row so a new run never duplicates a comment or PR.
+- **One active run per issue.** The database enforces it.
+- **One global SQLite store** in the user data directory holds the audit trail, with `project_id` on every run. Event and step tables are insert-only. It is never committed.
+- **Definitions are layered.** Agents, skills, and workflows resolve from the project, then the user library (the private config repo), then the built-in library shipped inside the running Argonyx version. The closest layer wins. Built-ins are read in place and never copied. Customizing means forking into a higher layer, which records `forked_from`.
+- **Evals live beside the definition.** Each agent, skill, and workflow carries its own evals. Eval results go to the DB, keyed by definition identity and hash.
+- **Two hashes.** `content_hash` is strict audit identity of one definition's own files. `status_hash` also covers evals and referenced definitions and drives pass status.
+- **Settings are additive.** Defaults live in code, settings files hold only overrides, new settings never break an old file, and unknown keys warn and are not an error.
+
+## Package boundary
+
+`packages/subagents` depends only on the Pi SDK and must not import from `packages/argonyx`. It receives its logger and every hook as parameters and holds no global state. This keeps it extractable as a Pi extension after Stage 4. Enforce the boundary with pnpm's strict dependency layout and a Biome restricted-imports rule.
 
 ## Designing interfaces
 
-- When a spec defines an interface with more than one expected implementation, plan at least two concrete implementations for it. One implementation tends to overfit the interface, and a second, substantially different one shows whether the abstraction holds. For example, the Pi harness needs a URL and a key, while the Claude harness only spawns a local process, so an interface shaped by one alone will be wrong for the other.
-- The interface spec does not have to build both in one pass. Define a separate spec for each concrete implementation. This keeps each spec small enough for a lower-tier model and still gives the detail needed to validate the interface.
-- The interface spec names the planned implementation specs and the shared contract tests every implementation must pass. A test double does not count as a concrete implementation.
-- Treat the interface as provisional until the second concrete implementation passes the contract tests. If it needs an interface change, amend the interface spec first, then update the existing implementations.
-- Connection settings that only some implementations need (URL, key, command) must be optional in shared types and validated by the implementation that needs them.
+- When a spec defines an interface with more than one expected implementation, plan at least two substantially different concrete implementations for it. One implementation tends to overfit the interface.
+- A test double does not count as a concrete implementation.
+- Treat the interface as provisional until the second implementation passes the shared contract tests. The interface spec names the planned implementation specs and the shared contract tests. For `IssueSource` and `CodeHost` these are the `gh` provider and the local file provider, with a remote tracker such as Jira as a later stress test.
 
 ## Configuration and policy
 
-- The application imposes no provider or model restrictions. Corporate policy is the operator's responsibility through configuration.
-- Models are chosen by the agent (tier or explicit model), never by the harness.
-- Credentials are stored as references (for example `env:NAME`), never as values. Never log, print, or commit secrets, and never put them in command-line arguments.
+- The application imposes no provider or model restrictions. Corporate policy is the operator's responsibility through configuration. An optional `allowed_models` setting exists and is empty by default.
+- Models are chosen by the agent (a tier, or an explicit model), never by the harness (the engine only resolves a tier through the active profile). A profile is a named tier-to-model map.
+- Never log, print, or commit secrets, and never put them in command-line arguments. Transcripts and logs pass through the shared redaction filter first.
 
-## Go conventions
+## Node and TypeScript conventions
 
-- Run from the repo root: `go build ./...`, `go vet ./...`, `go test ./... -count=1`, and `test -z "$(gofmt -l cmd internal)"`.
-- Tests that need external tools or services (a real harness, a container daemon) are gated by an environment variable and skip with a clear message. A plain `go test ./...` must not start them.
-- Keep changes scoped to the task. Do not refactor unrelated code.
+- Node 26 is the development pin (`.node-version`). Both packages require `>=24`, the oldest line inside the LTS window. Do not use features newer than Node 24 unless CI on 24 passes. CI runs both packages on Node 24 and 26.
+- pnpm workspace, pinned through the `packageManager` field. Do not use npm or yarn.
+- ESM only. TypeScript is strict, with `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, and `erasableSyntaxOnly`. Do not use enums, namespaces, or constructor parameter properties.
+- Validate data at boundaries with `typebox` schemas. Parse YAML with `yaml`. Use `node:sqlite` behind the repository layer, with numbered migrations.
+- Logging is pino, created in one `logger` module with `project_id`, `run_id`, and `step_id` bindings. Other modules import that module and never import pino directly.
+- Exceptions are for programmer errors and unexpected I/O failures. The run boundary catches them and records the run as failed.
+- Tests use Vitest. Biome handles linting and formatting.
+- New dependencies need a one-line justification in the PR and an MIT, Apache-2.0, BSD, or ISC license. Pi packages are pinned to an exact version and upgraded deliberately.
+- Tests that need external tools or services (a real model, a real GitHub repo) are gated by an environment variable and skip with a clear message. A plain `pnpm test` must not start them.
+
+## Commands
+
+Run from the repo root:
+
+```
+pnpm install
+pnpm build
+pnpm check      # format check, lint, typecheck, and test. This is the gate.
+```
+
+CI runs the same checks as `pnpm check` (format, lint, typecheck, test, with tests across the OS and Node matrix) plus `pnpm audit`. Keep changes scoped to the task. Do not refactor unrelated code.
+
+## Commits and pull requests
+
+- Conventional Commits, always. Husky and commitlint enforce this locally and CI checks it again, because hooks can be bypassed.
+- Every PR references an issue (`Closes #<n>` where it completes one) and is squash-merged with the PR title as the commit message.
+- Name the stage criteria a change advances in the PR description.
