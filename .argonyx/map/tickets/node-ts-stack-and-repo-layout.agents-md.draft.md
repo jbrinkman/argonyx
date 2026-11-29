@@ -39,7 +39,7 @@ Read `docs/maturity-model/README.md` and the stage documents it lists (`stage-3.
 - **Pi is the only runtime abstraction.** Pi providers are the extension point. There is no Argonyx-owned Harness interface and no per-harness adapter.
 - **The engine is deterministic.** There is no LLM orchestrator. The workflow engine runs an ordered workflow and routes from conditions on validated step results. Judgment lives in agents and reaches the engine only as structured result fields. Expected outcomes (a guard verdict, a failed gate, a rejected plan) are returned as typed values and are never thrown.
 - **Guards are engine code.** Guard kinds are built-in (TypeScript in this repo), command (a project's own gates), and agent (a reviewer agent returning a verdict). Plans never carry shell commands. Custom guard modules from outside this repo are not supported.
-- **Gates come from the default branch.** A project's validation commands are read from its default branch settings through git, never from the worktree a run is changing. A gate may not change the worktree and runs with a restricted environment and a timeout.
+- **Gates come from the default branch.** A project's validation commands are read from its default branch settings through git, never from the worktree a run is changing. A gate may not change the worktree and runs with a timeout. Gates and agent shells run in the user's normal environment; the risk is accepted and a real sandbox is later work.
 - **All work happens in worktrees** at `<repo>/.argonyx/worktrees/<run-or-issue>`, excluded through `.git/info/exclude`. Argonyx never touches a user's working copy and never keeps a managed clone.
 - **Issue tracking and code hosting are provider interfaces.** `IssueSource` (issues and markers) and `CodeHost` (pull requests) are separate interfaces, and the engine speaks only in abstract markers (`trigger`, `running`, `needs-human`, `failed`, `done`). The MVP implementations are GitHub through `gh` and a local file-based provider whose issue files live outside every repo and worktree. Provider-specific settings live in a typed provider block in project settings and are never read by core code. Core stores no credentials by default. The `gh` provider delegates auth to `gh` and Argonyx does not read `GH_TOKEN`. Unauthenticated providers are preferred, and an authenticated provider is allowed only as an extension, storing a reference and never a value.
 - **Runs are disposable.** Agent sessions are in-memory and not resumable. A run lost to a crash is closed `interrupted`, its worktree is discarded, and it is re-admitted as a new run (capped by `max_consecutive_interruptions`). Resuming applies only to a run a human unpauses at a punch-out. Every external write goes through an intent row so a new run never duplicates a comment or PR.
@@ -63,7 +63,7 @@ Read `docs/maturity-model/README.md` and the stage documents it lists (`stage-3.
 ## Configuration and policy
 
 - The application imposes no provider or model restrictions. Corporate policy is the operator's responsibility through configuration. An optional `allowed_models` setting exists and is empty by default.
-- Models are chosen by the agent (a tier, or an explicit model), never by the engine. A profile is a named tier-to-model map.
+- Models are chosen by the agent (a tier, or an explicit model), never by the harness (the engine only resolves a tier through the active profile). A profile is a named tier-to-model map.
 - Never log, print, or commit secrets, and never put them in command-line arguments. Transcripts and logs pass through the shared redaction filter first.
 
 ## Node and TypeScript conventions
@@ -88,14 +88,10 @@ pnpm build
 pnpm check      # format check, lint, typecheck, and test. This is the gate.
 ```
 
-CI runs `pnpm check` and `pnpm audit`. Keep changes scoped to the task. Do not refactor unrelated code.
+CI runs the same checks as `pnpm check` (format, lint, typecheck, test, with tests across the OS and Node matrix) plus `pnpm audit`. Keep changes scoped to the task. Do not refactor unrelated code.
 
 ## Commits and pull requests
 
 - Conventional Commits, always. Husky and commitlint enforce this locally and CI checks it again, because hooks can be bypassed.
 - Every PR references an issue (`Closes #<n>` where it completes one) and is squash-merged with the PR title as the commit message.
 - Name the stage criteria a change advances in the PR description.
-
-## Updating a running Argonyx
-
-Stop Argonyx, then run `argonyx update`. It refuses to run while Argonyx is active or when the clone is dirty or not on `main`, then pulls, installs, builds, and prints the version and the built-in library hash. Definitions are snapshotted by hash at run start, so a run records exactly which built-ins it used.

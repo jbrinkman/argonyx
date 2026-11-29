@@ -33,3 +33,7 @@ Closed. Decided live with the owner. Kairon's planner contract (`.kiro/agents/pl
 - **Observability and audit schema:** `blocked` admission-skip events, `dependency_hint` warnings, and a non-audit table for the dependency-check schedule (amendment added there).
 - **AGENTS.md draft:** spec naming with the alias, a spec points to its issue, epic labels (updated).
 - **Map destination and Not yet specified:** the destination wording changes; a manual setup task is added (updated).
+
+**Correction (from spec review).** The default `poll_max_backoff_minutes` is 15, not 30, decided by the owner during spec review. Wherever this ticket says 30 for the maximum backoff or the worst-case wait, read 15.
+
+**Correction (from spec review).** `argonyx poll --now` is not in the MVP (owner decision). Wherever this ticket resets a backoff on `poll --now`, the reset happens only when the issue changes, and the longest extra wait is `poll_max_backoff_minutes` (default 15).

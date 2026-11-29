@@ -186,3 +186,7 @@ Amendment item 5 of the GitHub integration shape section listed `max_resumes` am
 - **New built-in guard `issue_body`.** Deterministic structure check: title length, spine order, Out of Scope non-empty, at most 6 In Scope entries and 8 acceptance criteria, a `Verify:` line on every criterion and constraint, the vague-term list, and the strict `Dependencies:` grammar (exactly one line or none, `#<n>` references, no unresolved placeholders). It runs on `follow_ups` and on any issue body Argonyx writes. It does not judge whether the requirements are good; that is for evals.
 - **`create_issues`** creates a batch in order, replaces each `#{key}` placeholder with the real issue number, and runs `issue_body` before writing.
 - **Settings.** Watcher-time settings gain `poll_interval_minutes` and `poll_max_backoff_minutes`, replacing any seconds-based interval.
+
+## Amendment (from spec review)
+
+Decision 17's rule that gates run with a restricted environment (no tokens or credentials) is replaced, by owner decision. Gates run in the user's normal environment with the real home directory. A restricted environment would be security theater while agent shells run with the same access, and it would make gates slow because package manager caches live under `HOME`. The risk is accepted and a real sandbox is later work. The other two rules stand: a gate may not change the worktree, and gates come only from the default branch's settings; each gate also has a timeout.

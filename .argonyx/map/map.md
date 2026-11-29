@@ -50,7 +50,7 @@ Held until the MVP runs (decided with the owner; the MVP is used to build these)
 
 Next work for the MVP (no decision left open):
 
-- Write the sixteen specs from the closed tickets, mirror each as an issue, and commit `.argonyx/`.
+- The sixteen specs are written as drafts in `.argonyx/spec/` (index and review notes in `.argonyx/spec/README.md`). Next: owner review, then mirror each as an issue (spec first, issue afterward, `epic:mvp`, no `argonyx` label), fill each spec's `Issue:` header, and commit.
 - Manual setup once specs exist: the `epic:` and `argonyx` labels, one Projects board per epic with label auto-add, and the `gh` `project` token scopes.
 
 ## Out of scope

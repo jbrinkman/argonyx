@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { childLogger, rootLogger } from "../src/logger.js";
 
@@ -16,8 +17,8 @@ test("child logger binds context fields", () => {
 });
 
 test("only logger.ts imports pino", () => {
-  const importers = sourceFiles(new URL("../src", import.meta.url).pathname).filter((f) =>
+  const importers = sourceFiles(fileURLToPath(new URL("../src", import.meta.url))).filter((f) =>
     /from\s+["']pino["']/.test(readFileSync(f, "utf8")),
   );
-  expect(importers.map((f) => f.split("/").pop())).toEqual(["logger.ts"]);
+  expect(importers.map((f) => basename(f))).toEqual(["logger.ts"]);
 });
