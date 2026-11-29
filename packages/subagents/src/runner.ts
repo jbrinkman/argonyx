@@ -93,10 +93,11 @@ export async function runAgent(
   signal.addEventListener("abort", onCallerAbort, { once: true });
   const timer = setTimeout(() => halt("timeout"), spec.limits.stepTimeoutMs);
 
-  const agentDir = await mkdtemp(join(tmpdir(), "argonyx-agent-"));
+  let agentDir: string | undefined;
   let session: AgentSession | undefined;
   const invalidErrors: string[] = [];
   try {
+    agentDir = await mkdtemp(join(tmpdir(), "argonyx-agent-"));
     const modelRuntime = options.modelRuntime ?? (await createIsolatedModelRuntime(agentDir));
     const { tool, slot } = createSubmitResultTool(spec.resultSchema);
     const created = await createLockedSession({
@@ -178,6 +179,6 @@ export async function runAgent(
     clearTimeout(timer);
     signal.removeEventListener("abort", onCallerAbort);
     session?.dispose();
-    await rm(agentDir, { recursive: true, force: true });
+    if (agentDir) await rm(agentDir, { recursive: true, force: true });
   }
 }

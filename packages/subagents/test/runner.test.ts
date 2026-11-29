@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { runAgent, type StructuredLogger, type UsageRecord } from "../src/index.js";
 import { baseSpec, fakeRun, submit, writeTree } from "./helpers.js";
 
@@ -240,3 +240,19 @@ function logger(sink: object[]): StructuredLogger {
   const push = (obj: object) => void sink.push(obj);
   return { debug: push, info: push, warn: push, error: push };
 }
+
+test("[runner] a failing temp dir returns an error status and clears the timer", async () => {
+  const fake = await fakeRun([submit({ verdict: "v" })]);
+  const spec = baseSpec(fake);
+  const clear = vi.spyOn(globalThis, "clearTimeout");
+  vi.stubEnv("TMPDIR", "/nonexistent-argonyx-tmp/none");
+  try {
+    const result = await runAgent(spec, {}, ok(), { modelRuntime: fake.modelRuntime });
+    expect(result.status).toBe("error");
+    expect(clear).toHaveBeenCalled();
+    expect(fake.callCount()).toBe(0);
+  } finally {
+    vi.unstubAllEnvs();
+    clear.mockRestore();
+  }
+});
