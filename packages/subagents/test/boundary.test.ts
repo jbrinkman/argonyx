@@ -60,6 +60,8 @@ test("[boundary-and-docs] Biome fails an import of pino or @argonyx/argonyx in t
     const run = spawnSync("pnpm", ["exec", "biome", "lint", "--max-diagnostics=50", dir], {
       cwd: repoRoot,
       encoding: "utf8",
+      // On Windows `pnpm` is a .cmd shim that spawn can only run through a shell.
+      shell: process.platform === "win32",
     });
     const report = `${run.stdout}${run.stderr}`;
     const flagged = (name: string) =>

@@ -232,8 +232,10 @@ test("[runner] concurrent runs with different cwd and tools do not cross, and ab
   expect(slowFake.requests[0]?.toolNames).toContain("bash");
   expect(slowFake.requests[0]?.toolNames).not.toContain("read");
   expect(fastFake.requests[0]?.toolNames).not.toContain("bash");
-  expect(slowFake.requests[0]?.systemPrompt).toContain(slowSpec.cwd);
-  expect(fastFake.requests[0]?.systemPrompt).toContain(fastSpec.cwd);
+  // Pi prints the cwd with forward slashes on every platform.
+  const slashed = (path: string) => path.replaceAll("\\", "/");
+  expect(slowFake.requests[0]?.systemPrompt).toContain(slashed(slowSpec.cwd));
+  expect(fastFake.requests[0]?.systemPrompt).toContain(slashed(fastSpec.cwd));
 });
 
 function logger(sink: object[]): StructuredLogger {
@@ -245,7 +247,10 @@ test("[runner] a failing temp dir returns an error status and clears the timer",
   const fake = await fakeRun([submit({ verdict: "v" })]);
   const spec = baseSpec(fake);
   const clear = vi.spyOn(globalThis, "clearTimeout");
-  vi.stubEnv("TMPDIR", "/nonexistent-argonyx-tmp/none");
+  // os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on Windows.
+  for (const name of ["TMPDIR", "TEMP", "TMP"]) {
+    vi.stubEnv(name, "/nonexistent-argonyx-tmp/none");
+  }
   try {
     const result = await runAgent(spec, {}, ok(), { modelRuntime: fake.modelRuntime });
     expect(result.status).toBe("error");
