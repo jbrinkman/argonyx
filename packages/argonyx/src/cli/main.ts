@@ -1,0 +1,23 @@
+import { readFileSync } from "node:fs";
+import { Command } from "commander";
+
+export function packageVersion(): string {
+  const url = new URL("../../package.json", import.meta.url);
+  const pkg = JSON.parse(readFileSync(url, "utf8")) as { version: string };
+  return pkg.version;
+}
+
+export function buildProgram(write: (line: string) => void = console.log): Command {
+  const program = new Command("argonyx").description("Argonyx workflow runner");
+  program
+    .command("version")
+    .description("print the Argonyx version")
+    .action(() => {
+      write(packageVersion());
+    });
+  return program;
+}
+
+export async function main(argv: string[]): Promise<void> {
+  await buildProgram().parseAsync(argv);
+}
