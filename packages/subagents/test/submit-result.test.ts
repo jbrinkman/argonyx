@@ -16,7 +16,7 @@ const run = async (script: Parameters<typeof fakeRun>[0], maxResultRetries?: num
   return { fake, result };
 };
 
-test("an invalid call returns an error to the agent, which can then submit validly", async () => {
+test("[submit-result] an invalid call returns an error to the agent, which can then submit validly", async () => {
   const { fake, result } = await run([submit({ nope: 1 }), submit({ verdict: "ok" })]);
   expect(result).toMatchObject({ status: "completed", envelope: { verdict: "ok" } });
   expect(fake.callCount()).toBe(2);
@@ -24,7 +24,7 @@ test("an invalid call returns an error to the agent, which can then submit valid
   expect(second).toContain("Validation failed");
 });
 
-test("after maxResultRetries retries a further invalid call gives invalid_result with the errors", async () => {
+test("[submit-result] after maxResultRetries retries a further invalid call gives invalid_result with the errors", async () => {
   const bad = submit({ nope: 1 });
   const { fake, result } = await run([bad, bad, bad, submit({ verdict: "late" })], 2);
   expect(result.status).toBe("invalid_result");
@@ -34,7 +34,7 @@ test("after maxResultRetries retries a further invalid call gives invalid_result
   expect(fake.callCount()).toBe(3);
 });
 
-test("a turn with no submit_result gets one follow-up per retry, then invalid_result", async () => {
+test("[submit-result] a turn with no submit_result gets one follow-up per retry, then invalid_result", async () => {
   const { fake, result } = await run(
     [{ text: "done!" }, { text: "still done" }, { text: "again" }],
     2,
@@ -47,13 +47,13 @@ test("a turn with no submit_result gets one follow-up per retry, then invalid_re
   if (result.status === "invalid_result") expect(result.finalText).toBe("again");
 });
 
-test("a follow-up can lead to a valid submission", async () => {
+test("[submit-result] a follow-up can lead to a valid submission", async () => {
   const { fake, result } = await run([{ text: "thinking" }, submit({ verdict: "v" })]);
   expect(result).toMatchObject({ status: "completed", envelope: { verdict: "v" } });
   expect(fake.callCount()).toBe(2);
 });
 
-test("maxResultRetries 0 allows no follow-up and no retry", async () => {
+test("[submit-result] maxResultRetries 0 allows no follow-up and no retry", async () => {
   const { fake, result } = await run([{ text: "x" }, submit({ verdict: "v" })], 0);
   expect(result.status).toBe("invalid_result");
   expect(fake.callCount()).toBe(1);

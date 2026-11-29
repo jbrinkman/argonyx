@@ -76,7 +76,7 @@ afterEach(() => {
 const go = (spec: ReturnType<typeof baseSpec>, fake: Awaited<ReturnType<typeof fakeRun>>) =>
   runAgent(spec, {}, new AbortController().signal, { modelRuntime: fake.modelRuntime });
 
-test("control: Pi's default discovery does see the fake machine setup", async () => {
+test("[isolation] control: Pi's default discovery does see the fake machine setup", async () => {
   const loader = new DefaultResourceLoader({
     cwd: machine.worktree,
     agentDir: machine.agentDir,
@@ -96,9 +96,14 @@ test("control: Pi's default discovery does see the fake machine setup", async ()
   expect(agents).toContain("PARENT-DIR-RULES");
 });
 
-test("no extension, skill, or user or parent context file reaches the session; worktree AGENTS.md does", async () => {
+test("[isolation] no extension, skill, or user or parent context file reaches the session; worktree AGENTS.md does", async () => {
   const fake = await fakeRun([submit({ verdict: "v" })]);
-  const spec = baseSpec(fake, { cwd: machine.worktree, tools: ["read"], contextFiles: "project" });
+  // Name the leak tools in the allowlist, so a loaded extension would be active and visible.
+  const spec = baseSpec(fake, {
+    cwd: machine.worktree,
+    tools: ["read", "leak_global", "leak_project"],
+    contextFiles: "project",
+  });
   const result = await go(spec, fake);
   expect(result.status).toBe("completed");
   const request = fake.requests[0];
@@ -117,7 +122,7 @@ test("no extension, skill, or user or parent context file reaches the session; w
   }
 });
 
-test("contextFiles none loads no AGENTS.md at all", async () => {
+test("[isolation] contextFiles none loads no AGENTS.md at all", async () => {
   const fake = await fakeRun([submit({ verdict: "v" })]);
   const result = await go(baseSpec(fake, { cwd: machine.worktree, contextFiles: "none" }), fake);
   expect(result.status).toBe("completed");
@@ -127,7 +132,7 @@ test("contextFiles none loads no AGENTS.md at all", async () => {
   }
 });
 
-test("the tool list is exactly spec.tools plus submit_result", async () => {
+test("[isolation] the tool list is exactly spec.tools plus submit_result", async () => {
   for (const tools of [[], ["read"], ["read", "bash", "grep"]]) {
     const fake = await fakeRun([submit({ verdict: "v" })]);
     await go(baseSpec(fake, { cwd: machine.worktree, tools }), fake);
@@ -137,7 +142,7 @@ test("the tool list is exactly spec.tools plus submit_result", async () => {
   }
 });
 
-test("the agent body is appended after Pi's base prompt", async () => {
+test("[isolation] the agent body is appended after Pi's base prompt", async () => {
   const fake = await fakeRun([submit({ verdict: "v" })]);
   await go(baseSpec(fake, { cwd: machine.worktree, promptAppend: "AGENT-BODY-MARKER" }), fake);
   const prompt = fake.requests[0]?.systemPrompt ?? "";
@@ -147,7 +152,7 @@ test("the agent body is appended after Pi's base prompt", async () => {
   expect(body).toBeGreaterThan(base);
 });
 
-test("explicit extensions and skills are loaded, and only those", async () => {
+test("[isolation] explicit extensions and skills are loaded, and only those", async () => {
   const fake = await fakeRun([submit({ verdict: "v" })]);
   const extra = tempDir("argonyx-extra-");
   writeTree(extra, {
@@ -168,7 +173,7 @@ test("explicit extensions and skills are loaded, and only those", async () => {
   expect(request?.systemPrompt).not.toContain("leak-global");
 });
 
-test("nothing is read from or written to the real Pi directory", async () => {
+test("[isolation] nothing is read from or written to the real Pi directory", async () => {
   const before = snapshot(machine.home);
   const fake = await fakeRun([submit({ verdict: "v" })]);
   await go(

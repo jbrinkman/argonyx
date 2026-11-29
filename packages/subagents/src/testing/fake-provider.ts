@@ -74,6 +74,12 @@ export interface FakeRun {
   extension: ExtensionFactory;
   /** Context of every model call so far. */
   requests: FakeRequest[];
+  /** The provider's stream function, for tests of the fake itself. */
+  streamSimple: (
+    model: Model<string>,
+    context: TranscriptContext,
+    options?: SimpleStreamOptions,
+  ) => ReturnType<typeof buildStream>;
   /** Number of model calls so far. */
   callCount(): number;
 }
@@ -249,6 +255,7 @@ export async function createFakeRun(script: readonly FakeTurn[]): Promise<FakeRu
     model: `${FAKE_PROVIDER}/${FAKE_MODEL_ID}`,
     extension,
     requests,
+    streamSimple,
     callCount: () => calls,
   };
 }

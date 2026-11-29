@@ -5,7 +5,7 @@ import { baseSpec, fakeRun, submit } from "./helpers.js";
 // Spike 1: Pi's bash tool has a per-call `timeout` chosen by the model and no default. The package
 // applies `toolTimeoutMs` through the built-in tool's own `operations` option, so the built-in
 // tool and its output handling are kept and no replacement bash implementation is needed.
-test("toolTimeoutMs bounds a bash command that has no timeout of its own", async () => {
+test("[spikes] toolTimeoutMs bounds a bash command that has no timeout of its own", async () => {
   const fake = await fakeRun([
     { toolCalls: [{ name: "bash", arguments: { command: "sleep 5" } }] },
     submit({ verdict: "v" }),
@@ -22,7 +22,7 @@ test("toolTimeoutMs bounds a bash command that has no timeout of its own", async
   expect(JSON.stringify(fake.requests[1]?.messages)).toContain("timed out");
 });
 
-test("toolTimeoutMs also caps a longer timeout the model asks for", async () => {
+test("[spikes] toolTimeoutMs also caps a longer timeout the model asks for", async () => {
   const fake = await fakeRun([
     { toolCalls: [{ name: "bash", arguments: { command: "sleep 5", timeout: 60 } }] },
     submit({ verdict: "v" }),
@@ -37,7 +37,7 @@ test("toolTimeoutMs also caps a longer timeout the model asks for", async () => 
   expect(Date.now() - started).toBeLessThan(4_000);
 });
 
-test("without toolTimeoutMs a quick command runs normally", async () => {
+test("[spikes] without toolTimeoutMs a quick command runs normally", async () => {
   const fake = await fakeRun([
     { toolCalls: [{ name: "bash", arguments: { command: "echo hello-from-bash" } }] },
     submit({ verdict: "v" }),

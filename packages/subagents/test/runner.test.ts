@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { runAgent, type StructuredLogger, type UsageRecord } from "../src/index.js";
 import { baseSpec, fakeRun, submit, writeTree } from "./helpers.js";
 
-test("a valid submit_result completes the run with the envelope and no further model call", async () => {
+test("[runner] a valid submit_result completes the run with the envelope and no further model call", async () => {
   const fake = await fakeRun([submit({ verdict: "pass", score: 3 }), { text: "should never run" }]);
   const result = await runAgent(baseSpec(fake), {}, new AbortController().signal, {
     modelRuntime: fake.modelRuntime,
@@ -13,7 +13,7 @@ test("a valid submit_result completes the run with the envelope and no further m
 
 const ok = () => new AbortController().signal;
 
-test("onUsage fires once per assistant message and the totals sum them", async () => {
+test("[runner] onUsage fires once per assistant message and the totals sum them", async () => {
   const fake = await fakeRun([
     {
       text: "hm",
@@ -54,7 +54,7 @@ test("onUsage fires once per assistant message and the totals sum them", async (
   expect(result.usage.cost.total).toBeCloseTo(0.03);
 });
 
-test("onEvent receives Pi's own session events", async () => {
+test("[runner] onEvent receives Pi's own session events", async () => {
   const fake = await fakeRun([submit({ verdict: "v" })]);
   const types = new Set<string>();
   await runAgent(baseSpec(fake), { onEvent: (e) => void types.add(e.type) }, ok(), {
@@ -64,7 +64,7 @@ test("onEvent receives Pi's own session events", async () => {
   expect(types).toContain("tool_execution_end");
 });
 
-test("a denied tool call is blocked and the agent receives the reason", async () => {
+test("[runner] a denied tool call is blocked and the agent receives the reason", async () => {
   const fake = await fakeRun([
     { toolCalls: [{ name: "read", arguments: { path: "secret.txt" } }] },
     submit({ verdict: "v" }),
@@ -92,7 +92,7 @@ test("a denied tool call is blocked and the agent receives the reason", async ()
   expect(seen).not.toContain("TOP-SECRET-CONTENT");
 });
 
-test("an allowed tool call executes", async () => {
+test("[runner] an allowed tool call executes", async () => {
   const fake = await fakeRun([
     { toolCalls: [{ name: "read", arguments: { path: "note.txt" } }] },
     submit({ verdict: "v" }),
@@ -105,7 +105,7 @@ test("an allowed tool call executes", async () => {
   expect(JSON.stringify(fake.requests[1]?.messages)).toContain("VISIBLE-CONTENT");
 });
 
-test("a beforeToolCall hook that throws denies the call and is logged", async () => {
+test("[runner] a beforeToolCall hook that throws denies the call and is logged", async () => {
   const fake = await fakeRun([
     { toolCalls: [{ name: "read", arguments: { path: "note.txt" } }] },
     submit({ verdict: "v" }),
@@ -130,7 +130,7 @@ test("a beforeToolCall hook that throws denies the call and is logged", async ()
   expect(warnings.length).toBeGreaterThan(0);
 });
 
-test("onEvent and onUsage hooks that throw or reject are logged and do not fail the run", async () => {
+test("[runner] onEvent and onUsage hooks that throw or reject are logged and do not fail the run", async () => {
   const fake = await fakeRun([submit({ verdict: "v" })]);
   const warnings: object[] = [];
   const result = await runAgent(
@@ -149,7 +149,7 @@ test("onEvent and onUsage hooks that throw or reject are logged and do not fail 
   expect(warnings.length).toBeGreaterThan(0);
 });
 
-test("aborting the signal ends the run with status aborted", async () => {
+test("[runner] aborting the signal ends the run with status aborted", async () => {
   const fake = await fakeRun([{ text: "slow", delayMs: 5_000 }]);
   const controller = new AbortController();
   setTimeout(() => controller.abort(), 100);
@@ -161,7 +161,7 @@ test("aborting the signal ends the run with status aborted", async () => {
   expect(Date.now() - started).toBeLessThan(3_000);
 });
 
-test("an already-aborted signal returns aborted without calling the model", async () => {
+test("[runner] an already-aborted signal returns aborted without calling the model", async () => {
   const fake = await fakeRun([submit({ verdict: "v" })]);
   const controller = new AbortController();
   controller.abort();
@@ -172,7 +172,7 @@ test("an already-aborted signal returns aborted without calling the model", asyn
   expect(fake.callCount()).toBe(0);
 });
 
-test("the step timeout ends the run with status timeout", async () => {
+test("[runner] the step timeout ends the run with status timeout", async () => {
   const fake = await fakeRun([{ text: "slow", delayMs: 5_000 }]);
   const started = Date.now();
   const result = await runAgent(baseSpec(fake, { limits: { stepTimeoutMs: 150 } }), {}, ok(), {
@@ -182,7 +182,7 @@ test("the step timeout ends the run with status timeout", async () => {
   expect(Date.now() - started).toBeLessThan(3_000);
 });
 
-test("a model error turn gives status error", async () => {
+test("[runner] a model error turn gives status error", async () => {
   const fake = await fakeRun([{ error: "upstream exploded" }]);
   const result = await runAgent(baseSpec(fake), {}, ok(), { modelRuntime: fake.modelRuntime });
   expect(result).toMatchObject({
@@ -191,7 +191,17 @@ test("a model error turn gives status error", async () => {
   });
 });
 
-test("an unknown model gives status error", async () => {
+test("[runner] a transient-looking model error is not retried by the runner; the engine owns retries", async () => {
+  const fake = await fakeRun([
+    { error: "429 rate limit exceeded, retry later" },
+    submit({ verdict: "v" }),
+  ]);
+  const result = await runAgent(baseSpec(fake), {}, ok(), { modelRuntime: fake.modelRuntime });
+  expect(result.status).toBe("error");
+  expect(fake.callCount()).toBe(1);
+});
+
+test("[runner] an unknown model gives status error", async () => {
   const fake = await fakeRun([submit({ verdict: "v" })]);
   const result = await runAgent(baseSpec(fake, { model: "nope/none" }), {}, ok(), {
     modelRuntime: fake.modelRuntime,
@@ -202,7 +212,7 @@ test("an unknown model gives status error", async () => {
   });
 });
 
-test("concurrent runs with different cwd and tools do not cross, and aborting one leaves the other", async () => {
+test("[runner] concurrent runs with different cwd and tools do not cross, and aborting one leaves the other", async () => {
   const slowFake = await fakeRun([{ text: "slow", delayMs: 5_000 }]);
   const fastFake = await fakeRun([
     { toolCalls: [{ name: "read", arguments: { path: "mine.txt" } }] },

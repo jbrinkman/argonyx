@@ -9,7 +9,7 @@ const extensionPath = process.env.ARGONYX_TEST_PI_EXTENSION;
 const model = process.env.ARGONYX_TEST_PI_MODEL;
 
 test.skipIf(!enabled || !extensionPath || !model)(
-  "a real provider extension runs one trivial prompt (skipped unless ARGONYX_TEST_PI_PROVIDER=1, ARGONYX_TEST_PI_EXTENSION=<path>, ARGONYX_TEST_PI_MODEL=<provider/id>)",
+  "[spikes] a real provider extension runs one trivial prompt (skipped unless ARGONYX_TEST_PI_PROVIDER=1, ARGONYX_TEST_PI_EXTENSION=<path>, ARGONYX_TEST_PI_MODEL=<provider/id>)",
   async () => {
     const result = await runAgent(
       {
