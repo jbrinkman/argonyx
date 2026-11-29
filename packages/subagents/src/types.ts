@@ -13,7 +13,11 @@ export type ExtensionRef = { factory: ExtensionFactory } | { path: string };
 export interface RunLimits {
   /** Wall-clock deadline for the whole run. */
   stepTimeoutMs: number;
-  /** Deadline for one tool execution (`submit_result` and `bash`). */
+  /**
+   * Deadline for one execution of the built-in `bash` tool. It applies only when `bash` is in
+   * `tools`. Every other tool, including `submit_result`, gets no per-call deadline, so rely on
+   * `stepTimeoutMs` for those.
+   */
   toolTimeoutMs?: number;
   /** Invalid `submit_result` attempts allowed before `invalid_result`. Default 2. */
   maxResultRetries?: number;
