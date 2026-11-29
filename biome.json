@@ -45,7 +45,7 @@
                 },
                 "patterns": [
                   {
-                    "group": ["@argonyx/argonyx/*", "../../argonyx/**", "**/packages/argonyx/**"],
+                    "group": ["@argonyx/argonyx/*", "**/argonyx/**", "**/packages/argonyx/**"],
                     "message": "packages/subagents must not import outside its own package."
                   }
                 ]
