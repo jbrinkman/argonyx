@@ -95,6 +95,10 @@ export interface StructuredLogger {
   error(obj: object, msg?: string): void;
 }
 
+/**
+ * `onEvent` and `onUsage` are called in order, one at a time, and awaited before `runAgent`
+ * returns. A slow hook delays the result, not the model. A hook that never settles hangs the run.
+ */
 export interface RunHooks {
   /** Raw Pi session events. */
   onEvent?(event: AgentSessionEvent): void | Promise<void>;

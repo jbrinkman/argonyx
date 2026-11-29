@@ -256,3 +256,34 @@ test("[runner] a failing temp dir returns an error status and clears the timer",
     clear.mockRestore();
   }
 });
+
+test("[runner] async onUsage hooks run in order and finish before runAgent returns", async () => {
+  const fake = await fakeRun([
+    {
+      text: "hm",
+      toolCalls: [{ name: "read", arguments: { path: "missing.txt" } }],
+      usage: { input: 1, output: 1, cost: 0.01 },
+    },
+    { ...submit({ verdict: "v" }), usage: { input: 2, output: 2, cost: 0.02 } },
+  ]);
+  const started: number[] = [];
+  const finished: number[] = [];
+  const delays = [40, 0];
+  let i = 0;
+  const result = await runAgent(
+    baseSpec(fake, { tools: ["read"] }),
+    {
+      onUsage: async (u) => {
+        const n = i++;
+        started.push(u.input);
+        await new Promise((r) => setTimeout(r, delays[n] ?? 0));
+        finished.push(u.input);
+      },
+    },
+    ok(),
+    { modelRuntime: fake.modelRuntime },
+  );
+  expect(result.status).toBe("completed");
+  expect(started).toEqual([1, 2]);
+  expect(finished).toEqual([1, 2]);
+});

@@ -93,6 +93,11 @@ export async function runAgent(
   signal.addEventListener("abort", onCallerAbort, { once: true });
   const timer = setTimeout(() => halt("timeout"), spec.limits.stepTimeoutMs);
 
+  let hookQueue: Promise<void> = Promise.resolve();
+  const enqueue = (hook: string, fn: () => void | Promise<void>) => {
+    hookQueue = hookQueue.then(() => safely(logger, hook, fn));
+  };
+
   let agentDir: string | undefined;
   let session: AgentSession | undefined;
   const invalidErrors: string[] = [];
@@ -120,11 +125,11 @@ export async function runAgent(
     }
 
     live.subscribe((event: AgentSessionEvent) => {
-      void safely(logger, "onEvent", () => hooks.onEvent?.(event));
+      enqueue("onEvent", () => hooks.onEvent?.(event));
       if (event.type === "message_end" && event.message.role === "assistant") {
         const record = usageRecord(event.message);
         usage = addUsage(usage, record);
-        void safely(logger, "onUsage", () => hooks.onUsage?.(record));
+        enqueue("onUsage", () => hooks.onUsage?.(record));
       }
       if (
         event.type === "tool_execution_end" &&
@@ -179,6 +184,7 @@ export async function runAgent(
     clearTimeout(timer);
     signal.removeEventListener("abort", onCallerAbort);
     session?.dispose();
+    await hookQueue;
     if (agentDir) await rm(agentDir, { recursive: true, force: true });
   }
 }
