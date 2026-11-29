@@ -14,6 +14,18 @@ pnpm check      # format check, lint, typecheck, and test. This is the gate.
 
 CI runs the same checks as `pnpm check` (format, lint, typecheck, test, with tests across Ubuntu, macOS, and Windows on Node 24 and 26) plus `pnpm audit`. Keep changes scoped to the task. Do not refactor unrelated code.
 
+## Test-driven development
+
+Tests come from the spec, not from the code. This matches `AGENTS.md`.
+
+- Write each test from the spec's acceptance criteria (and its `Verify:` lines) before writing the code that satisfies it. Watch it fail for the expected reason, then write the code to make it pass.
+- Derive expected values from the spec, never from running the code and copying its output. A test written after the code treats the code as the spec and does not check that the behavior is correct.
+- Every acceptance criterion has at least one test that names it, so a reviewer can trace criterion to test. If a criterion cannot be tested, report that as a spec problem.
+- When a spec is silent or ambiguous on a behavior, stop and ask or report it. Do not pin down whatever the code happens to do.
+- A bug fix starts with a test that reproduces the bug and fails.
+- Work in small red-green steps in plan-task order. Commits may group them, but the tests must be derivable from the spec alone.
+- PR descriptions list which tests cover which acceptance criteria.
+
 ## Commits and pull requests
 
 - Conventional Commits, always. Husky and commitlint enforce this locally and CI checks it again, because hooks can be bypassed.
