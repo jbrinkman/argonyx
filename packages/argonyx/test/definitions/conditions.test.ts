@@ -30,6 +30,14 @@ describe("conditions (spec 04 D8)", () => {
     ).toBe(true);
   });
 
+  it("yields false for both operators when the step has no result, such as a skipped step (review)", () => {
+    expect(evaluateCondition(ast("${{ steps.qa.result.status == 'pass' }}"), {})).toBe(false);
+    expect(evaluateCondition(ast("${{ steps.qa.result.status != 'pass' }}"), {})).toBe(false);
+    expect(
+      evaluateCondition(ast("${{ steps.qa.result.status != 'pass' }}"), { qa: undefined }),
+    ).toBe(false);
+  });
+
   it("does not coerce types: the string '3' is not the number 3", () => {
     expect(
       evaluateCondition(ast("${{ steps.qa.result.count == 3 }}"), { qa: { count: "3" } }),

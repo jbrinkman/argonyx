@@ -52,12 +52,17 @@ export function parseCondition(text: string): ParseResult {
   return { ok: true, value: { step, field, op, literal } };
 }
 
-/** Pure. `results` maps a step id to its validated result object. Strict comparison, no coercion. */
+/**
+ * Pure. `results` maps a step id to its validated result object. Strict comparison, no coercion.
+ * A step with no result (for example one skipped by its own `if`) makes the condition false for
+ * both operators, so `!=` never passes for a step that did not run.
+ */
 export function evaluateCondition(
   condition: Condition,
   results: Readonly<Record<string, Readonly<Record<string, unknown>> | undefined>>,
 ): boolean {
-  const actual = results[condition.step]?.[condition.field];
-  const equal = actual === condition.literal;
+  const result = results[condition.step];
+  if (result === undefined) return false;
+  const equal = result[condition.field] === condition.literal;
   return condition.op === "==" ? equal : !equal;
 }
