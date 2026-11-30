@@ -26,6 +26,24 @@ describe("redact", () => {
       "API_KEY=[REDACTED] and db_password=[REDACTED] ok",
     ],
     ["token=", "?token=abc123&x=1", "?token=[REDACTED]&x=1"],
+    [
+      "YAML password",
+      "db:\n  password: hunter2\n  host: x",
+      "db:\n  password: [REDACTED]\n  host: x",
+    ],
+    ["quoted YAML secret", "client_secret: 'pa ss'\nn: 1", "client_secret: [REDACTED]\nn: 1"],
+    ["x-api-key header", "x-api-key: abc123def456", "x-api-key: [REDACTED]"],
+    [
+      "JSON Authorization",
+      '{"Authorization": "Basic dXNlcjpwYXNz", "n": 1}',
+      '{"Authorization": "[REDACTED]", "n": 1}',
+    ],
+    ["Slack token", "tok xoxb-1234567890-abcdefghij end", "tok [REDACTED] end"],
+    [
+      "JWT",
+      "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r end",
+      "jwt [REDACTED] end",
+    ],
     ["JSON key", '{"client_secret": "s3cr3t", "n": 1}', '{"client_secret": "[REDACTED]", "n": 1}'],
   ];
   it.each(cases)("masks %s", (_n, input, expected) => {

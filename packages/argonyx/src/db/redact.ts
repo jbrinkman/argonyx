@@ -11,7 +11,11 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, REDACTED],
   [/\bsk-[A-Za-z0-9_-]{16,}/g, REDACTED],
   [/\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g, REDACTED],
+  [/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, REDACTED],
+  [/\beyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}/g, REDACTED],
   [/(\bAuthorization\s*:\s*)[^\r\n'"]+/gi, `$1${REDACTED}`],
+  // JSON style: "Authorization": "value"
+  [/("Authorization"\s*:\s*")((?:[^"\\]|\\.)*)(")/gi, `$1${REDACTED}$3`],
   [/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED}`],
   // JSON style: "some_token": "value"
   [
@@ -21,6 +25,14 @@ const PATTERNS: Array<[RegExp, string]> = [
   // key=value, optionally quoted
   [
     new RegExp(`(\\b[\\w.-]*${KEY}[\\w.-]*\\s*=\\s*)(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s"',;&]+)`, "gi"),
+    `$1${REDACTED}`,
+  ],
+  // key: value (YAML, headers such as x-api-key), optionally quoted
+  [
+    new RegExp(
+      `(\\b[\\w.-]{0,64}${KEY}[\\w.-]{0,64}[ \\t]*:[ \\t]*)(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s"',;]+)`,
+      "gi",
+    ),
     `$1${REDACTED}`,
   ],
 ];
