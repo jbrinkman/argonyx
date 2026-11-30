@@ -46,14 +46,26 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
     .action(async (options: { projectDir?: string; userLibrary?: string; json?: boolean }) => {
       const projectRoot = resolve(options.projectDir ?? process.cwd());
       const projectDefinitions = join(projectRoot, ".argonyx");
-      const loaded = await loadDefinitions({
-        ...(existsSync(projectDefinitions) ? { project: new FsSource(projectDefinitions) } : {}),
-        ...(options.userLibrary
-          ? { user: new GitRefSource({ repoPath: resolve(options.userLibrary), ref: "HEAD" }) }
-          : {}),
-        builtIn: new FsSource(deps.builtInDir ?? shippedLibraryDir()),
-        expectedLibrarySchemaVersion: EXPECTED_LIBRARY_SCHEMA_VERSION,
-      });
+      let loaded: Awaited<ReturnType<typeof loadDefinitions>>;
+      try {
+        loaded = await loadDefinitions({
+          ...(existsSync(projectDefinitions) ? { project: new FsSource(projectDefinitions) } : {}),
+          ...(options.userLibrary
+            ? { user: new GitRefSource({ repoPath: resolve(options.userLibrary), ref: "HEAD" }) }
+            : {}),
+          builtIn: new FsSource(deps.builtInDir ?? shippedLibraryDir()),
+          expectedLibrarySchemaVersion: EXPECTED_LIBRARY_SCHEMA_VERSION,
+        });
+      } catch (error) {
+        // Unexpected I/O (a non-repo or empty repo for --user-library, an unreadable file): one line, exit 1.
+        const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];
+        const what = options.userLibrary
+          ? `user library ${resolve(options.userLibrary)}`
+          : "definitions";
+        deps.write(`error: cannot read ${what}: ${reason}`);
+        process.exitCode = 1;
+        return;
+      }
       const result = validateDefinitions(
         loaded.set,
         {

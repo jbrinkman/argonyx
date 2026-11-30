@@ -102,6 +102,18 @@ describe("argonyx validate (spec 04 R7)", () => {
     expect(out).toContain("unknown_tool");
   });
 
+  it("reports an unreadable --user-library as a one-line error and exits 1 (review: no raw stack trace)", async () => {
+    const notARepo = layerDir();
+    const out = await run(
+      ["validate", "--project-dir", validProject(), "--user-library", notARepo],
+      builtIn(),
+    );
+    expect(process.exitCode).toBe(1);
+    expect(out).toContain("error: cannot read user library");
+    expect(out).toContain(notARepo);
+    expect(out.split("\n")).toHaveLength(1);
+  });
+
   it("validates against the shipped built-in library by default", async () => {
     const out = await run(["validate", "--project-dir", validProject()]);
     expect(process.exitCode ?? 0).toBe(0);
