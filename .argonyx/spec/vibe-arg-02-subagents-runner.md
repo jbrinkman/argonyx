@@ -106,7 +106,7 @@ Auth for real runs: `runAgent` takes an optional fourth argument `options?: { mo
 
 1. Does Pi's built-in `bash` tool accept a runtime deadline? If yes, apply `toolTimeoutMs` to it. If no, add a package-owned `bash` tool wrapper that enforces `toolTimeoutMs` (kill after the deadline) and register it in place of the built-in, and say so in the PR.
 2. Does Pi accept a plain JSON Schema object as a tool's `parameters`, and does it reject invalid arguments before `execute`? If it needs a typebox schema, wrap the JSON Schema with typebox's `Type.Unsafe`; if that needs `typebox` as a dependency, add only that one dependency and update the dependency-boundary test and `README.md` accordingly.
-3. Environment-gated test (`ARGONYX_TEST_PI_PROVIDER=1` plus a provider extension path in `ARGONYX_TEST_PI_EXTENSION`): load a real provider extension (for example claude-cli) through `extensionFactories` or `additionalExtensionPaths` and run one trivial prompt. A failure is reported in the PR, not worked around, because it only affects the non-certifying CLI path.
+3. REMOVED in vibe-arg-05 (PR #24): this manual, credential-dependent test was never run and cannot run in CI; see `packages/subagents/README.md`. Original text: environment-gated test (`ARGONYX_TEST_PI_PROVIDER=1` plus a provider extension path in `ARGONYX_TEST_PI_EXTENSION`): load a real provider extension (for example claude-cli) through `extensionFactories` or `additionalExtensionPaths` and run one trivial prompt. A failure is reported in the PR, not worked around, because it only affects the non-certifying CLI path.
 
 ## 6. Relevant Files
 
@@ -134,7 +134,7 @@ tasks:
     acceptance_criteria:
       - The PR states whether bash accepts a runtime deadline and which fallback was used
       - The PR states whether plain JSON Schema works as tool parameters
-      - The gated real-provider test exists and skips with a clear message when its environment variable is unset
+      - (Removed with the real-provider test; see spike 3 note.)
     scope:
       - packages/subagents
   - id: types
@@ -219,7 +219,7 @@ pnpm --filter @argonyx/subagents test
 pnpm check
 ```
 
-Gated, run manually when the extension is available: `ARGONYX_TEST_PI_PROVIDER=1 ARGONYX_TEST_PI_EXTENSION=<path> pnpm --filter @argonyx/subagents test`.
+No manual or credential-dependent tests (the gated real-provider test was removed).
 
 ## 10. Stage criteria
 
@@ -227,6 +227,6 @@ Advances S4.5 (per-step model, token, and cost data are emitted for every assist
 
 ## 11. Risks and notes
 
-- Tests use the fake provider on Node 24 and 26 only; behavior against real providers and real network failures is covered by the gated test and by later specs.
+- Tests use the fake provider on Node 24 and 26 only; behavior against real providers and real network failures is covered by later specs.
 - Scoped file tools are not a sandbox. An agent given a general shell tool can read paths outside its worktree. The mitigation in the MVP is explicit per-agent tool allowlists (spec 04). The environment and home directory are not restricted for agent shells or gates (owner decision: that would be security theater with a performance cost); the risk is accepted and a real sandbox is later work.
 - Pi is pinned exactly; an upgrade is a deliberate PR that re-runs this package's isolation tests.
