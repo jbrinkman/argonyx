@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { openReadOnlyStore } from "../../src/db/open.js";
 import { addSecretValue } from "../../src/db/redact.js";
 import type { Store } from "../../src/db/store.js";
-import { seeded } from "./helpers.js";
+import { seeded, tempDir } from "./helpers.js";
 
 const T = "2026-01-01T00:00:00.000Z";
 
@@ -66,6 +67,11 @@ function runCli(path: string, args: string[]): string {
 }
 
 describe("export", () => {
+  afterEach(() => {
+    process.exitCode = undefined;
+    vi.restoreAllMocks();
+  });
+
   it("lists steps, LLM calls with cost fields, checks, and intents in order", () => {
     const { store, path, runId } = seedRichRun();
     store.close();
@@ -112,6 +118,25 @@ describe("export", () => {
     addSecretValue("pnpm test");
     const out = runCli(path, ["export", "run", runId, "--with-payloads"]);
     expect(out).not.toContain("pnpm test");
+  });
+
+  it("reports a missing database file and exits 1", () => {
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    const path = join(tempDir(), "missing.db");
+    const out = runCli(path, ["export", "run", "r1"]);
+    expect(stderr).toHaveBeenCalledWith(`no database at ${path}`);
+    expect(process.exitCode).toBe(1);
+    expect(out).toBe("");
+  });
+
+  it("reports an unknown run id and exits 1", () => {
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { store, path } = seeded();
+    store.close();
+    const out = runCli(path, ["export", "run", "nope"]);
+    expect(stderr).toHaveBeenCalledWith("run not found: nope");
+    expect(process.exitCode).toBe(1);
+    expect(out).toBe("");
   });
 
   it("cannot write through the read-only connection", () => {
