@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -16,7 +16,7 @@ describe("SQLite boundary", () => {
     const offenders = files(SRC)
       .filter((f) => f.endsWith(".ts"))
       .filter((f) => /node:sqlite|better-sqlite3/.test(readFileSync(f, "utf8")))
-      .map((f) => relative(SRC, f));
+      .map((f) => relative(SRC, f).split(sep).join("/"));
     expect(offenders).toEqual(["db/sqlite.ts"]);
   });
 
@@ -24,7 +24,7 @@ describe("SQLite boundary", () => {
     const offenders = files(SRC)
       .filter((f) => f.endsWith(".ts") && !f.startsWith(join(SRC, "db")))
       .filter((f) => /\b(SELECT|INSERT INTO|CREATE TABLE)\b/.test(readFileSync(f, "utf8")))
-      .map((f) => relative(SRC, f));
+      .map((f) => relative(SRC, f).split(sep).join("/"));
     expect(offenders).toEqual([]);
   });
 });

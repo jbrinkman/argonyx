@@ -51,6 +51,9 @@ describe("openStore", () => {
   it("picks the platform data directory", () => {
     expect(defaultDbPath({ XDG_DATA_HOME: "/x" }, "linux", "/h")).toBe("/x/argonyx/argonyx.db");
     expect(defaultDbPath({}, "darwin", "/h")).toBe("/h/.local/share/argonyx/argonyx.db");
-    expect(defaultDbPath({ LOCALAPPDATA: "C:\\L" }, "win32", "C:\\h")).toContain("argonyx.db");
+    expect(defaultDbPath({ LOCALAPPDATA: "C:\\L" }, "win32", "C:\\h")).toBe(
+      "C:\\L\\argonyx\\argonyx.db",
+    );
+    expect(defaultDbPath({}, "win32", "C:\\h")).toBe("C:\\h\\AppData\\Local\\argonyx\\argonyx.db");
   });
 });

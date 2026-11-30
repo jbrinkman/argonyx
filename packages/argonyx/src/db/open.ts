@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Db, openDb } from "./sqlite.js";
 import { createReadOnlyStore, createStore, type ReadOnlyStore, type Store } from "./store.js";
@@ -13,12 +13,13 @@ export function defaultDbPath(
   platform: NodeJS.Platform = process.platform,
   home: string = homedir(),
 ): string {
+  // The path flavor follows `platform`, not the host running this code.
   if (platform === "win32") {
-    const base = env.LOCALAPPDATA ?? join(home, "AppData", "Local");
-    return join(base, "argonyx", "argonyx.db");
+    const base = env.LOCALAPPDATA ?? win32.join(home, "AppData", "Local");
+    return win32.join(base, "argonyx", "argonyx.db");
   }
-  const base = env.XDG_DATA_HOME ?? join(home, ".local", "share");
-  return join(base, "argonyx", "argonyx.db");
+  const base = env.XDG_DATA_HOME ?? posix.join(home, ".local", "share");
+  return posix.join(base, "argonyx", "argonyx.db");
 }
 
 export interface Migration {
