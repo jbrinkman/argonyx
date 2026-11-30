@@ -157,6 +157,14 @@ describe("loadDefinitions problems (R1, D11)", () => {
     ).toBe(true);
   });
 
+  it("loads a definition saved with a UTF-8 BOM instead of reporting missing_front_matter (review nit)", async () => {
+    const b = builtIn();
+    put(b, "agents/bom/agent.md", `﻿${agentMd("bom")}`);
+    const { set, report } = await load({ builtIn: b });
+    expect([...set.agents.keys()]).toEqual(["bom"]);
+    expect(report.problems.map((p) => p.code)).not.toContain("missing_front_matter");
+  });
+
   it("reports unknown front-matter keys as warnings with a locator", async () => {
     const b = builtIn();
     put(b, "agents/a/agent.md", agentMd("a", { extra: "flavor: mint" }));

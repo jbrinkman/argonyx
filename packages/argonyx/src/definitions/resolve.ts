@@ -74,7 +74,8 @@ interface Candidate {
 }
 
 function text(file: DefinitionFile): string {
-  return Buffer.from(file.bytes).toString("utf8");
+  // Strip a leading UTF-8 BOM (common from Windows editors) so front matter and YAML still match.
+  return Buffer.from(file.bytes).toString("utf8").replace(/^﻿/, "");
 }
 
 /** Splits `---\n<yaml>\n---\n<body>`; undefined when the document has no front matter. */
