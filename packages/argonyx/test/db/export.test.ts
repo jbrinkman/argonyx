@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { openReadOnlyStore } from "../../src/db/open.js";
-import { addSecretValue } from "../../src/db/redact.js";
+import { addSecretValue, resetSharedRedactor } from "../../src/db/redact.js";
 import type { Store } from "../../src/db/store.js";
 import { seeded, tempDir } from "./helpers.js";
 
@@ -68,6 +68,7 @@ function runCli(path: string, args: string[]): string {
 
 describe("export", () => {
   afterEach(() => {
+    resetSharedRedactor();
     process.exitCode = undefined;
     vi.restoreAllMocks();
   });

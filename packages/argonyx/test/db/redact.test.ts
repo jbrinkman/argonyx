@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { sha256 } from "../../src/db/hash.js";
-import { createRedactor, redact, redactDeep } from "../../src/db/redact.js";
+import {
+  addSecretValue,
+  createRedactor,
+  redact,
+  redactDeep,
+  resetSharedRedactor,
+} from "../../src/db/redact.js";
 import { tempStore } from "./helpers.js";
 
 describe("redact", () => {
@@ -71,6 +77,13 @@ describe("redact", () => {
     r.addSecretValue("zebra-corn-42");
     r.addSecretValue("ab"); // too short to register
     expect(r.redact("x zebra-corn-42 y zebra-corn-42; ab")).toBe("x [REDACTED] y [REDACTED]; ab");
+  });
+
+  it("forgets registered secrets when the shared redactor is reset", () => {
+    addSecretValue("zebra-corn-42");
+    expect(redact("x zebra-corn-42")).toBe("x [REDACTED]");
+    resetSharedRedactor();
+    expect(redact("x zebra-corn-42")).toBe("x zebra-corn-42");
   });
 
   it("redacts nested strings and keeps JSON valid", () => {

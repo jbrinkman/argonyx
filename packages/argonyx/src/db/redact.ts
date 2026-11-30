@@ -46,6 +46,8 @@ const PATTERNS: Array<[RegExp, string]> = [
 export interface Redactor {
   redact(text: string): string;
   addSecretValue(value: string): void;
+  /** Forgets every registered secret value. */
+  clear(): void;
 }
 
 export function createRedactor(): Redactor {
@@ -53,6 +55,9 @@ export function createRedactor(): Redactor {
   return {
     addSecretValue(value) {
       if (value.length >= MIN_SECRET_LENGTH) secrets.add(value);
+    },
+    clear() {
+      secrets.clear();
     },
     redact(text) {
       let out = text;
@@ -73,6 +78,9 @@ export const redact = (text: string): string => shared.redact(text);
 
 /** Registers an exact secret value (for example from the environment) to mask wherever it appears. */
 export const addSecretValue = (value: string): void => shared.addSecretValue(value);
+
+/** Forgets every value registered with `addSecretValue`. For tests, so one test's secrets don't leak into the next. */
+export const resetSharedRedactor = (): void => shared.clear();
 
 /** Redacts every string inside a JSON-like value. Used for export output. */
 export function redactDeep<T>(value: T): T {
