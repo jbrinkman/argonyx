@@ -122,14 +122,13 @@ A turn is `{ text }`, `{ toolCalls, text? }`, or `{ error }`, each with optional
 
 ## Tests
 
-`pnpm --filter @argonyx/subagents test`. One test loads a real provider extension and is gated:
+`pnpm --filter @argonyx/subagents test`. Every test runs unattended against the fake provider.
 
-```
-ARGONYX_TEST_PI_PROVIDER=1 \
-ARGONYX_TEST_PI_EXTENSION=<path to the provider extension> \
-ARGONYX_TEST_PI_MODEL=<provider/id> \
-pnpm --filter @argonyx/subagents test
-```
+There is deliberately no test against a real provider. Argonyx is a fully automated workflow, and
+a test that needs a person to supply a provider extension and logged-in credentials never runs in
+CI. It gives no signal and can rot unnoticed. The one such test (spec 02 spike 3) was merged
+without ever being run, so it was removed. Real-provider behavior is covered only if it can be
+exercised automatically in CI without stored credentials.
 
 Pi packages are pinned to an exact version. Upgrading them is a deliberate change that re-runs the
 isolation tests.
