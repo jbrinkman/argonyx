@@ -197,3 +197,22 @@ describe("schemas: workflow (R1, D7)", () => {
     expect(parsed.warnings.some((w) => w.message.includes("mystery"))).toBe(true);
   });
 });
+
+describe("schemas: loop key (spec 04 section 5: a loop's key is its own name)", () => {
+  it("takes its id from the loop name and needs no id field", () => {
+    const parsed = parseWorkflow({
+      name: "x",
+      steps: [
+        {
+          loop: "qa",
+          max_iterations: 2,
+          until: "${{ steps.r.result.status == 'pass' }}",
+          on_exhausted: "fail",
+          steps: [{ id: "r", agent: "a" }],
+        },
+      ],
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.steps[0]?.id).toBe("qa");
+  });
+});

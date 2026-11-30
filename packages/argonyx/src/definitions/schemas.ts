@@ -396,6 +396,8 @@ const STEP_TYPES = [
   "actions",
 ] as const;
 const COMMON_STEP_KEYS = ["id", "if"];
+// A loop is keyed by its own name (spec 04 section 5), so `id` is not one of its keys.
+const LOOP_COMMON_STEP_KEYS = ["if"];
 const STEP_KEYS: Record<(typeof STEP_TYPES)[number], string[]> = {
   agent: ["agent", "inputs", "gates", "guards", "timeout_seconds", "commit", "context"],
   plan: ["plan"],
@@ -487,7 +489,13 @@ function parseStep(
     return undefined;
   }
   const type = types[0] as (typeof STEP_TYPES)[number];
-  warnings.push(...unknownKeys(raw, [...COMMON_STEP_KEYS, ...STEP_KEYS[type]], locator));
+  warnings.push(
+    ...unknownKeys(
+      raw,
+      [...(type === "loop" ? LOOP_COMMON_STEP_KEYS : COMMON_STEP_KEYS), ...STEP_KEYS[type]],
+      locator,
+    ),
+  );
   const before = errors.length;
 
   if (raw.if !== undefined && typeof raw.if !== "string") {
@@ -502,13 +510,6 @@ function parseStep(
   let id: string;
   if (type === "loop") {
     id = typeof raw.loop === "string" ? raw.loop : "";
-    if (raw.id !== undefined) {
-      errors.push({
-        code: "invalid_step",
-        message: "a loop is keyed by its own name and takes no id",
-        locator: join(locator, "id"),
-      });
-    }
   } else if (typeof raw.id !== "string" || raw.id === "") {
     errors.push({
       code: "missing_field",
