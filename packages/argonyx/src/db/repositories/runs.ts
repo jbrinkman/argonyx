@@ -146,7 +146,10 @@ export function runsRepo(ctx: Ctx) {
       });
     },
 
-    /** A `finished` event also releases the issue's `active_runs` row. */
+    /**
+     * A `finished` event also releases the issue's `active_runs` row. Once a run is finished only
+     * a `verdict` may be appended.
+     */
     appendRunEvent(input: RunEventInput): void {
       if (input.kind === "finished" && !TERMINAL.includes(input.outcome ?? "")) {
         throw new Error(
@@ -154,6 +157,10 @@ export function runsRepo(ctx: Ctx) {
         );
       }
       db.transaction(() => {
+        const state = getRunState(input.runId);
+        if (input.kind !== "verdict" && state && TERMINAL.includes(state)) {
+          throw new Error(`run ${input.runId} is already finished; only a verdict can be appended`);
+        }
         insertRunEvent(input);
         if (input.kind === "finished") {
           db.run("DELETE FROM active_runs WHERE run_id = :runId", { runId: input.runId });

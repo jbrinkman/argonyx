@@ -31,7 +31,7 @@ Bulk content (step results, tool arguments and results, messages, gate output, p
 
 ### Run state and outcomes
 
-`createRun` inserts the run, a `started` event, and the `active_runs` row in one transaction, and returns `{ ok: false, reason: "active_run_exists" }` if the issue already has an active run. `getRunState` reads the latest of `started`, `paused`, `resumed`, `finished`. A `finished` event carries the machine outcome (`success`, `failed`, `cancelled`, `interrupted`) and releases the `active_runs` row. A later `verdict` event (`accepted`, `needed_rework`) is the human verdict. `consecutiveInterruptedRuns` follows `previous_run_id` back from the issue's latest run.
+`createRun` inserts the run, a `started` event, and the `active_runs` row in one transaction, and returns `{ ok: false, reason: "active_run_exists" }` if the issue already has an active run. `getRunState` reads the latest of `started`, `paused`, `resumed`, `finished`. A `finished` event carries the machine outcome (`success`, `failed`, `cancelled`, `interrupted`) and releases the `active_runs` row. After that only a `verdict` can be appended; any other event on a finished run throws. A later `verdict` event (`accepted`, `needed_rework`) is the human verdict. `consecutiveInterruptedRuns` follows `previous_run_id` back from the issue's latest run.
 
 ### Cost fields
 

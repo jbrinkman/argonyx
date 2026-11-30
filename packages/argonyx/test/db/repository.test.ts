@@ -66,6 +66,19 @@ describe("runs", () => {
     expect(store.listRunsByState("running")).toEqual([]);
   });
 
+  it("rejects non-verdict events on a finished run", () => {
+    const { store, runId } = seeded();
+    store.appendRunEvent({ runId, kind: "finished", outcome: "failed" });
+    expect(() => store.appendRunEvent({ runId, kind: "paused" })).toThrow(/already finished/);
+    expect(() => store.appendRunEvent({ runId, kind: "resumed" })).toThrow(/already finished/);
+    expect(() => store.appendRunEvent({ runId, kind: "finished", outcome: "success" })).toThrow(
+      /already finished/,
+    );
+    expect(store.getRunState(runId)).toBe("failed");
+    store.appendRunEvent({ runId, kind: "verdict", outcome: "accepted" });
+    expect(store.getRunState(runId)).toBe("failed");
+  });
+
   it("rejects a finished event without a terminal outcome", () => {
     const { store, runId } = seeded();
     expect(() => store.appendRunEvent({ runId, kind: "finished" })).toThrow(/outcome/);
