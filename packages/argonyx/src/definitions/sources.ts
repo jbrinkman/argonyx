@@ -31,6 +31,8 @@ export interface DefinitionSource {
   readRootFile(path: string): Promise<Uint8Array | undefined>;
   /** Every file under the source root, sorted by path (used for the built-in library hash). */
   allFiles(): Promise<DefinitionFile[]>;
+  /** A human-readable location for a path under the source root, for provenance and problem reports. */
+  locator(path: string): string;
   /** Present for a git-backed source: the commit the reads come from. */
   commitSha?(): Promise<string>;
 }
@@ -64,6 +66,10 @@ export class FsSource implements DefinitionSource {
 
   constructor(root: string) {
     this.root = root;
+  }
+
+  locator(path: string): string {
+    return join(this.root, path);
   }
 
   async list(kind: DefinitionKind): Promise<string[]> {
@@ -148,6 +154,10 @@ export class GitRefSource implements DefinitionSource {
       `${this.ref}^{commit}`,
     ]).then((out) => out.toString("utf8").trim());
     return this.sha;
+  }
+
+  locator(path: string): string {
+    return `${this.repoPath}@${this.ref}:${this.path(path)}`;
   }
 
   async list(kind: DefinitionKind): Promise<string[]> {
