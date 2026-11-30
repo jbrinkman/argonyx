@@ -16,6 +16,11 @@ export interface Db {
   all<T>(sql: string, params?: Params): T[];
   /** Runs `fn` in one write transaction. Nested calls join the outer transaction. */
   transaction<T>(fn: () => T): T;
+  /**
+   * Runs `fn` in one deferred transaction, so every read sees the same snapshot (WAL). It takes no
+   * write lock and works on a read-only connection. Nested calls join the outer transaction.
+   */
+  readTransaction<T>(fn: () => T): T;
   close(): void;
 }
 
@@ -43,6 +48,22 @@ export function openDb(path: string, options: OpenOptions = {}): Db {
     return stmt;
   };
 
+  const inTransaction = <T>(begin: string, fn: () => T): T => {
+    if (depth > 0) return fn();
+    raw.exec(begin);
+    depth++;
+    try {
+      const result = fn();
+      raw.exec("COMMIT");
+      return result;
+    } catch (error) {
+      raw.exec("ROLLBACK");
+      throw error;
+    } finally {
+      depth--;
+    }
+  };
+
   return {
     exec: (sql) => raw.exec(sql),
     run: (sql, params) => {
@@ -57,21 +78,8 @@ export function openDb(path: string, options: OpenOptions = {}): Db {
       statement(sql)
         .all(bind(params))
         .map((row) => ({ ...row }) as T),
-    transaction: <T>(fn: () => T): T => {
-      if (depth > 0) return fn();
-      raw.exec("BEGIN IMMEDIATE");
-      depth++;
-      try {
-        const result = fn();
-        raw.exec("COMMIT");
-        return result;
-      } catch (error) {
-        raw.exec("ROLLBACK");
-        throw error;
-      } finally {
-        depth--;
-      }
-    },
+    transaction: <T>(fn: () => T): T => inTransaction("BEGIN IMMEDIATE", fn),
+    readTransaction: <T>(fn: () => T): T => inTransaction("BEGIN", fn),
     close: () => {
       if (raw.isOpen) raw.close();
     },

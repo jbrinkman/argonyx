@@ -53,4 +53,4 @@ Nothing is deleted by default; there is no archive command yet.
 
 ## Export
 
-`argonyx export run <run-id> [--with-payloads] [--db <path>]` prints one run's records as JSON, read-only: run, definitions, events, steps with their events, LLM calls with usage and cost fields, messages, tool calls, guard and gate results, plan revisions, intents, limit events, and referenced payload hashes. Payload bodies appear only with `--with-payloads`. Rows use the schema's column names.
+`argonyx export run <run-id> [--with-payloads] [--db <path>]` prints one run's records as JSON, read-only: run, definitions, events, steps with their events, LLM calls with usage and cost fields, messages, tool calls, guard and gate results, plan revisions, intents, limit events, and referenced payload hashes. Payload bodies appear only with `--with-payloads`. Rows use the schema's column names. The export reads inside one read transaction, so a run that is still being written exports as a single consistent snapshot.

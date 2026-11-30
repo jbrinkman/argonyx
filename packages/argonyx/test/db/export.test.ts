@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { openReadOnlyStore } from "../../src/db/open.js";
 import { addSecretValue, resetSharedRedactor } from "../../src/db/redact.js";
-import type { Store } from "../../src/db/store.js";
+import { openDb, type Params } from "../../src/db/sqlite.js";
+import { createReadOnlyStore, type Store } from "../../src/db/store.js";
 import { seeded, tempDir } from "./helpers.js";
 
 const T = "2026-01-01T00:00:00.000Z";
@@ -138,6 +139,43 @@ describe("export", () => {
     expect(stderr).toHaveBeenCalledWith("run not found: nope");
     expect(process.exitCode).toBe(1);
     expect(out).toBe("");
+  });
+
+  it("exports one consistent snapshot while the run is still being written", () => {
+    const { store, path, runId } = seedRichRun();
+    const stepId = store.exportRun(runId)?.steps[1]?.step_id ?? "";
+    const ro = openDb(path, { readOnly: true });
+    let reads = 0;
+    // A write lands between the export's first and later reads.
+    const racing = {
+      ...ro,
+      all: <T>(sql: string, params?: Params): T[] => {
+        const rows = ro.all<T>(sql, params);
+        if (++reads === 1) {
+          store.recordLlmCall({
+            stepId,
+            provider: "late",
+            model: "m",
+            startedAt: T,
+            endedAt: T,
+            usage: { input: 1, output: 1 },
+          });
+        }
+        return rows;
+      },
+    };
+    const exported = createReadOnlyStore(racing).exportRun(runId);
+    expect(exported?.llm_calls.map((c) => c.provider)).not.toContain("late");
+    expect(store.exportRun(runId)?.llm_calls.map((c) => c.provider)).toContain("late");
+    ro.close();
+  });
+
+  it("opens a read transaction on a read-only connection", () => {
+    const { store, path } = seeded();
+    store.close();
+    const ro = openDb(path, { readOnly: true });
+    expect(ro.readTransaction(() => ro.get<{ x: number }>("SELECT 1 AS x"))).toEqual({ x: 1 });
+    ro.close();
   });
 
   it("cannot write through the read-only connection", () => {
