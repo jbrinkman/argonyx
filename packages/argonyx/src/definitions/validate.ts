@@ -218,6 +218,12 @@ function checkCondition(text: string, locator: string, w: Walk, markStatus: bool
         `check "${target.check}" declares only a status result`,
         locator,
       );
+    } else if (typeof c.literal !== "string" || !values.includes(c.literal)) {
+      w.out.error(
+        "condition_literal",
+        `check "${target.check}" status is one of ${values.join(", ")}, not ${JSON.stringify(c.literal)}`,
+        locator,
+      );
     }
     return;
   }
@@ -243,6 +249,20 @@ function checkCondition(text: string, locator: string, w: Walk, markStatus: bool
     w.out.error(
       "condition_field_type",
       `result field "${c.field}" of agent "${agent.name}" is neither an enum nor a boolean`,
+      locator,
+    );
+  } else if (Array.isArray(property.enum)) {
+    if (!property.enum.includes(c.literal)) {
+      w.out.error(
+        "condition_literal",
+        `${JSON.stringify(c.literal)} is not in the enum of result field "${c.field}" of agent "${agent.name}"`,
+        locator,
+      );
+    }
+  } else if (typeof c.literal !== "boolean") {
+    w.out.error(
+      "condition_literal",
+      `result field "${c.field}" of agent "${agent.name}" is a boolean, not compared with ${JSON.stringify(c.literal)}`,
       locator,
     );
   }

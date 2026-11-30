@@ -525,6 +525,85 @@ describe("rule 6: conditions", () => {
     });
     expect(ok.errors).toEqual([]);
   });
+  describe("condition literals (review)", () => {
+    const flagged = [
+      "---",
+      "name: flagged",
+      "description: d",
+      "tier: mid",
+      "tools: []",
+      "result:",
+      "  type: object",
+      "  properties:",
+      "    status:",
+      "      type: string",
+      "      enum: [pass, fail]",
+      "    clean:",
+      "      type: boolean",
+      "  required: [status]",
+      "---",
+      "p",
+      "",
+    ].join("\n");
+    const agentFlow = (cond: string) =>
+      validate({
+        agents: { flagged, a: agentMd("a") },
+        workflows: {
+          w: lines(
+            "name: w",
+            "steps:",
+            "  - id: f",
+            "    agent: flagged",
+            "  - id: g",
+            "    agent: a",
+            `    if: "${cond}"`,
+          ),
+        },
+      });
+    const checkFlow = (cond: string) =>
+      validate({
+        agents: { a: agentMd("a") },
+        workflows: {
+          w: lines(
+            "name: w",
+            "steps:",
+            "  - id: c",
+            "    check: issue_standard",
+            "  - id: g",
+            "    agent: a",
+            `    if: "${cond}"`,
+          ),
+        },
+      });
+    it("rejects a literal that is not in the field's enum", async () => {
+      expect(codes(await agentFlow("${{ steps.f.result.status == 'aproved' }}"))).toContain(
+        "condition_literal",
+      );
+      expect(codes(await agentFlow("${{ steps.f.result.status != 'aproved' }}"))).toContain(
+        "condition_literal",
+      );
+    });
+    it("rejects a non-boolean literal for a boolean field", async () => {
+      expect(codes(await agentFlow("${{ steps.f.result.clean == 'yes' }}"))).toContain(
+        "condition_literal",
+      );
+      expect(codes(await agentFlow("${{ steps.f.result.clean == 3 }}"))).toContain(
+        "condition_literal",
+      );
+    });
+    it("rejects a literal that is not one of the check's status values", async () => {
+      expect(codes(await checkFlow("${{ steps.c.result.status == 'conformant' }}"))).toContain(
+        "condition_literal",
+      );
+    });
+    it("accepts declared enum values, booleans, and check statuses", async () => {
+      expect((await agentFlow("${{ steps.f.result.status == 'pass' }}")).errors).toEqual([]);
+      expect((await agentFlow("${{ steps.f.result.clean != false }}")).errors).toEqual([]);
+      expect((await checkFlow("${{ steps.c.result.status == 'nonconforming' }}")).errors).toEqual(
+        [],
+      );
+    });
+  });
   it("makes a loop body step visible to later steps and to until, but not to the loop's own if", async () => {
     const loop = (ifLine: string[]) =>
       lines(
