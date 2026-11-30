@@ -22,11 +22,16 @@ export interface IssueSourceFixture {
   };
   /** Makes the next operation fail with that kind. */
   failNext(kind: ProviderErrorKind): void;
+  /**
+   * Makes time visibly pass: once this resolves, timestamps (`updatedAt`, marker event times)
+   * of a later operation compare strictly greater than those of any earlier one. Each fixture
+   * decides how (a fake clock or a real wait sized to the provider's timestamp resolution).
+   */
+  advanceTime(): Promise<void>;
   teardown(): Promise<void>;
 }
 
 const MISSING = "does-not-exist-9999";
-const tick = () => new Promise((resolve) => setTimeout(resolve, 15));
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
   try {
@@ -232,7 +237,7 @@ export function issueSourceCases(): ContractCase[] {
       });
       await fx.human.comment(key, "keep me");
       const before = await source.getIssue(key);
-      await tick();
+      await fx.advanceTime();
       await source.updateBody(key, "new body");
       const after = await source.getIssue(key);
       expect(after?.body).toBe("new body");
@@ -251,7 +256,7 @@ export function issueSourceCases(): ContractCase[] {
     const key = await fx.human.createIssue({ title: "U", body: "old" });
     await source.updateBody(key, "same");
     const once = await source.getIssue(key);
-    await tick();
+    await fx.advanceTime();
     await source.updateBody(key, "same");
     const twice = await source.getIssue(key);
     expect(twice?.body).toBe("same");
@@ -280,13 +285,13 @@ export function issueSourceCases(): ContractCase[] {
     const source = fx.source;
     const key = await fx.human.createIssue({ title: "W", body: "b" });
     const before = await source.getIssue(key);
-    await tick();
+    await fx.advanceTime();
     await source.setMarker(key, "running");
     const afterMarker = await source.getIssue(key);
     expect(Date.parse(afterMarker?.updatedAt ?? "")).toBeGreaterThan(
       Date.parse(before?.updatedAt ?? ""),
     );
-    await tick();
+    await fx.advanceTime();
     await source.postComment(key, "c");
     const afterComment = await source.getIssue(key);
     expect(Date.parse(afterComment?.updatedAt ?? "")).toBeGreaterThan(
@@ -298,9 +303,9 @@ export function issueSourceCases(): ContractCase[] {
     const source = fx.source;
     const key = await fx.human.createIssue({ title: "E", body: "b" });
     const since = new Date(Date.now() - 1000).toISOString();
-    await tick();
+    await fx.advanceTime();
     await fx.human.addMarker(key, "trigger");
-    await tick();
+    await fx.advanceTime();
     await fx.human.removeMarker(key, "trigger");
     const events = await source.markerEvents(key, since);
     const trigger = events.filter((e) => e.marker === "trigger");
@@ -314,11 +319,11 @@ export function issueSourceCases(): ContractCase[] {
   add("markerEvents honors since", async (fx) => {
     const source = fx.source;
     const key = await fx.human.createIssue({ title: "E", body: "b" });
-    await tick();
+    await fx.advanceTime();
     await fx.human.addMarker(key, "trigger");
-    await tick();
+    await fx.advanceTime();
     const mid = new Date().toISOString();
-    await tick();
+    await fx.advanceTime();
     await fx.human.removeMarker(key, "trigger");
     const events = await source.markerEvents(key, mid);
     expect(events.map((e) => `${e.marker}:${e.change}`)).toEqual(["trigger:removed"]);

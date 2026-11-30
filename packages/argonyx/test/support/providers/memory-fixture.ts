@@ -325,6 +325,7 @@ export function createMemoryIssueSourceFixture(
       },
     },
     failNext: (kind) => failures.set(kind),
+    advanceTime: () => new Promise((resolve) => setTimeout(resolve, 15)),
     teardown: async () => {},
   };
 }
