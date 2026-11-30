@@ -50,7 +50,7 @@ A provider is a `ProviderModule`: a `kind`, a typebox `configSchema` for its set
    runCodeHostContract("my provider", async () => myCodeHostFixture());
    ```
 
-   Tests that need external tools or services are gated by an environment variable and skip with a clear message.
+   Provider tests must run unattended in CI: use a local stand-in or a service available without stored credentials. No skipped or environment-gated tests.
 5. If the suites cannot express a behavior your provider needs, amend spec 05 before changing the interface.
 
 ## Contract suites
