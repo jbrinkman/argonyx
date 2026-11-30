@@ -31,6 +31,28 @@ describe("normalizeUsage", () => {
     expect(normalizeUsage({ ...base, costFromProvider: false }).cost_basis).toBe("notional");
   });
 
+  it("leaves cost unset and estimated when tokens are reported without a cost", () => {
+    expect(normalizeUsage({ input: 10, output: 5 })).toMatchObject({
+      input_tokens: 10,
+      output_tokens: 5,
+      token_source: "provider_reported",
+      cost_basis: "estimated",
+      cost_total: null,
+      method_id: null,
+    });
+    expect(normalizeUsage({ input: 10, output: 5, cost: {} })).toMatchObject({
+      cost_basis: "estimated",
+      cost_total: null,
+    });
+  });
+
+  it("keeps a reported cost of zero as a real zero", () => {
+    expect(normalizeUsage({ input: 10, output: 5, cost: { total: 0 } })).toMatchObject({
+      cost_basis: "notional",
+      cost_total: 0,
+    });
+  });
+
   it("records unknown when there is nothing to go on", () => {
     expect(normalizeUsage(undefined).token_source).toBe("unknown");
     expect(normalizeUsage({ input: 0, output: 0 }).token_source).toBe("unknown");
@@ -95,6 +117,38 @@ describe("pricing and estimated rows", () => {
     expect(calls.map((c) => [c.seq, c.cost_total, c.cost_basis])).toEqual([
       [1, 2, "estimated"],
       [2, 7, "billed"],
+    ]);
+  });
+
+  it("prices reported tokens that came without a cost, and leaves NULL when there is no price", () => {
+    const { store, runId } = seeded();
+    const stepId = store.startStep({ runId, path: "a", stepKey: "a", kind: "agent" });
+    const t = "2026-06-01T00:00:00Z";
+    const call = (model: string) =>
+      store.recordLlmCall({
+        stepId,
+        provider: "p",
+        model,
+        startedAt: t,
+        endedAt: t,
+        usage: { input: 1_000_000, output: 0 },
+      });
+    store.recordPricing({
+      provider: "p",
+      model: "priced",
+      effective_from: "2026-01-01T00:00:00Z",
+      input_per_mtok: 3,
+      output_per_mtok: 0,
+      cache_read_per_mtok: 0,
+      cache_write_per_mtok: 0,
+      version: "v1",
+    });
+    call("priced");
+    call("unpriced");
+    const calls = store.exportRun(runId)?.llm_calls ?? [];
+    expect(calls.map((c) => [c.cost_total, c.cost_basis, c.token_source])).toEqual([
+      [3, "estimated", "provider_reported"],
+      [null, "estimated", "provider_reported"],
     ]);
   });
 });

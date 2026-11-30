@@ -107,7 +107,11 @@ export function llmRepo(ctx: Ctx) {
     recordLlmCall(input: RecordLlmCallInput): string {
       const step = requireStep(ctx, input.stepId);
       const usage = normalizeUsage(input.usage, input.estimateFrom);
-      if (usage.token_source === "estimated") {
+      if (
+        usage.cost_basis === "estimated" &&
+        usage.cost_total === null &&
+        usage.input_tokens !== null
+      ) {
         const price = priceFor(input.provider, input.model, input.endedAt);
         if (price) usage.cost_total = costFromPrice(usage, price);
       }

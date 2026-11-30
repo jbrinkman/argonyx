@@ -74,15 +74,18 @@ export function normalizeUsage(
       method_id: text ? CHARS_PER_TOKEN_V1 : null,
     };
   }
+  // Tokens were reported but no cost came with them: leave the cost unset so it can be priced from
+  // the `pricing` table, never a silent zero.
+  const reportedCost = usage.cost?.total;
   const fromProvider = usage.costFromProvider ?? usage.cost?.totalFromProvider === true;
   return {
     input_tokens: usage.input,
     output_tokens: usage.output,
     cache_read_tokens: cache.read,
     cache_write_tokens: cache.write,
-    cost_total: usage.cost?.total ?? 0,
+    cost_total: reportedCost ?? null,
     token_source: "provider_reported",
-    cost_basis: fromProvider ? "billed" : "notional",
+    cost_basis: reportedCost === undefined ? "estimated" : fromProvider ? "billed" : "notional",
     method_id: null,
   };
 }

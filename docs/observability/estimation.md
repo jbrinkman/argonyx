@@ -11,14 +11,14 @@ Every `llm_calls` row says where its numbers came from. Nothing is silently gues
 | | `unknown` | No usage was available and no text was supplied to estimate from. Token columns are `NULL`. |
 | `cost_basis` | `billed` | Pi's `cost.totalFromProvider` was true: the provider reported the actual charge. |
 | | `notional` | Pi computed the cost from its own model price table. It is a list-price figure, not a charge. |
-| | `estimated` | The cost was computed from Argonyx's `pricing` table over estimated tokens, or could not be priced. |
+| | `estimated` | The cost was computed from Argonyx's `pricing` table, either over estimated tokens or because the provider reported tokens without a cost. If there is no pricing row, `cost_total` is `NULL`. |
 | `method_id` | `chars_per_token_v1` or `NULL` | The estimation method. `NULL` when nothing was estimated. |
 
 Providers that cost nothing (for example ACP-based CLI providers) never record `billed`. They report `notional`, or `estimated` when their token counts are zero.
 
 ## What is estimated
 
-Only calls where the provider reports **both** input and output tokens as zero. Calls with any reported tokens are stored as reported, and their cost is Pi's `cost.total`. Cache read and write token counts are copied through; they are not estimated.
+Only calls where the provider reports **both** input and output tokens as zero. Calls with any reported tokens are stored as reported, and their cost is Pi's `cost.total`. If Pi reports tokens but no `cost.total`, the tokens stay `provider_reported` and only the cost is derived from the `pricing` table (`cost_basis` `estimated`); a reported `cost.total` of `0` is kept as `0`. Cache read and write token counts are copied through; they are not estimated.
 
 ## Method `chars_per_token_v1`
 
