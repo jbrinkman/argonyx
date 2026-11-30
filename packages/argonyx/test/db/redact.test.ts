@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { sha256 } from "../../src/db/hash.js";
+import { createRedactor, redact, redactDeep } from "../../src/db/redact.js";
+import { tempStore } from "./helpers.js";
+
+describe("redact", () => {
+  const cases: Array<[string, string, string]> = [
+    ["GitHub token", "tok ghp_abcdefghijklmnopqrstuvwxyz0123456789 end", "tok [REDACTED] end"],
+    ["fine-grained PAT", "github_pat_11ABCDEFG0123456789_abcdefghijklmnop", "[REDACTED]"],
+    ["sk key", "key sk-proj-abcdefghijklmnopqrstu", "key [REDACTED]"],
+    ["AWS key id", "id AKIAIOSFODNN7EXAMPLE.", "id [REDACTED]."],
+    ["Bearer", "curl -H x Bearer abc.def-123", "curl -H x Bearer [REDACTED]"],
+    [
+      "Authorization",
+      "Authorization: Basic dXNlcjpwYXNz\nHost: x",
+      "Authorization: [REDACTED]\nHost: x",
+    ],
+    [
+      "private key",
+      "a\n-----BEGIN RSA PRIVATE KEY-----\nMIIB\nxyz\n-----END RSA PRIVATE KEY-----\nb",
+      "a\n[REDACTED]\nb",
+    ],
+    [
+      "key=value",
+      "API_KEY=hunter2 and db_password='pa ss' ok",
+      "API_KEY=[REDACTED] and db_password=[REDACTED] ok",
+    ],
+    ["token=", "?token=abc123&x=1", "?token=[REDACTED]&x=1"],
+    ["JSON key", '{"client_secret": "s3cr3t", "n": 1}', '{"client_secret": "[REDACTED]", "n": 1}'],
+  ];
+  it.each(cases)("masks %s", (_n, input, expected) => {
+    expect(redact(input)).toBe(expected);
+  });
+
+  it("leaves ordinary text unchanged", () => {
+    const text = "The token budget is 5000 tokens; input_tokens=12. Use a secret-free design.";
+    expect(redact(text)).toBe(text);
+    expect(redact("Authorization is discussed here")).toBe("Authorization is discussed here");
+  });
+
+  it("masks registered secret values wherever they appear", () => {
+    const r = createRedactor();
+    r.addSecretValue("zebra-corn-42");
+    r.addSecretValue("ab"); // too short to register
+    expect(r.redact("x zebra-corn-42 y zebra-corn-42; ab")).toBe("x [REDACTED] y [REDACTED]; ab");
+  });
+
+  it("redacts nested strings and keeps JSON valid", () => {
+    const out = redactDeep({ a: ["Authorization: Bearer abc"], n: 1, b: { c: "ok" } });
+    expect(JSON.parse(JSON.stringify(out))).toEqual({
+      a: ["Authorization: [REDACTED]"],
+      n: 1,
+      b: { c: "ok" },
+    });
+  });
+
+  it("hashes stored payloads over the redacted text", () => {
+    const { store } = tempStore();
+    const hash = store.putPayload("password=hunter2 here", "t");
+    const body = store.getPayload(hash);
+    expect(body).toBe("password=[REDACTED] here");
+    expect(sha256(body ?? "")).toBe(hash);
+  });
+});

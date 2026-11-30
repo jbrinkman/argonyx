@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -b packages/subagents/tsconfig.build.json packages/argonyx/tsconfig.build.json",
+    "build": "tsc -b packages/subagents/tsconfig.build.json packages/argonyx/tsconfig.build.json && node packages/argonyx/scripts/copy-assets.mjs",
     "typecheck": "pnpm -r exec tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
     "format:check": "biome format .",

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { Command } from "commander";
+import { registerExport } from "./export.js";
 
 export function packageVersion(): string {
   const url = new URL("../../package.json", import.meta.url);
@@ -15,6 +16,7 @@ export function buildProgram(write: (line: string) => void = console.log): Comma
     .action(() => {
       write(packageVersion());
     });
+  registerExport(program, { write });
   return program;
 }
 
