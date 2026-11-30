@@ -53,8 +53,8 @@ describe("argonyx validate (spec 04 R7)", () => {
     for (const code of ["unknown_tool", "unknown_skill", "unknown_check", "unknown_agent"]) {
       expect(out).toContain(code);
     }
-    expect(out).toContain("agents/a");
-    expect(out).toContain("workflows/w");
+    expect(out).toMatch(/agents[\\/]a/);
+    expect(out).toMatch(/workflows[\\/]w/);
   });
 
   it("prints warnings without failing", async () => {
