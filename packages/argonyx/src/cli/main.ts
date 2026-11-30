@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Command } from "commander";
 import { registerExport } from "./export.js";
+import { registerValidate } from "./validate.js";
 
 export function packageVersion(): string {
   const url = new URL("../../package.json", import.meta.url);
@@ -8,7 +9,10 @@ export function packageVersion(): string {
   return pkg.version;
 }
 
-export function buildProgram(write: (line: string) => void = console.log): Command {
+export function buildProgram(
+  write: (line: string) => void = console.log,
+  options: { builtInDir?: string } = {},
+): Command {
   const program = new Command("argonyx").description("Argonyx workflow runner");
   program
     .command("version")
@@ -17,6 +21,10 @@ export function buildProgram(write: (line: string) => void = console.log): Comma
       write(packageVersion());
     });
   registerExport(program, { write });
+  registerValidate(program, {
+    write,
+    ...(options.builtInDir ? { builtInDir: options.builtInDir } : {}),
+  });
   return program;
 }
 

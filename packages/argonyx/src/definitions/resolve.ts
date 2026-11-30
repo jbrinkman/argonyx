@@ -20,6 +20,9 @@ import {
   KIND_DIRECTORY,
 } from "./sources.js";
 
+/** The built-in library schema version this Argonyx build expects (spec 04 D10). */
+export const EXPECTED_LIBRARY_SCHEMA_VERSION = 1;
+
 export type AgentDef = AgentDoc & { prompt: string; provenance: Provenance };
 export type SkillDef = SkillDoc & { body: string; provenance: Provenance };
 export type WorkflowDef = WorkflowDoc & { provenance: Provenance };
