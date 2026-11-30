@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   isProviderError,
@@ -27,8 +28,30 @@ describe("ProviderError (spec 05 R3)", () => {
     const cause = new Error("inner");
     const err = new ProviderError("rate_limited", "slow down", { retryAfterMs: 1500, cause });
     expect(err.retryAfterMs).toBe(1500);
-    expect(err.cause).toBe(cause);
+    expect(err.cause).toBeInstanceOf(Error);
+    expect((err.cause as Error).message).toBe("inner");
     expect(new ProviderError("transient", "x").retryAfterMs).toBeUndefined();
+  });
+
+  it("stores a redacted copy of the cause, never the original (review: cause bypassed redaction)", () => {
+    const secret = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+    const cause = Object.assign(
+      new Error(`Command failed: gh api -H "Authorization: Bearer ${secret}"`),
+      {
+        cmd: `gh api --token=${secret}`,
+        stderr: `token=${secret}`,
+        code: 1,
+      },
+    );
+    cause.stack = `Error: leaked ${secret}\n    at somewhere`;
+    const err = new ProviderError("unavailable", "gh failed", { cause });
+    expect(err.cause).not.toBe(cause);
+    expect(JSON.stringify(err, Object.getOwnPropertyNames(err))).not.toContain(secret);
+    expect(
+      JSON.stringify(err.cause, Object.getOwnPropertyNames(err.cause as object)),
+    ).not.toContain(secret);
+    expect(inspect(err, { depth: 10 })).not.toContain(secret);
+    expect(err.cause).toHaveProperty("code", "1");
   });
 
   it("a plain Error is not a ProviderError", () => {
