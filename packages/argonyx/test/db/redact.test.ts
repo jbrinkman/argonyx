@@ -56,6 +56,16 @@ describe("redact", () => {
     expect(redact("Authorization is discussed here")).toBe("Authorization is discussed here");
   });
 
+  it.each([
+    ["a long dashed run", "a-".repeat(50_000)],
+    ["a long dotted run", "a.".repeat(50_000)],
+    ["a long unclosed JSON-like line", `"${"token ".repeat(15_000)}`],
+  ])("redacts %s quickly", (_n, input) => {
+    const start = performance.now();
+    redact(input);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it("masks registered secret values wherever they appear", () => {
     const r = createRedactor();
     r.addSecretValue("zebra-corn-42");

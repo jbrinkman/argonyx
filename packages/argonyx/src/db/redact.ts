@@ -19,12 +19,18 @@ const PATTERNS: Array<[RegExp, string]> = [
   [/(\bBearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED}`],
   // JSON style: "some_token": "value"
   [
-    new RegExp(`("[^"\\\\\\n]*${KEY}[^"\\\\\\n]*"\\s*:\\s*")((?:[^"\\\\]|\\\\.)*)(")`, "gi"),
+    new RegExp(
+      `("[^"\\\\\\n]{0,64}${KEY}[^"\\\\\\n]{0,64}"\\s*:\\s*")((?:[^"\\\\]|\\\\.)*)(")`,
+      "gi",
+    ),
     `$1${REDACTED}$3`,
   ],
   // key=value, optionally quoted
   [
-    new RegExp(`(\\b[\\w.-]*${KEY}[\\w.-]*\\s*=\\s*)(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s"',;&]+)`, "gi"),
+    new RegExp(
+      `(\\b[\\w.-]{0,64}${KEY}[\\w.-]{0,64}\\s*=\\s*)(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s"',;&]+)`,
+      "gi",
+    ),
     `$1${REDACTED}`,
   ],
   // key: value (YAML, headers such as x-api-key), optionally quoted
