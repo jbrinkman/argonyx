@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import type { RunState } from "../../src/db/types.js";
 import { seeded, tempStore } from "./helpers.js";
 
 const T = "2026-01-01T00:00:00.000Z";
@@ -64,6 +65,36 @@ describe("runs", () => {
     expect(store.getRunState("missing")).toBeUndefined();
     expect(store.listRunsByState("success").map((r) => r.run_id)).toEqual([runId]);
     expect(store.listRunsByState("running")).toEqual([]);
+  });
+
+  it("lists runs by derived state, optionally scoped to a project", () => {
+    const { store, runId: running } = seeded("1");
+    store.registerProject({ projectId: "p2", alias: "oth", name: "Other" });
+    const start = (projectId: string, issueRef: string): string => {
+      const r = store.createRun({ projectId, issueProvider: "file", issueRef, workflow: "w" });
+      if (!r.ok) throw new Error("seed failed");
+      return r.runId;
+    };
+    const paused = start("p1", "2");
+    store.appendRunEvent({ runId: paused, kind: "paused", punchOut: "plan_approval" });
+    const resumed = start("p1", "3");
+    store.appendRunEvent({ runId: resumed, kind: "paused" });
+    store.appendRunEvent({ runId: resumed, kind: "resumed" });
+    const failed = start("p1", "4");
+    store.appendRunEvent({ runId: failed, kind: "finished", outcome: "failed" });
+    const otherDone = start("p2", "1");
+    store.appendRunEvent({ runId: otherDone, kind: "finished", outcome: "success" });
+    const ids = (state: RunState, projectId?: string) =>
+      store.listRunsByState(state, projectId).map((r) => r.run_id);
+
+    expect(ids("running")).toEqual([running, resumed]);
+    expect(ids("paused")).toEqual([paused]);
+    expect(ids("failed")).toEqual([failed]);
+    expect(ids("success")).toEqual([otherDone]);
+    expect(ids("success", "p1")).toEqual([]);
+    expect(ids("running", "p2")).toEqual([]);
+    expect(ids("failed", "p1")).toEqual([failed]);
+    expect(ids("cancelled")).toEqual([]);
   });
 
   it("rejects non-verdict events on a finished run", () => {

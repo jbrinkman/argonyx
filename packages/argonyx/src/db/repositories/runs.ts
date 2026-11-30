@@ -177,11 +177,21 @@ export function runsRepo(ctx: Ctx) {
     },
 
     listRunsByState(state: RunState, projectId?: string): RunRow[] {
-      const rows = db.all<RunRow>(
-        `SELECT r.* FROM runs r WHERE (:projectId IS NULL OR r.project_id = :projectId) ORDER BY r.rowid`,
-        { projectId },
+      // One query: the latest state-kind event per run decides the state (same rule as getRunState).
+      return db.all<RunRow>(
+        `SELECT r.* FROM runs r
+         JOIN run_events e ON e.rowid = (
+           SELECT MAX(rowid) FROM run_events WHERE run_id = r.run_id AND kind IN ${STATE_KINDS}
+         )
+         WHERE (:projectId IS NULL OR r.project_id = :projectId)
+           AND CASE e.kind
+             WHEN 'finished' THEN e.outcome
+             WHEN 'paused' THEN 'paused'
+             ELSE 'running'
+           END = :state
+         ORDER BY r.rowid`,
+        { projectId, state },
       );
-      return rows.filter((run) => getRunState(run.run_id) === state);
     },
 
     /** Runs ended `interrupted` in a row, following `previous_run_id` back from the issue's last run. */
