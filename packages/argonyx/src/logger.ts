@@ -1,5 +1,7 @@
 import pino, { type Logger } from "pino";
 
+export type { Logger };
+
 export interface LogContext {
   project_id?: string;
   run_id?: string;
