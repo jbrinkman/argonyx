@@ -14,6 +14,8 @@ pnpm check      # format check, lint, typecheck, and test. This is the gate.
 
 CI runs the same checks as `pnpm check` (format, lint, typecheck, test, with tests across Ubuntu, macOS, and Windows on Node 24 and 26) plus `pnpm audit`. Keep changes scoped to the task. Do not refactor unrelated code.
 
+Windows failures only show up in CI when you develop on macOS or Linux. Build paths with `node:path` and never compare them as strings with a hard-coded `/` or `\`; when a test checks a path in output, accept both separators. Do not assume `\n` line endings in files that git or a tool wrote, `sh` or `.sh` scripts, `chmod` modes, or case-sensitive file names. Before pushing, review the diff for these. This matches `AGENTS.md`.
+
 ## Test-driven development
 
 Tests come from the spec, not from the code. This matches `AGENTS.md`.

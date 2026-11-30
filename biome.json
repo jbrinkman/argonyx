@@ -54,6 +54,16 @@
           }
         }
       }
+    },
+    {
+      "includes": ["packages/argonyx/src/definitions/**", "packages/argonyx/test/definitions/**"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noTemplateCurlyInString": "off"
+          }
+        }
+      }
     }
   ]
 }

@@ -68,6 +68,7 @@ Read `docs/maturity-model/README.md` and the stage documents it lists (`stage-3.
 - Exceptions are for programmer errors and unexpected I/O failures. The run boundary catches them and records the run as failed.
 - Tests use Vitest. Biome handles linting and formatting.
 - New dependencies need a one-line justification in the PR and an MIT, Apache-2.0, BSD, or ISC license. Pi packages are pinned to an exact version and upgraded deliberately.
+- CI runs Windows, and local work is on macOS, so a Windows failure only shows up after a push. Do not compare paths as strings with `/` or `\\`: build them with `node:path`, and when a test checks a path in output, accept both separators. Do not assume `\n` line endings from files git or a tool wrote, `sh`, `.sh` scripts, `chmod` modes, or case-sensitive file names. Before pushing, grep the diff for hard-coded path separators and for OS assumptions.
 - Tests that need external tools or services (a real model, a real GitHub repo) are gated by an environment variable and skip with a clear message. A plain `pnpm test` must not start them.
 
 ## Test-driven development
