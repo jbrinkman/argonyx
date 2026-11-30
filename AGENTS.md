@@ -69,7 +69,7 @@ Read `docs/maturity-model/README.md` and the stage documents it lists (`stage-3.
 - Tests use Vitest. Biome handles linting and formatting.
 - New dependencies need a one-line justification in the PR and an MIT, Apache-2.0, BSD, or ISC license. Pi packages are pinned to an exact version and upgraded deliberately.
 - CI runs Windows, and local work is on macOS, so a Windows failure only shows up after a push. Do not compare paths as strings with `/` or `\\`: build them with `node:path`, and when a test checks a path in output, accept both separators. Do not assume `\n` line endings from files git or a tool wrote, `sh`, `.sh` scripts, `chmod` modes, or case-sensitive file names. Before pushing, grep the diff for hard-coded path separators and for OS assumptions.
-- Tests that need external tools or services (a real model, a real GitHub repo) are gated by an environment variable and skip with a clear message. A plain `pnpm test` must not start them.
+- Every test runs unattended, locally and in CI. There are no manual tests, no tests gated by an environment variable, and no skipped tests (`skip`, `skipIf`, `todo`). A test that needs an external tool or service must be fully automated: use a local stand-in (a fake provider, a temporary git repo, a local server), or run it in CI where the service is available without stored credentials. If a behavior cannot be tested automatically, report that instead of adding a test that never runs.
 
 ## Test-driven development
 
