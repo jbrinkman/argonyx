@@ -121,6 +121,17 @@ async function readLayer(
     return undefined;
   };
 
+  /** A definition's name must equal its directory name, so overrides and provenance stay predictable. */
+  const matchesDirectory = (name: string, dirName: string, locator: string): boolean => {
+    if (name === dirName) return true;
+    problem(
+      "name_directory_mismatch",
+      `name "${name}" must match its directory "${dirName}"`,
+      locator,
+    );
+    return false;
+  };
+
   for (const kind of KINDS) {
     for (const dirName of await source.list(kind)) {
       const dirPath = `${KIND_DIRECTORY[kind]}/${dirName}`;
@@ -140,7 +151,8 @@ async function readLayer(
           continue;
         }
         const doc = adopt(parseWorkflow(yaml.value), fileLocator);
-        if (doc) candidates.push({ ...base, name: doc.name, doc, text: "" });
+        if (doc && matchesDirectory(doc.name, dirName, fileLocator))
+          candidates.push({ ...base, name: doc.name, doc, text: "" });
         continue;
       }
       const split = splitFrontMatter(text(main));
@@ -161,7 +173,8 @@ async function readLayer(
         kind === "agent"
           ? adopt(parseAgentFrontMatter(yaml.value), fileLocator)
           : adopt(parseSkillFrontMatter(yaml.value), fileLocator);
-      if (doc) candidates.push({ ...base, name: doc.name, doc, text: split.body });
+      if (doc && matchesDirectory(doc.name, dirName, fileLocator))
+        candidates.push({ ...base, name: doc.name, doc, text: split.body });
     }
   }
   return { candidates, ...(commitSha ? { commitSha } : {}) };

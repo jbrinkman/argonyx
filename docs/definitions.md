@@ -84,11 +84,11 @@ Load problems (missing required fields, unknown keys as warnings, duplicate name
 | Rule | Error codes |
 |---|---|
 | 1 Required fields; unknown keys warn | `missing_field`, `invalid_field`, `unknown_key` (warning) |
-| 2 Names | `invalid_name`, `duplicate_name` |
+| 2 Names | `invalid_name`, `name_directory_mismatch` (a definition's `name` must equal its directory name; a mismatching definition is reported and skipped), `duplicate_name` |
 | 3 Agents | `unknown_tool`, `unknown_skill`, `missing_model_or_tier`, `unknown_tier`, `extensions_unsupported` |
 | 4 Result schemas | `invalid_result_schema`, `missing_status_enum` |
 | 5 References | `duplicate_step_id`, `unknown_check`, `unknown_agent`, `invalid_execute_plan`, `unknown_punch_out`, `unknown_action`, `unknown_guard`, `invalid_guard` |
-| 6 Conditions | `invalid_condition`, `condition_unknown_step`, `condition_later_step`, `condition_no_result`, `condition_unknown_field`, `condition_field_type` |
+| 6 Conditions | `invalid_condition`, `condition_unknown_step`, `condition_later_step`, `condition_no_result`, `condition_unknown_field`, `condition_field_type`, `condition_literal` (the literal must be in the field's enum, a boolean for a boolean field, or one of a check's status values) |
 | 7 Bounds | `missing_field` for `max_iterations`, `until`, `on_exhausted`, `max_rounds`; `invalid_field` for a non-positive value |
 | 8 Planners | `planner_plannable` |
 | 9 Plan before execute | `no_plan_step` |

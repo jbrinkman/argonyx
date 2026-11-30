@@ -176,12 +176,31 @@ describe("loadDefinitions problems (R1, D11)", () => {
     expect(report.problems).toEqual([]);
   });
 
-  it("reports two definitions with the same name in one layer", async () => {
+  it("reports a name that differs from its directory name and skips the definition (review)", async () => {
     const b = builtIn();
-    put(b, "agents/one/agent.md", agentMd("same"));
-    put(b, "agents/two/agent.md", agentMd("same"));
-    const { report } = await load({ builtIn: b });
-    expect(report.problems.some((p) => p.code === "duplicate_name")).toBe(true);
+    put(b, "agents/foo/agent.md", agentMd("bar"));
+    put(b, "agents/ok/agent.md", agentMd("ok"));
+    put(b, "skills/s1/SKILL.md", skillMd("other"));
+    put(b, "workflows/wf/workflow.yaml", "name: different\nsteps:\n  - id: s\n    agent: ok\n");
+    const { set, report } = await load({ builtIn: b });
+    expect([...set.agents.keys()]).toEqual(["ok"]);
+    expect(set.skills.size).toBe(0);
+    expect(set.workflows.size).toBe(0);
+    const mismatches = report.problems.filter((p) => p.code === "name_directory_mismatch");
+    expect(mismatches).toHaveLength(3);
+    expect(mismatches.some((p) => p.message.includes('"foo"') && p.message.includes('"bar"'))).toBe(
+      true,
+    );
+  });
+
+  it("lets a lower layer's definition take over when a higher layer's name mismatches its directory (review)", async () => {
+    const b = builtIn();
+    const p = layerDir();
+    put(b, "agents/foo/agent.md", agentMd("foo", { prompt: "built-in prompt" }));
+    put(p, "agents/foo/agent.md", agentMd("bar"));
+    const { set, report } = await load({ project: p, builtIn: b });
+    expect(set.agents.get("foo")?.provenance.layer).toBe("built_in");
+    expect(report.problems.some((x) => x.code === "name_directory_mismatch")).toBe(true);
   });
 });
 
