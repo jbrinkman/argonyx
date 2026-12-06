@@ -127,12 +127,17 @@ export class FileIssueSource implements IssueSource {
   async getIssueStates(keys: readonly string[]): Promise<ReadonlyMap<string, IssueState>> {
     return this.guard(async () => {
       const states = new Map<string, IssueState>();
+      // One directory read for the whole poll; the first file for a key wins, as in `find`.
+      const names = new Map<string, string>();
+      for (const entry of await this.scan())
+        if (!names.has(entry.key)) names.set(entry.key, entry.name);
       for (const key of keys) {
         states.set(
           key,
           await this.locked(key, async () => {
             try {
-              const loaded = await this.find(key);
+              const name = names.get(key);
+              const loaded = name === undefined ? null : await this.load(key, name);
               if (!loaded) return "missing";
               await this.observeRead(loaded);
               return loaded.parsed.state;
