@@ -123,6 +123,7 @@ async function runOne(
   const run = await runProcess({
     file: resolved.file,
     args: resolved.args,
+    windowsVerbatimArguments: resolved.verbatim,
     cwd: opts.worktreePath,
     env: gateEnv(opts.env),
     timeoutMs: timeoutSeconds * 1000,

@@ -22,6 +22,7 @@ test("[helpers] the default shell runs sh -ec, and bash, pwsh, and cmd use their
     file: "sh",
     args: ["-ec", "echo hi"],
     label: "sh",
+    verbatim: false,
   });
   expect(resolveShell("sh", "x", always)).toMatchObject({ args: ["-ec", "x"] });
   expect(resolveShell("bash", "x", always)).toMatchObject({ file: "bash", args: ["-ec", "x"] });
@@ -29,10 +30,15 @@ test("[helpers] the default shell runs sh -ec, and bash, pwsh, and cmd use their
     file: "pwsh",
     args: ["-NoProfile", "-NonInteractive", "-Command", "x"],
   });
-  expect(resolveShell("cmd", "x", always)).toMatchObject({
+  // With /s, cmd strips the outer quotes, so the script runs as written; the arguments are passed
+  // verbatim because Node's own quoting (backslash-escaped quotes) is not cmd's.
+  expect(resolveShell("cmd", 'node "C:\\my dir\\x.js"', always)).toMatchObject({
     file: "cmd",
-    args: ["/d", "/s", "/c", "x"],
+    args: ["/d", "/s", "/c", '"node "C:\\my dir\\x.js""'],
+    verbatim: true,
   });
+  expect(resolveShell("sh", "x", always)).toMatchObject({ verbatim: false });
+  expect(resolveShell("pwsh", "x", always)).toMatchObject({ verbatim: false });
 });
 
 test("[helpers] an unknown shell value is rejected", () => {

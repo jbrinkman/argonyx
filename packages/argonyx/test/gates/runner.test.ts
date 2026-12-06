@@ -173,3 +173,14 @@ test("[gate-runner] secrets in gate output are redacted from the result tail", a
   expect(r?.output).toContain("[REDACTED]");
   expect(r?.output).not.toContain("abcd1234efgh5678");
 });
+
+test("[gate-runner] shell: cmd runs a script with a quoted path on Windows and fails to start elsewhere", async () => {
+  const { run } = setup();
+  const [r] = await run([{ name: "cmd", run: node("ok"), shell: "cmd" }]);
+  if (process.platform === "win32") {
+    expect(r).toMatchObject({ passed: true, exitCode: 0 });
+    expect(r?.output).toContain("all good");
+  } else {
+    expect(r).toMatchObject({ passed: false, reason: "spawn_failed" });
+  }
+});

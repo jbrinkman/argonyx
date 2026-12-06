@@ -13,6 +13,8 @@ export interface ProcessSpec {
   timeoutMs: number;
   input?: string;
   signal?: AbortSignal;
+  /** Pass the arguments to the process unquoted (Windows only; needed for `cmd /s /c`). */
+  windowsVerbatimArguments?: boolean;
   /** Time between SIGTERM and SIGKILL. */
   killGraceMs?: number;
   /** Time to wait for output after the process exits, before finalizing. */
@@ -62,6 +64,7 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
         detached: process.platform !== "win32",
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
+        ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
     } catch (error) {
       resolve({
