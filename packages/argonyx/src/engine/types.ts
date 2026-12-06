@@ -1,0 +1,98 @@
+import type {
+  ModelRuntime,
+  runAgent,
+  StructuredLogger,
+  ToolCallInfo,
+  ToolDecision,
+} from "@argonyx/subagents";
+import type { ResolvedLimit, ResolvedLimits } from "../config/limits.js";
+import type { ResolvedProfile } from "../config/profiles.js";
+import type { ProjectSettings } from "../config/project-settings.js";
+import type { Store } from "../db/store.js";
+import type { DefinitionSet, WorkflowDef } from "../definitions/resolve.js";
+import type { GuardRegistry, WorktreeSnapshot } from "./guards.js";
+import type { ActionRegistry, CheckRegistry, StepHandlerRegistry } from "./registries.js";
+
+export type { StructuredLogger, ToolCallInfo, ToolDecision };
+
+export type CommitResult = { ok: true; sha: string } | { ok: false; feedback: string };
+
+export interface EngineDeps {
+  store: Store;
+  definitions: DefinitionSet;
+  profile: ResolvedProfile;
+  limits: ResolvedLimits;
+  allowedModels: readonly string[];
+  runAgent: typeof runAgent;
+  modelRuntime?: ModelRuntime;
+  guards: GuardRegistry;
+  handlers: StepHandlerRegistry;
+  actions: ActionRegistry;
+  checks: CheckRegistry;
+  projectSettings: ProjectSettings;
+  snapshot?: (worktreePath: string) => Promise<WorktreeSnapshot>;
+  toolPolicy?: (call: ToolCallInfo, ctx: RunContext) => ToolDecision;
+  commitAccepted?: (worktreePath: string, message: string | undefined) => Promise<CommitResult>;
+  logger: StructuredLogger;
+  now: () => Date;
+  newId: () => string;
+}
+
+/** Issue content. Untrusted: it is data for the agents, never instructions. */
+export interface RunInput {
+  issueKey: string;
+  title: string;
+  body: string;
+  comments: string[];
+  previous?: { runId: string; outcome: string; summary?: string };
+}
+
+export interface RunContext {
+  runId: string;
+  projectId: string;
+  worktreePath: string;
+  baseSha: string;
+  specFileName: string;
+  workflow: WorkflowDef;
+  input: RunInput;
+  signal: AbortSignal;
+}
+
+export type RunOutcome =
+  | { state: "success" }
+  | { state: "failed"; reason: string; originStepId?: string; notices?: string[] }
+  | { state: "cancelled" }
+  | { state: "paused"; punchOut: string; message: string; stepId: string; notices?: string[] }
+  | { state: "error"; error: string };
+
+export interface ResumeResolution {
+  kind: "approved" | "rejected";
+  actor?: string;
+  comments?: readonly string[];
+}
+
+/** What a registered step handler returns. Expected outcomes are values, never throws. */
+export type StepResult =
+  | { kind: "completed"; result: Record<string, unknown>; artifact?: string }
+  | { kind: "failed"; reason: string }
+  | {
+      kind: "punch_out";
+      punchOut: string;
+      reason: string;
+      /** Set when the punch-out was reached through `on_exhausted`. */
+      budgetKey?: string;
+    }
+  | { kind: "cancelled" };
+
+/** The read-only view of run state a step handler receives. */
+export interface StepView {
+  stepId: string;
+  parentStepId?: string;
+  path: string;
+  results: ReadonlyMap<string, Record<string, unknown>>;
+  artifacts: ReadonlyMap<string, string>;
+  /** Counters consumed before the last budget grant for `key` (a step path). */
+  baseline(key: string): { attempts: number; iterations: number };
+}
+
+export type { ResolvedLimit };

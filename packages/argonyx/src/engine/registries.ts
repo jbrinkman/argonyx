@@ -1,0 +1,55 @@
+import type { ExecutePlanStep, PlanStep } from "../definitions/schemas.js";
+import type { EngineDeps, RunContext, StepResult, StepView } from "./types.js";
+
+export type HandlerKind = "plan" | "execute_plan";
+
+export type StepHandler = (
+  deps: EngineDeps,
+  ctx: RunContext,
+  step: PlanStep | ExecutePlanStep,
+  state: StepView,
+) => Promise<StepResult>;
+
+/** Maps a step kind to its handler. Specs 11 and 12 register `plan` and `execute_plan`. */
+export interface StepHandlerRegistry {
+  resolve(kind: HandlerKind): StepHandler | undefined;
+}
+
+export interface ActionOutcome {
+  ok: boolean;
+  detail?: unknown;
+  /** The standardized issue body replaces the original for every later step. */
+  inputPatch?: { body?: string };
+}
+
+export interface FailureInfo {
+  reason: string;
+  originStepId?: string;
+  notices: readonly string[];
+}
+
+export interface EngineAction {
+  name: string;
+  run(
+    ctx: RunContext,
+    deps: EngineDeps,
+    args: Record<string, unknown>,
+    /** Present when the action runs from `on_failure.actions`. */
+    info?: { failure?: FailureInfo },
+  ): Promise<ActionOutcome>;
+}
+
+export interface ActionRegistry {
+  resolve(name: string): EngineAction | undefined;
+}
+
+export interface CheckOutcome {
+  status: string;
+  findings: string[];
+}
+
+export type CheckFn = (ctx: RunContext, deps: EngineDeps) => Promise<CheckOutcome>;
+
+export interface CheckRegistry {
+  resolve(name: string): CheckFn | undefined;
+}

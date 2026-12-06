@@ -190,6 +190,9 @@ importers:
 
   packages/argonyx:
     dependencies:
+      '@argonyx/subagents':
+        specifier: workspace:*
+        version: link:../subagents
       commander:
         specifier: ^15.1.0
         version: 15.1.0

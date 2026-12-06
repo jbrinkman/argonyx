@@ -1,0 +1,421 @@
+import type { ActionRef, LoopStep, Step } from "../definitions/schemas.js";
+import { pauseAt, runAgentStep } from "./agent-step.js";
+import { lowered } from "./limits.js";
+import { rebuildFromStore } from "./resume.js";
+import {
+  baselineOf,
+  emit,
+  evaluateIf,
+  type Flow,
+  failFlow,
+  finishStep,
+  newRunState,
+  OK,
+  openStep,
+  pathKey,
+  type ResumePosition,
+  type RunState,
+  stop,
+  storeResult,
+  view,
+} from "./run-state.js";
+import type { EngineDeps, ResumeResolution, RunContext, RunOutcome } from "./types.js";
+
+/** Walks `steps` in order. `resume`, when set, names where the first step to run is. */
+async function walk(
+  r: RunState,
+  steps: readonly Step[],
+  prefix: readonly string[],
+  parent: string | undefined,
+  resume: ResumePosition | undefined,
+): Promise<Flow> {
+  const start = resume ? Number(resume.segs[0]) : 0;
+  for (let i = start; i < steps.length; i++) {
+    const step = steps[i] as Step;
+    const here = i === start ? resume : undefined;
+    const flow = await runStep(r, step, [...prefix, String(i)], parent, here);
+    if (flow.k === "stop") return flow;
+  }
+  return OK;
+}
+
+async function runStep(
+  r: RunState,
+  step: Step,
+  segs: string[],
+  parent: string | undefined,
+  resume: ResumePosition | undefined,
+): Promise<Flow> {
+  const { deps, ctx } = r;
+  const path = pathKey(segs);
+  const inside = resume !== undefined && resume.segs.length > 1;
+  const target = resume !== undefined && resume.segs.length === 1;
+
+  // The punch-out itself was answered: continue after it.
+  if (target && resume.kind === "continue") return OK;
+
+  if (!resume && step.if !== undefined) {
+    const decided = evaluateIf(r, step.if);
+    if (!decided.ok) {
+      const o = openStep(r, {
+        path,
+        stepKey: step.id,
+        kind: step.kind,
+        ...(parent ? { parent } : {}),
+      });
+      if (!o.ok) return o.flow;
+      finishStep(r, o.stepId, "failed", { reason: `invalid_condition: ${decided.error}` });
+      return failFlow(r, `invalid_condition:${step.id}`, o.stepId);
+    }
+    if (!decided.value) {
+      const stepId = deps.store.startStep({
+        stepId: deps.newId(),
+        runId: ctx.runId,
+        path,
+        stepKey: step.id,
+        kind: step.kind,
+        ...(parent ? { parentStepId: parent } : {}),
+      });
+      deps.store.appendStepEvent({ stepId, kind: "skipped", reason: step.if });
+      return OK;
+    }
+  }
+
+  if (ctx.signal.aborted) return stop({ state: "cancelled" });
+
+  switch (step.kind) {
+    case "agent":
+      return runAgentStep(r, {
+        step,
+        path,
+        ...(parent ? { parent } : {}),
+        retrying: target,
+      });
+    case "loop":
+      return runLoop(r, step, segs, parent, resume);
+    default:
+      break;
+  }
+  if (inside) return failFlow(r, `resume_position_invalid:${path}`);
+
+  const opened = openStep(r, {
+    path,
+    stepKey: step.id,
+    kind: step.kind,
+    ...(parent ? { parent } : {}),
+  });
+  if (!opened.ok) return opened.flow;
+  const stepId = opened.stepId;
+  const fail = (reason: string): Flow => {
+    finishStep(r, stepId, "failed", { reason });
+    return failFlow(r, reason, stepId);
+  };
+
+  switch (step.kind) {
+    case "check": {
+      const check = deps.checks.resolve(step.check);
+      if (!check) return fail(`unknown_check:${step.check}`);
+      const outcome = await check(ctx, deps);
+      const result = { status: outcome.status, findings: outcome.findings };
+      const hash = storeResult(r, step.id, result, outcome.findings.join("\n"));
+      finishStep(r, stepId, "completed", { resultHash: hash });
+      return OK;
+    }
+    case "punch_out": {
+      finishStep(r, stepId, "punched_out", { reason: step.punchOut });
+      return pauseAt(r, step.punchOut, step.punchOut, stepId, path, undefined);
+    }
+    case "actions": {
+      const outcomes: Array<{ name: string; ok: boolean; detail?: unknown }> = [];
+      for (const ref of step.actions) {
+        const action = deps.actions.resolve(ref.name);
+        if (!action) return fail(`unknown_action:${ref.name}`);
+        const out = await action.run(ctx, deps, ref.args ?? {});
+        outcomes.push({
+          name: ref.name,
+          ok: out.ok,
+          ...(out.detail !== undefined ? { detail: out.detail } : {}),
+        });
+        if (out.inputPatch?.body !== undefined) {
+          ctx.input.body = out.inputPatch.body;
+          deps.store.appendRunEvent({
+            runId: ctx.runId,
+            kind: "issue_body_updated",
+            detail: {
+              action: ref.name,
+              step: step.id,
+              body_hash: deps.store.putPayload(out.inputPatch.body, "issue_body"),
+            },
+          });
+        }
+        if (!out.ok) {
+          const hash = storeResult(r, step.id, { actions: outcomes }, undefined);
+          finishStep(r, stepId, "failed", {
+            resultHash: hash,
+            reason: `action_failed:${ref.name}`,
+          });
+          return failFlow(r, `action_failed:${ref.name}`, stepId);
+        }
+      }
+      const hash = storeResult(r, step.id, { actions: outcomes }, undefined);
+      finishStep(r, stepId, "completed", { resultHash: hash });
+      return OK;
+    }
+    case "plan":
+    case "execute_plan": {
+      const handler = deps.handlers.resolve(step.kind);
+      if (!handler) return fail(`unsupported_step_kind:${step.kind}`);
+      let out = await handler(deps, ctx, step, view(r, stepId, parent, path));
+      if (ctx.signal.aborted && out.kind !== "completed") out = { kind: "cancelled" };
+      switch (out.kind) {
+        case "completed": {
+          const hash = storeResult(r, step.id, out.result, out.artifact);
+          finishStep(r, stepId, "completed", { resultHash: hash });
+          return OK;
+        }
+        case "failed":
+          return fail(out.reason);
+        case "cancelled":
+          finishStep(r, stepId, "cancelled");
+          return stop({ state: "cancelled" });
+        case "punch_out":
+          finishStep(r, stepId, "exhausted", { reason: out.reason });
+          return pauseAt(r, out.punchOut, out.reason, stepId, path, out.budgetKey ?? path);
+      }
+    }
+  }
+}
+
+async function runLoop(
+  r: RunState,
+  step: LoopStep,
+  segs: string[],
+  parent: string | undefined,
+  resume: ResumePosition | undefined,
+): Promise<Flow> {
+  const { deps, ctx } = r;
+  const path = pathKey(segs);
+  const scope = `run ${ctx.runId}, loop ${path} (${step.id})`;
+
+  let loopId = r.loopRows.get(path);
+  if (resume === undefined || loopId === undefined) {
+    const o = openStep(r, { path, stepKey: step.id, kind: "loop", ...(parent ? { parent } : {}) });
+    if (!o.ok) return o.flow;
+    loopId = o.stepId;
+    r.loopRows.set(path, loopId);
+  }
+  const rowId = loopId;
+
+  const max = lowered(deps.limits.max_iterations, {
+    value: step.maxIterations,
+    locator: `${ctx.workflow.provenance.locator}: loop ${step.id}.max_iterations`,
+  });
+  const base = baselineOf(r, path).iterations;
+  let n = r.iterations.get(path) ?? 0;
+
+  // Resuming inside iteration `n`: finish it from the inner position first.
+  let innerResume: ResumePosition | undefined;
+  let first = false;
+  if (resume && resume.segs.length > 1) {
+    if (resume.segs[1] !== step.id) return failFlow(r, `resume_position_invalid:${path}`, rowId);
+    n = Number(resume.segs[2]);
+    innerResume = { kind: resume.kind, segs: resume.segs.slice(3) };
+    first = true;
+  }
+
+  const done = (flow: Flow): Flow => {
+    if (flow.k === "stop") {
+      // A pause leaves the row open: resume reuses it.
+      if (flow.outcome.state === "cancelled") finishStep(r, rowId, "cancelled");
+      else if (flow.outcome.state === "failed") {
+        finishStep(r, rowId, "failed", { reason: flow.outcome.reason });
+      }
+      return flow;
+    }
+    return flow;
+  };
+
+  for (;;) {
+    if (!first) {
+      n += 1;
+      r.iterations.set(path, n);
+    }
+    const flow = await walk(
+      r,
+      step.steps,
+      [...segs, step.id, String(n)],
+      rowId,
+      first ? innerResume : undefined,
+    );
+    first = false;
+    if (flow.k === "stop") return done(flow);
+
+    const decided = evaluateIf(r, step.until);
+    if (!decided.ok) {
+      finishStep(r, rowId, "failed", { reason: `invalid_condition: ${decided.error}` });
+      return failFlow(r, `invalid_condition:${step.id}`, rowId);
+    }
+    if (decided.value) {
+      finishStep(r, rowId, "completed");
+      return OK;
+    }
+    if (ctx.signal.aborted) return done(stop({ state: "cancelled" }));
+    if (n - base >= max.value) {
+      emit(r, {
+        key: "max_iterations",
+        scope,
+        value: max.value,
+        source: max.source,
+        locator: max.locator,
+        ...(max.ceiling !== undefined ? { ceiling: max.ceiling } : {}),
+        effect:
+          step.onExhausted === "fail"
+            ? `the loop ran ${max.value} iterations without its until condition becoming true; the run failed.`
+            : `the loop ran ${max.value} iterations without its until condition becoming true; the run paused at punch-out ${step.onExhausted}, and approval grants one fresh budget.`,
+        adjust: [],
+      });
+      finishStep(r, rowId, "exhausted", { reason: "loop_exhausted" });
+      if (step.onExhausted === "fail") return failFlow(r, `loop_exhausted:${step.id}`, rowId);
+      return pauseAt(r, step.onExhausted, `loop_exhausted:${step.id}`, rowId, path, path);
+    }
+  }
+}
+
+async function runOnFailure(
+  r: RunState,
+  failure: { reason: string; originStepId?: string },
+): Promise<void> {
+  const { deps, ctx } = r;
+  const actions: ActionRef[] = ctx.workflow.onFailure?.actions ?? [];
+  if (actions.length === 0) return;
+  const o = deps.store.startStep({
+    stepId: deps.newId(),
+    runId: ctx.runId,
+    path: "on_failure",
+    stepKey: "on_failure",
+    kind: "actions",
+  });
+  const outcomes: Array<{ name: string; ok: boolean; detail?: unknown; error?: string }> = [];
+  for (const ref of actions) {
+    const action = deps.actions.resolve(ref.name);
+    if (!action) {
+      outcomes.push({ name: ref.name, ok: false, error: "unknown_action" });
+      continue;
+    }
+    try {
+      const out = await action.run(ctx, deps, ref.args ?? {}, {
+        failure: {
+          reason: failure.reason,
+          ...(failure.originStepId !== undefined ? { originStepId: failure.originStepId } : {}),
+          notices: [...r.notices],
+        },
+      });
+      outcomes.push({
+        name: ref.name,
+        ok: out.ok,
+        ...(out.detail !== undefined ? { detail: out.detail } : {}),
+      });
+    } catch (error) {
+      outcomes.push({
+        name: ref.name,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  const hash = deps.store.putPayload(JSON.stringify({ actions: outcomes }), "result");
+  finishStep(r, o, outcomes.every((x) => x.ok) ? "completed" : "failed", { resultHash: hash });
+}
+
+/** Turns the final flow into the run's end state and records `finished` (or leaves it paused). */
+async function conclude(r: RunState, flow: Flow): Promise<RunOutcome> {
+  const { deps, ctx } = r;
+  if (flow.k === "ok") {
+    deps.store.appendRunEvent({ runId: ctx.runId, kind: "finished", outcome: "success" });
+    return { state: "success" };
+  }
+  const outcome = flow.outcome;
+  switch (outcome.state) {
+    case "failed":
+      await runOnFailure(r, outcome);
+      deps.store.appendRunEvent({
+        runId: ctx.runId,
+        kind: "finished",
+        outcome: "failed",
+        reason: outcome.reason,
+      });
+      return outcome;
+    case "cancelled":
+      deps.store.appendRunEvent({ runId: ctx.runId, kind: "finished", outcome: "cancelled" });
+      return outcome;
+    default:
+      return outcome;
+  }
+}
+
+export async function executeRun(deps: EngineDeps, ctx: RunContext): Promise<RunOutcome> {
+  const state = deps.store.getRunState(ctx.runId);
+  if (state === undefined) return { state: "error", error: `unknown run ${ctx.runId}` };
+  if (state !== "running")
+    return { state: "error", error: `run ${ctx.runId} is ${state}, not running` };
+  const r = newRunState(deps, ctx);
+  const flow = await walk(r, ctx.workflow.steps, [], undefined, undefined);
+  return conclude(r, flow);
+}
+
+export async function resumeRun(
+  deps: EngineDeps,
+  ctx: RunContext,
+  resolution: ResumeResolution,
+): Promise<RunOutcome> {
+  const state = deps.store.getRunState(ctx.runId);
+  if (state !== "paused") {
+    return {
+      state: "error",
+      error: `run ${ctx.runId} is ${state ?? "unknown"}, not paused; only a paused run can resume`,
+    };
+  }
+  const r = newRunState(deps, ctx);
+  const rebuilt = rebuildFromStore(r);
+  if (!rebuilt.ok) return { state: "error", error: rebuilt.error };
+  const { position, budgetKey, pausedStepId } = rebuilt;
+  const { store } = deps;
+  const comments = resolution.comments ?? [];
+
+  if (resolution.kind === "rejected") {
+    store.appendRunEvent({
+      runId: ctx.runId,
+      kind: "rejected",
+      ...(resolution.actor !== undefined ? { actor: resolution.actor } : {}),
+      ...(comments.length > 0 ? { detail: { comments } } : {}),
+    });
+    return conclude(r, failFlow(r, "rejected", pausedStepId));
+  }
+
+  store.appendRunEvent({
+    runId: ctx.runId,
+    kind: "approved",
+    ...(resolution.actor !== undefined ? { actor: resolution.actor } : {}),
+    ...(comments.length > 0 ? { detail: { comments } } : {}),
+  });
+  store.appendRunEvent({ runId: ctx.runId, kind: "resumed" });
+  if (comments.length > 0) ctx.input.comments = [...ctx.input.comments, ...comments];
+
+  if (position.kind === "retry" && budgetKey !== undefined) {
+    const counters = {
+      attempts: r.attempts.get(budgetKey) ?? 0,
+      iterations: r.iterations.get(budgetKey) ?? 0,
+    };
+    r.baselines.set(budgetKey, counters);
+    store.appendRunEvent({
+      runId: ctx.runId,
+      kind: "budget_granted",
+      ...(resolution.actor !== undefined ? { actor: resolution.actor } : {}),
+      punchOut: rebuilt.punchOut,
+      detail: { budgetKey, ...counters },
+    });
+  }
+
+  const flow = await walk(r, ctx.workflow.steps, [], undefined, position);
+  return conclude(r, flow);
+}
