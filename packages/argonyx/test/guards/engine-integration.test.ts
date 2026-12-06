@@ -92,21 +92,66 @@ test("[engine-integration] a final list with no gates fails the run with no_gate
   expect(h.scripted.calls).toHaveLength(0);
 });
 
-test("[engine-integration] the engine takes a snapshot before each attempt and uses the tool policy", async () => {
-  const { h } = rig([OK], { builder: [{ ok: { status: "pass" } }] });
+test("[engine-integration] one snapshot is taken for a two-attempt step and both attempts' guards receive it", async () => {
+  const { h } = rig([OK], {
+    builder: [{ ok: { status: "pass" } }],
+  });
   const snapshots: string[] = [];
   const real = h.deps.snapshot;
   h.deps.snapshot = async (wt) => {
     snapshots.push(wt);
     return real ? real(wt) : { head: "", files: {} };
   };
+  const seen: unknown[] = [];
+  const guards = h.deps.guards;
+  let first = true;
+  h.deps.guards = {
+    resolve(entry) {
+      const guard = guards.resolve(entry);
+      if (!guard || entry !== "schema") return guard;
+      return {
+        name: guard.name,
+        async evaluate(input) {
+          seen.push(input.snapshotBefore);
+          if (first) {
+            first = false;
+            return { outcome: "retry", reason: "once more" };
+          }
+          return guard.evaluate(input);
+        },
+      };
+    },
+  };
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out).toEqual({ state: "success" });
+  expect(h.scripted.calls).toHaveLength(2);
+  expect(snapshots).toHaveLength(1);
+  expect(seen).toHaveLength(2);
+  expect(seen[0]).toBeDefined();
+  expect(seen[1]).toBe(seen[0]);
+});
+
+test("[engine-integration] a write the policy denies is refused through the engine's beforeToolCall and recorded", async () => {
+  let decision: unknown;
+  const { h } = rig([OK], {
+    builder: [
+      (_spec, _call, hooks) => {
+        // The engine's hook is synchronous here: the recorder wraps the synchronous policy.
+        decision = hooks.beforeToolCall?.({
+          toolCallId: "tc1",
+          toolName: "write",
+          input: { path: ".github/x.yml" },
+        });
+        return { ok: { status: "pass" } };
+      },
+    ],
+  });
   await executeRun(h.deps, h.ctx);
-  expect(snapshots.length).toBeGreaterThanOrEqual(1);
-  const denied = h.deps.toolPolicy?.(
-    { toolCallId: "c", toolName: "write", input: { path: ".github/x.yml" } },
-    h.ctx,
-  );
-  expect(denied).toMatchObject({ allow: false });
+  expect(decision).toMatchObject({ allow: false });
+  const calls = exported(h.store, h.runId).tool_calls;
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({ tool: "write", decision: "deny" });
+  expect(calls[0]?.deny_reason).toContain("protected");
 });
 
 test("[engine-integration] a file a guard flagged on attempt 1 is still judged on attempt 2 when the agent leaves it alone", async () => {
