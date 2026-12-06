@@ -207,8 +207,8 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     ) {
       return fail(deps, "project id collision; try again");
     }
-    await appendProjectRecord(configRepo, record);
-    await writeProjectPaths(pathsFile(env), record.project_id, { path: root });
+    // The database checks both the id and the alias, so it goes first: an expected failure
+    // there must leave no file written.
     const registered = store.registerProject({ projectId: record.project_id, alias, name });
     if (!registered.ok) {
       return fail(
@@ -218,6 +218,8 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
           : "project already registered in the database",
       );
     }
+    await appendProjectRecord(configRepo, record);
+    await writeProjectPaths(pathsFile(env), record.project_id, { path: root });
   } finally {
     store.close();
   }

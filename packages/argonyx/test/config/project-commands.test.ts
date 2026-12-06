@@ -103,6 +103,35 @@ describe("project add (spec 08 R7)", () => {
     expect((await readProjectList(box.configRepo)).projects).toHaveLength(2);
   });
 
+  it("an alias already registered in the database fails and registers nothing (review comment)", async () => {
+    const box = await ready();
+    const store = openStore(box.dbFile);
+    store.registerProject({ projectId: "other", alias: "taken", name: "other" });
+    store.close();
+    const repo = await makeRepo(box.root, "clash");
+    const before = await readFile(join(box.configRepo, "projects.yaml"), "utf8");
+    const { out, exitCode } = await run(box, [
+      "project",
+      "add",
+      repo,
+      "--provider",
+      "file",
+      "--alias",
+      "taken",
+    ]);
+    expect(exitCode).toBe(1);
+    expect(out).toMatch(/already registered in the database/);
+    expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(before);
+    expect(existsSync(pathsFile(box.env))).toBe(false);
+    expect(await readFile(join(repo, ".git", "info", "exclude"), "utf8")).not.toContain(
+      ".argonyx/worktrees/",
+    );
+    // A retry with a free alias then succeeds instead of reporting "already registered".
+    expect(
+      (await run(box, ["project", "add", repo, "--provider", "file", "--alias", "free"])).exitCode,
+    ).toBe(0);
+  });
+
   it("writes gate and setup suggestions only when .argonyx/settings.yaml does not exist, and never overwrites", async () => {
     const box = await ready();
     const fresh = await makeRepo(box.root, "fresh", { "package.json": "{}", "pnpm-lock.yaml": "" });
