@@ -316,3 +316,43 @@ test("[pause-resume] a resumed run keeps working in the same worktree", async ()
   expect(h.scripted.callsFor("planner")[0]?.cwd).toBe(h.worktree);
   expect(h.scripted.callsFor("builder")[0]?.cwd).toBe(h.worktree);
 });
+
+test("[pause-resume] a resume with a freshly built context restores the patched issue body and the comments from every earlier approval", async () => {
+  const h = harness({
+    workflow: `name: t
+punch_outs:
+  first: { message: "First?" }
+  second: { message: "Second?" }
+steps:
+  - id: standardize
+    actions: [standardize]
+  - id: gate-one
+    punch_out: first
+  - id: middle
+    agent: planner
+  - id: gate-two
+    punch_out: second
+  - id: build
+    agent: builder
+`,
+    script: { planner: [ok], builder: [ok] },
+    actions: { standardize: { ok: true, inputPatch: { body: "STANDARDIZED BODY" } } },
+  });
+  await executeRun(h.deps, h.ctx);
+  const second = await resumeRun(h.deps, h.ctx, { kind: "approved", comments: ["Answer one."] });
+  expect(second).toMatchObject({ state: "paused", punchOut: "second" });
+
+  // The human acts later, in a new process: the context is rebuilt from the original input only.
+  const fresh = {
+    ...h.ctx,
+    input: { ...h.ctx.input, body: "Please add an export button.", comments: [] },
+  };
+  const out = await resumeRun(h.deps, fresh, { kind: "approved", comments: ["Answer two."] });
+  expect(out).toEqual({ state: "success" });
+  expect(fresh.input.body).toBe("STANDARDIZED BODY");
+  expect(fresh.input.comments).toEqual(["Answer one.", "Answer two."]);
+  const task = h.scripted.callsFor("builder")[0]?.task ?? "";
+  expect(task).toContain("STANDARDIZED BODY");
+  expect(task).toContain("Answer one.");
+  expect(task).toContain("Answer two.");
+});

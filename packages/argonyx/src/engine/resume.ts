@@ -68,6 +68,25 @@ export function rebuildFromStore(r: RunState): Rebuilt {
     }
   }
 
+  // Replay the human-visible input in event order: a patched body, then each approval's comments.
+  // A comment already in the context (same-process resume) is not added twice.
+  const seen = new Map<string, number>();
+  for (const c of r.ctx.input.comments) seen.set(c, (seen.get(c) ?? 0) + 1);
+  for (const event of exported.events) {
+    if (event.kind === "issue_body_updated") {
+      const hash = (JSON.parse(event.detail ?? "{}") as { body_hash?: string }).body_hash;
+      const body = hash === undefined ? undefined : store.getPayload(hash);
+      if (body !== undefined) r.ctx.input.body = body;
+    } else if (event.kind === "approved") {
+      const comments = (JSON.parse(event.detail ?? "{}") as { comments?: string[] }).comments ?? [];
+      for (const comment of comments) {
+        const left = seen.get(comment) ?? 0;
+        if (left > 0) seen.set(comment, left - 1);
+        else r.ctx.input.comments = [...r.ctx.input.comments, comment];
+      }
+    }
+  }
+
   for (const event of exported.events) {
     if (event.kind !== "budget_granted") continue;
     const d = JSON.parse(event.detail ?? "{}") as {
