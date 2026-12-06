@@ -1,25 +1,20 @@
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, posix, win32 } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { dbPath } from "../paths.js";
 import { type Db, openDb } from "./sqlite.js";
 import { createReadOnlyStore, createStore, type ReadOnlyStore, type Store } from "./store.js";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("./migrations/", import.meta.url));
 
-/** Database location until spec 08's shared `paths` module replaces it. */
+/** Database location; the logic lives in `paths`. */
 export function defaultDbPath(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   home: string = homedir(),
 ): string {
-  // The path flavor follows `platform`, not the host running this code.
-  if (platform === "win32") {
-    const base = env.LOCALAPPDATA ?? win32.join(home, "AppData", "Local");
-    return win32.join(base, "argonyx", "argonyx.db");
-  }
-  const base = env.XDG_DATA_HOME ?? posix.join(home, ".local", "share");
-  return posix.join(base, "argonyx", "argonyx.db");
+  return dbPath({ env, platform, home });
 }
 
 export interface Migration {

@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
+import { nodeExec } from "../config/exec.js";
+import { userLibrarySource } from "../config/library.js";
 import {
   EXPECTED_LIBRARY_SCHEMA_VERSION,
   FsSource,
@@ -14,11 +16,17 @@ import {
   loadDefinitions,
   validateDefinitions,
 } from "../definitions/index.js";
+import { configRepoPath, type PathEnv } from "../paths.js";
+import type { ExecFn } from "../providers/registry.js";
 
 export interface ValidateDeps {
   write: (line: string) => void;
   /** The built-in library directory. Default: `library/` inside this Argonyx package. */
   builtInDir?: string;
+  /** Default `--user-library` to the config repo's default branch. */
+  useConfigRepo?: boolean;
+  pathEnv?: PathEnv;
+  exec?: ExecFn;
 }
 
 function shippedLibraryDir(): string {
@@ -40,19 +48,26 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
     )
     .option(
       "--user-library <path>",
-      "a git repository holding the user library, read from its committed HEAD",
+      "a git repository holding the user library, read from its committed default branch (default: the config repo)",
     )
     .option("--json", "print the report as JSON")
     .action(async (options: { projectDir?: string; userLibrary?: string; json?: boolean }) => {
       const projectRoot = resolve(options.projectDir ?? process.cwd());
       const projectDefinitions = join(projectRoot, ".argonyx");
+      let userSource: GitRefSource | undefined;
+      if (options.userLibrary) {
+        userSource = new GitRefSource({ repoPath: resolve(options.userLibrary), ref: "HEAD" });
+      } else if (deps.useConfigRepo) {
+        const configRepo = configRepoPath(deps.pathEnv);
+        if (existsSync(configRepo)) {
+          userSource = await userLibrarySource(configRepo, deps.exec ?? nodeExec);
+        }
+      }
       let loaded: Awaited<ReturnType<typeof loadDefinitions>>;
       try {
         loaded = await loadDefinitions({
           ...(existsSync(projectDefinitions) ? { project: new FsSource(projectDefinitions) } : {}),
-          ...(options.userLibrary
-            ? { user: new GitRefSource({ repoPath: resolve(options.userLibrary), ref: "HEAD" }) }
-            : {}),
+          ...(userSource ? { user: userSource } : {}),
           builtIn: new FsSource(deps.builtInDir ?? shippedLibraryDir()),
           expectedLibrarySchemaVersion: EXPECTED_LIBRARY_SCHEMA_VERSION,
         });

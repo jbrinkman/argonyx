@@ -70,6 +70,19 @@ export function projectsRepo(ctx: Ctx) {
       return row;
     },
 
+    /** The `reason` of the latest `unavailable` event, when the project is currently unavailable. */
+    projectUnavailableReason(projectId: string): string | undefined {
+      const latest = db.get<{ kind: ProjectEventKind; detail: string | null }>(
+        `SELECT kind, detail FROM project_events
+         WHERE project_id = :projectId AND kind IN ('registered','available','unavailable','removed')
+         ORDER BY rowid DESC LIMIT 1`,
+        { projectId },
+      );
+      if (latest?.kind !== "unavailable" || !latest.detail) return undefined;
+      const reason = (JSON.parse(latest.detail) as { reason?: unknown }).reason;
+      return typeof reason === "string" ? reason : undefined;
+    },
+
     /** Derived from the latest availability event; undefined for an unknown project. */
     projectStatus(projectId: string): ProjectStatus | undefined {
       const latest = db.get<{ kind: ProjectEventKind }>(

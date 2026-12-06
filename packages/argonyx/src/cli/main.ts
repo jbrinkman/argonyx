@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { Command } from "commander";
+import type { Store } from "../db/store.js";
+import type { PathEnv } from "../paths.js";
+import type { ExecFn } from "../providers/registry.js";
 import { registerExport } from "./export.js";
+import { registerInit } from "./init.js";
+import { registerProject } from "./project.js";
 import { registerValidate } from "./validate.js";
 
 export function packageVersion(): string {
@@ -11,7 +16,14 @@ export function packageVersion(): string {
 
 export function buildProgram(
   write: (line: string) => void = console.log,
-  options: { builtInDir?: string } = {},
+  options: {
+    builtInDir?: string;
+    pathEnv?: PathEnv;
+    exec?: ExecFn;
+    openStore?: () => Store;
+    /** `main` sets this so `validate` reads the config repo's user library by default. */
+    useConfigRepo?: boolean;
+  } = {},
 ): Command {
   const program = new Command("argonyx").description("Argonyx workflow runner");
   program
@@ -24,10 +36,23 @@ export function buildProgram(
   registerValidate(program, {
     write,
     ...(options.builtInDir ? { builtInDir: options.builtInDir } : {}),
+    ...(options.useConfigRepo ? { useConfigRepo: true } : {}),
+    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+    ...(options.exec ? { exec: options.exec } : {}),
+  });
+  const shared = {
+    write,
+    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+    ...(options.exec ? { exec: options.exec } : {}),
+  };
+  registerInit(program, shared);
+  registerProject(program, {
+    ...shared,
+    ...(options.openStore ? { openStore: options.openStore } : {}),
   });
   return program;
 }
 
 export async function main(argv: string[]): Promise<void> {
-  await buildProgram().parseAsync(argv);
+  await buildProgram(console.log, { useConfigRepo: true }).parseAsync(argv);
 }
