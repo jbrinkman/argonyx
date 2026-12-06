@@ -158,3 +158,11 @@ test("[gate-runner] an unknown shell fails the gate and runs nothing", async () 
   expect(r).toMatchObject({ passed: false, reason: "no_shell" });
   expect(existsSync(marker)).toBe(false);
 });
+
+test("[gate-runner] a gate that leaves a background process holding its output finishes when the shell exits", async () => {
+  const { run } = setup();
+  const [r] = await run([{ name: "bg", run: node("bg"), timeout_seconds: 30 }]);
+  expect(r).toMatchObject({ passed: true, exitCode: 0, timedOut: false });
+  expect(r?.output).toContain("started");
+  expect(r?.durationMs).toBeLessThan(6000);
+}, 20_000);

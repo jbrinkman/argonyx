@@ -1,4 +1,5 @@
 // A cross-platform stand-in for a project's gate command. Usage: node fake-gate.mjs <mode> [arg]
+import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -25,6 +26,14 @@ switch (mode) {
     console.log(`HOME=${process.env.HOME ?? ""}`);
     console.log(`MARKER=${process.env.ARGONYX_TEST_MARKER ?? ""}`);
     console.log(`CI=${process.env.CI ?? ""}`);
+    break;
+  case "bg":
+    // Leaves a background process holding stdout, like `server & sleep 1; curl ...`.
+    spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], {
+      stdio: "inherit",
+      detached: true,
+    }).unref();
+    console.log("started");
     break;
   case "append":
     writeFileSync(arg, "x\n", { flag: "a" });
