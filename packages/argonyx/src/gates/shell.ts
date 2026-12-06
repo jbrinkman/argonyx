@@ -1,0 +1,54 @@
+import { accessSync, constants } from "node:fs";
+import { delimiter, join } from "node:path";
+
+export const NO_DEFAULT_SHELL = "no default shell; set `shell:` on the gate";
+
+export const SHELLS = ["sh", "bash", "pwsh", "cmd"] as const;
+
+export type ShellResolution =
+  | { ok: true; file: string; args: string[]; label: string }
+  | { ok: false; error: string };
+
+/** True when an executable called `name` is on PATH. */
+export function onPath(name: string): boolean {
+  const dirs = (process.env.PATH ?? "").split(delimiter).filter((d) => d !== "");
+  const exts = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      try {
+        accessSync(join(dir, name + ext), constants.X_OK);
+        return true;
+      } catch {}
+    }
+  }
+  return false;
+}
+
+/** Maps a gate's `shell` value and script to the command the engine runs. */
+export function resolveShell(
+  shell: string | undefined,
+  script: string,
+  has: (name: string) => boolean = onPath,
+): ShellResolution {
+  switch (shell ?? "sh") {
+    case "sh":
+      if (shell === undefined && !has("sh")) return { ok: false, error: NO_DEFAULT_SHELL };
+      return { ok: true, file: "sh", args: ["-ec", script], label: "sh" };
+    case "bash":
+      return { ok: true, file: "bash", args: ["-ec", script], label: "bash" };
+    case "pwsh":
+      return {
+        ok: true,
+        file: "pwsh",
+        args: ["-NoProfile", "-NonInteractive", "-Command", script],
+        label: "pwsh",
+      };
+    case "cmd":
+      return { ok: true, file: "cmd", args: ["/d", "/s", "/c", script], label: "cmd" };
+    default:
+      return {
+        ok: false,
+        error: `unknown shell "${shell}"; use one of ${SHELLS.join(", ")}`,
+      };
+  }
+}
