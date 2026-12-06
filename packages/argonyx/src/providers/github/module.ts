@@ -1,7 +1,8 @@
-import Type from "typebox";
+import Type, { type TObject } from "typebox";
 import type { ProviderModule } from "../registry.js";
 import { MARKERS } from "../types.js";
 import { GithubCodeHost } from "./host.js";
+import { labelConflict } from "./labels.js";
 import { GithubIssueSource } from "./source.js";
 
 /**
@@ -9,10 +10,10 @@ import { GithubIssueSource } from "./source.js";
  * read as a flag) and not "." or ".." (path segments). A leading "." stays valid for `.github`.
  */
 const NAME = "^(?!\\.{1,2}$)[A-Za-z0-9_.][A-Za-z0-9_.-]*$";
-/** Non-empty, and not starting with "-" so it can never read as a flag. */
-const LABEL = "^[^-\\s]";
+/** Non-empty, no leading "-" or space (it could read as a flag), and no "," (`gh` splits on it). */
+const LABEL = "^[^-\\s,][^,]*$";
 
-export const githubConfigSchema = Type.Object(
+const configObject = Type.Object(
   {
     owner: Type.String({ pattern: NAME }),
     repo: Type.String({ pattern: NAME }),
@@ -28,6 +29,13 @@ export const githubConfigSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/** The object schema plus the cross-field check that no two markers share a label. */
+export const githubConfigSchema = Type.Refine(
+  configObject,
+  (config) => labelConflict(config.labels) === undefined,
+  (config) => labelConflict(config.labels) ?? "labels clash",
+);
+
 export interface GithubConfig {
   owner: string;
   repo: string;
@@ -37,7 +45,9 @@ export interface GithubConfig {
 /** The `github` provider: an `IssueSource` and a `CodeHost` over the `gh` CLI only. */
 export const githubModule: ProviderModule<GithubConfig> = {
   kind: "github",
-  configSchema: githubConfigSchema,
+  // A refined object schema is still an object schema; typebox's `TRefine` intersection type
+  // does not unify with `TObject`'s `required` tuple, so the contract type is applied here.
+  configSchema: githubConfigSchema as unknown as TObject,
   createIssueSource: (ctx, config) =>
     new GithubIssueSource({
       exec: ctx.exec,

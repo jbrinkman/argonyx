@@ -30,18 +30,33 @@ export const LABEL_STYLES: Readonly<Record<Marker, LabelStyle>> = {
   done: { color: "0E8A16", description: "Managed by Argonyx: the run delivered a pull request" },
 };
 
-/** Applies per-project overrides to the defaults. Two markers may not share a label name. */
-export function resolveLabels(overrides: Partial<Record<Marker, string>> | undefined): LabelMap {
+/**
+ * The first pair of markers that would share a label once `overrides` are applied over the
+ * defaults, or `undefined`. GitHub label names are case-insensitive, so names compare lowercased.
+ */
+export function labelConflict(
+  overrides: Partial<Record<Marker, string>> | undefined,
+): string | undefined {
   const merged = { ...DEFAULT_LABELS, ...overrides };
   const seen = new Map<string, Marker>();
   for (const marker of MARKERS) {
     const name = merged[marker];
-    const other = seen.get(name);
+    const other = seen.get(name.toLowerCase());
     if (other !== undefined)
-      throw new Error(`github provider labels: "${marker}" and "${other}" both map to "${name}"`);
-    seen.set(name, marker);
+      return `github provider labels: "${marker}" and "${other}" both map to "${name}"`;
+    seen.set(name.toLowerCase(), marker);
   }
-  return merged;
+  return undefined;
+}
+
+/**
+ * Applies per-project overrides to the defaults. Two markers may not share a label name. Config
+ * validation reports a clash as a typed error first, so a throw here is a programmer error.
+ */
+export function resolveLabels(overrides: Partial<Record<Marker, string>> | undefined): LabelMap {
+  const conflict = labelConflict(overrides);
+  if (conflict !== undefined) throw new Error(conflict);
+  return { ...DEFAULT_LABELS, ...overrides };
 }
 
 /** The markers whose labels are present in `names`. */

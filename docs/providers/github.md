@@ -14,7 +14,7 @@ Bodies go to `gh` on standard input and never on a command line. Logs carry the 
 { owner: string, repo: string, labels?: { <marker>: string } }
 ```
 
-`owner` and `repo` come from the project record and may contain letters, digits, `.`, `_`, and `-`. `labels` comes from the project's settings on the default branch and renames marker labels. A label name must not start with `-`, and two markers may not share one name.
+`owner` and `repo` come from the project record and may contain letters, digits, `.`, `_`, and `-`, but must not start with `-` and must not be `.` or `..`. `labels` comes from the project's settings on the default branch and renames marker labels. A label name must not start with `-` or contain `,`, and two markers may not share one name, compared without regard to case and counting the default labels of markers you did not rename. A clash is reported as a configuration error, not thrown.
 
 ## Markers and labels
 
