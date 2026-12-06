@@ -47,7 +47,7 @@ The account needs to read and write issues and labels, and to open pull requests
 | `gh` signal | `ProviderError` kind |
 |---|---|
 | rate limit, HTTP 429, or 403 with a rate-limit header (a `Retry-After` becomes `retryAfterMs`) | `rate_limited` |
-| HTTP 401, `gh auth login`, bad credentials, requires authentication | `unauthorized` |
+| HTTP 401, HTTP 403 that is not a rate limit, `gh auth login`, bad credentials, requires authentication | `unauthorized` |
 | unknown repository, or HTTP 404 on a repository-level call | `unavailable` |
 | unknown issue or pull request, or HTTP 404 on an issue path | `not_found` |
 | HTTP 5xx, timeout, connection, EOF, network | `transient` |

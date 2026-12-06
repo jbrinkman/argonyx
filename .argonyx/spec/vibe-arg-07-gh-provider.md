@@ -50,7 +50,7 @@ none. Non-goals: Octokit, webhooks, GitHub Enterprise host selection beyond what
 | Signal | Kind |
 |---|---|
 | stderr contains `rate limit` (primary or secondary) or HTTP 429, or HTTP 403 with a rate-limit header; a `Retry-After` value, if shown, becomes `retryAfterMs` | `rate_limited` |
-| HTTP 401, `authentication`, `gh auth login`, `bad credentials`, or `requires authentication` | `unauthorized` |
+| HTTP 401, HTTP 403 that is not a rate limit, `authentication`, `gh auth login`, `bad credentials`, or `requires authentication` | `unauthorized` |
 | `Could not resolve to a Repository`, or HTTP 404 on a repository-level call (`repo view`, `label create`, `pr list`) | `unavailable` |
 | HTTP 404 on an issue or comment REST path (`repos/<o>/<r>/issues/<n>/...`) | `not_found` |
 | `Could not resolve to an Issue` or `Could not resolve to a PullRequest` | `not_found` |

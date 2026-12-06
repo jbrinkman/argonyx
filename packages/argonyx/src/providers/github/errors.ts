@@ -48,6 +48,8 @@ export function classifyGhFailure(failure: GhFailure): GhClassification {
   }
   if (
     /\bhttp 401\b/.test(lower) ||
+    // A 403 that is not a rate limit (checked above) is a permissions failure; retrying won't help.
+    /\bhttp 403\b/.test(lower) ||
     lower.includes("authentication") ||
     lower.includes("gh auth login") ||
     lower.includes("bad credentials") ||

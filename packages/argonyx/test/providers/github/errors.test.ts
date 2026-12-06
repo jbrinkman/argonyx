@@ -43,6 +43,12 @@ describe("classifyGhFailure (spec 07 classification table)", () => {
       retryAfterMs: 30_000,
     },
     {
+      name: "HTTP 403 without a rate-limit marker is a permissions failure (review comment)",
+      stderr: "gh: Resource not accessible by integration (HTTP 403)",
+      args: ISSUE_REST,
+      kind: "unauthorized",
+    },
+    {
       name: "HTTP 401",
       stderr: "gh: Unauthorized (HTTP 401)",
       args: ISSUE_REST,
