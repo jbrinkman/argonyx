@@ -91,7 +91,7 @@ Hooks run only if the project's hook setup exists in the worktree. Git skips a m
 
 **Tool policy (`guards/tool-policy.ts`).** `makeToolPolicy({ worktreePath, protectedPaths, taskScope? })` returns `(call) => ToolDecision` for the engine's `beforeToolCall`. For tools named `write` or `edit`, take the `path` argument, resolve it against the worktree, and deny with a reason when the resolved path is outside the worktree, matches `protected_paths`, or is outside `taskScope` when one is set. Other tools pass. The policy is an early, best-effort check; the post `scope` guard is the authority because a shell tool can change files without a write tool.
 
-**Hooks this spec relies on, already present in specs 08 and 09:** spec 09's `GuardInput` has `snapshotBefore?: WorktreeSnapshot` and `taskScope?: string[]`; `GuardVerdict` has `addInputs?`; `EngineDeps` has `snapshot?`, `projectSettings`, and `toolPolicy?`; `RunContext` has `baseSha`; the engine's agent step takes a snapshot before each attempt when `deps.snapshot` is set, merges `addInputs`, and expands a step's `gates: <list>` into the `gates_run` and `gates_verify` pair. Spec 08's gate schema has `timeout_seconds`. This spec supplies the implementations and wires them into the engine.
+**Hooks this spec relies on, already present in specs 08 and 09:** spec 09's `GuardInput` has `snapshotBefore?: WorktreeSnapshot` and `taskScope?: string[]`; `GuardVerdict` has `addInputs?`; `EngineDeps` has `snapshot?`, `projectSettings`, and `toolPolicy?`; `RunContext` has `baseSha`; the engine's agent step takes one snapshot per step, before its first attempt, when `deps.snapshot` is set and passes it to every attempt (so a file a guard flagged earlier is still judged on a retry), merges `addInputs`, and expands a step's `gates: <list>` into the `gates_run` and `gates_verify` pair. Spec 08's gate schema has `timeout_seconds`. This spec supplies the implementations and wires them into the engine.
 
 ## 6. Relevant Files
 
@@ -199,7 +199,7 @@ tasks:
     description: Wire snapshotWorktree, the guard registry, the tool policy, and commitAccepted into the engine through the spec 09 hooks and write an end-to-end engine test with a scripted builder and a temporary repository.
     dependencies: [gate-guards-and-registry, tool-policy, commit-helper]
     acceptance_criteria:
-      - The engine takes a snapshot before each agent attempt, merges addInputs, expands gates shorthand, and uses the tool policy
+      - The engine takes one snapshot per step before its first attempt, merges addInputs, expands gates shorthand, and uses the tool policy
       - A scripted builder that edits a protected path fails the run with the origin step recorded; one that edits an in-scope file and passes gates completes
     scope:
       - packages/argonyx/src/engine

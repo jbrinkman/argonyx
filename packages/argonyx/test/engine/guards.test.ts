@@ -178,7 +178,7 @@ steps:
   ]);
 });
 
-test("[guards-apply] a worktree snapshot is taken before every attempt and handed to the guards", async () => {
+test("[guards-apply] one worktree snapshot is taken per step and handed to the guards of every attempt", async () => {
   let taken = 0;
   const h = harness({
     workflow: WF("      post: [quality]"),
@@ -192,11 +192,11 @@ test("[guards-apply] a worktree snapshot is taken before every attempt and hande
     deps: { snapshot: async () => ({ head: `sha${++taken}`, files: {} }) },
   });
   await executeRun(h.deps, h.ctx);
-  expect(taken).toBe(2);
+  expect(taken).toBe(1);
   const seen = (
     h.deps.guards as unknown as { seen: Array<{ input: { snapshotBefore?: { head: string } } }> }
   ).seen;
-  expect(seen.map((s) => s.input.snapshotBefore?.head)).toEqual(["sha1", "sha2"]);
+  expect(seen.map((s) => s.input.snapshotBefore?.head)).toEqual(["sha1", "sha1"]);
 });
 
 test("[guards-apply] a guard cannot be named, skipped, or reordered by agent output", async () => {
