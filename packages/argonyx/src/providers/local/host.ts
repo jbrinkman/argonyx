@@ -94,12 +94,18 @@ export class LocalCodeHost implements CodeHost {
   async findPullRequest(branch: string): Promise<PullRequest | null> {
     const record = await this.readRecord(branchSlug(branch));
     if (!record || record.branch !== branch) return null;
-    const merged = await this.git(["merge-base", "--is-ancestor", record.tipSha, record.base]);
+    const ancestry = await this.git(["merge-base", "--is-ancestor", record.tipSha, record.base]);
+    // Exit 0 is an ancestor and 1 is not; anything else (128) is a real git error.
+    if (ancestry.code !== 0 && ancestry.code !== 1)
+      throw new ProviderError(
+        "unavailable",
+        `could not determine the state of the review for "${branch}"`,
+      );
     return {
       id: branchSlug(branch),
       url: this.recordUrl(branchSlug(branch)),
       branch,
-      state: merged.code === 0 ? "merged" : "open",
+      state: ancestry.code === 0 ? "merged" : "open",
     };
   }
 

@@ -111,6 +111,15 @@ describe("LocalCodeHost", () => {
     expect((await host.findPullRequest("argonyx/a"))?.state).toBe("merged");
   });
 
+  it("findPullRequest throws unavailable when git cannot resolve the recorded base (review comment)", async () => {
+    await makeBranchWithCommit(t.repo, "argonyx/a");
+    await host.openPullRequest({ branch: "argonyx/a", base: "main", title: "t", body: "b" });
+    await git(t.repo, "branch", "-m", "main", "trunk");
+    expect(
+      isProviderErrorKind(await rejection(host.findPullRequest("argonyx/a")), "unavailable"),
+    ).toBe(true);
+  });
+
   it("round-trips title, body, and branch names whose slugs differ", async () => {
     await makeBranchWithCommit(t.repo, "feat/x");
     await host.openPullRequest({
