@@ -46,6 +46,7 @@ export type ReadOnlyStore = Pick<
   Store,
   | "getProject"
   | "projectStatus"
+  | "projectUnavailableReason"
   | "getRun"
   | "getRunState"
   | "findActiveRun"
