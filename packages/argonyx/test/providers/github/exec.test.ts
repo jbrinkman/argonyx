@@ -38,6 +38,12 @@ describe("runGh", () => {
     expect(calls[0]?.opts?.input).toBeUndefined();
   });
 
+  it("passes a 16 MiB output buffer limit so a large page does not overflow (review comment)", async () => {
+    const { exec, calls } = recordingExec();
+    await runGh({ exec, logger: fakeLogger().logger }, ["api", "graphql"]);
+    expect(calls[0]?.opts?.maxBuffer).toBe(16 * 1024 * 1024);
+  });
+
   it("turns a missing gh binary into ProviderError unavailable", async () => {
     const exec: ExecFn = async () => {
       throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });

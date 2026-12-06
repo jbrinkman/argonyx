@@ -34,7 +34,11 @@ export const realExec: ExecFn = (file, args, opts = {}) =>
     execFile(
       file,
       [...args],
-      { cwd: opts.cwd, env: opts.env ? { ...process.env, ...opts.env } : process.env },
+      {
+        cwd: opts.cwd,
+        env: opts.env ? { ...process.env, ...opts.env } : process.env,
+        ...(opts.maxBuffer === undefined ? {} : { maxBuffer: opts.maxBuffer }),
+      },
       (error, stdout, stderr) => {
         if (error && typeof (error as { code?: unknown }).code !== "number") {
           reject(error);

@@ -5,6 +5,8 @@ import type { PreflightResult } from "../types.js";
 import { ghError } from "./errors.js";
 
 export const DEFAULT_GH_TIMEOUT_MS = 60_000;
+/** Large enough for a 100-comment GraphQL page, which can exceed Node's 1 MiB default. */
+export const GH_MAX_BUFFER = 16 * 1024 * 1024;
 
 export interface GhContext {
   exec: ExecFn;
@@ -57,6 +59,7 @@ export async function runGh(
     result = await ctx.exec("gh", args, {
       ...(options.stdin === undefined ? {} : { input: options.stdin }),
       timeoutMs: options.timeoutMs ?? DEFAULT_GH_TIMEOUT_MS,
+      maxBuffer: GH_MAX_BUFFER,
       env: { ...inheritedEnv(), GH_PROMPT_DISABLED: "1", NO_COLOR: "1" },
     });
   } catch (error) {

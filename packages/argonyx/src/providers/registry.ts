@@ -14,6 +14,8 @@ export interface ExecOptions {
   timeoutMs?: number;
   input?: string;
   env?: Record<string, string>;
+  /** Bytes of stdout and stderr to buffer; maps to `execFile`'s `maxBuffer`. Node's default is 1 MiB. */
+  maxBuffer?: number;
 }
 
 /** An injected `execFile` wrapper. Providers never spawn through a shell; tests can fake it. */
