@@ -249,6 +249,17 @@ describe("GithubIssueSource bodies and comments", () => {
     expect(calls[0]?.args).toContain("repos/o/r/issues/5/comments");
   });
 
+  it("findComment asks for 100 comments per page and stays a GET (review comment)", async () => {
+    const { source, calls } = makeSource(() => ok(""));
+    await source.findComment("5", "x");
+    const args = calls[0]?.args ?? [];
+    expect(args).toContain("per_page=100");
+    // `gh api` turns any field into a POST unless the method is forced back to GET.
+    const method = args.indexOf("-X");
+    expect(args[method + 1]).toBe("GET");
+    expect(args).not.toContain("POST");
+  });
+
   it("findComment returns null when absent", async () => {
     const { source } = makeSource(() => ok(""));
     expect(await source.findComment("5", "x")).toBeNull();

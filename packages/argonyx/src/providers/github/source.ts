@@ -188,6 +188,11 @@ export class GithubIssueSource implements IssueSource {
     const stdout = await this.gh("findComment", [
       "api",
       "--paginate",
+      // A field makes `gh api` a POST unless the method is forced; 100 is the largest page.
+      "-X",
+      "GET",
+      "-F",
+      "per_page=100",
       `repos/${this.slug}/issues/${key}/comments`,
       "--jq",
       ".[]",
