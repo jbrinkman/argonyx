@@ -4,8 +4,11 @@ import { MARKERS } from "../types.js";
 import { GithubCodeHost } from "./host.js";
 import { GithubIssueSource } from "./source.js";
 
-/** A GitHub owner or repository name. Restricted so it is safe in an argument and a REST path. */
-const NAME = "^[A-Za-z0-9_.-]+$";
+/**
+ * A GitHub owner or repository name, safe in an argument and a REST path: no leading "-" (it could
+ * read as a flag) and not "." or ".." (path segments). A leading "." stays valid for `.github`.
+ */
+const NAME = "^(?!\\.{1,2}$)[A-Za-z0-9_.][A-Za-z0-9_.-]*$";
 /** Non-empty, and not starting with "-" so it can never read as a flag. */
 const LABEL = "^[^-\\s]";
 
