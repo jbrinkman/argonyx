@@ -169,7 +169,10 @@ export class LocalCodeHost implements CodeHost {
       typeof fields.title !== "string" ||
       typeof fields.branch !== "string" ||
       typeof fields.base !== "string" ||
-      typeof fields.tip_sha !== "string"
+      typeof fields.tip_sha !== "string" ||
+      !/^[0-9a-f]{40,64}$/.test(fields.tip_sha) ||
+      fields.base === "" ||
+      fields.base.startsWith("-")
     )
       throw new ProviderError("invalid", `review record ${id}.md is malformed`);
     return {

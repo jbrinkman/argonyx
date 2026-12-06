@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isProviderErrorKind } from "../../../src/providers/errors.js";
@@ -119,6 +119,24 @@ describe("LocalCodeHost", () => {
       isProviderErrorKind(await rejection(host.findPullRequest("argonyx/a")), "unavailable"),
     ).toBe(true);
   });
+
+  it.each([
+    ["a base starting with a dash", /^base: .*$/m, "base: --x"],
+    ["a tip_sha that is not a hex object id", /^tip_sha: .*$/m, "tip_sha: --output=x"],
+  ])(
+    "findPullRequest throws invalid for a record with %s (review comment)",
+    async (_name, pattern, replacement) => {
+      await makeBranchWithCommit(t.repo, "argonyx/a");
+      await host.openPullRequest({ branch: "argonyx/a", base: "main", title: "t", body: "b" });
+      const record = join(t.dir, "reviews", "argonyx-a.md");
+      await writeFile(record, (await readFile(record, "utf8")).replace(pattern, replacement));
+      calls = [];
+      expect(
+        isProviderErrorKind(await rejection(host.findPullRequest("argonyx/a")), "invalid"),
+      ).toBe(true);
+      expect(calls.some((c) => c.args.includes("merge-base"))).toBe(false);
+    },
+  );
 
   it("round-trips title, body, and branch names whose slugs differ", async () => {
     await makeBranchWithCommit(t.repo, "feat/x");
