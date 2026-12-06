@@ -20,10 +20,10 @@ beforeEach(() => clearProviders());
 afterEach(() => clearProviders());
 
 describe("builtin providers", () => {
-  it("registers file and local, and is safe to call twice", () => {
+  it("registers file, github, and local, and is safe to call twice", () => {
     registerBuiltinProviders();
     registerBuiltinProviders();
-    expect(registeredProviderKinds()).toEqual(["file", "local"]);
+    expect(registeredProviderKinds()).toEqual(["file", "github", "local"]);
   });
 
   it("resolves the file issue source and the local code host with empty config", () => {

@@ -30,7 +30,7 @@ Implement the GitHub provider (module kind `github`) as an `IssueSource` and a `
 | R2 | Every `IssueSource` and `CodeHost` operation implemented with `gh` as specified | `issue-source`, `code-host` |
 | R3 | Failure classification into `ProviderError` kinds from exit codes and messages | `errors` |
 | R4 | Configurable marker-to-label mapping with lazy label creation | `issue-source` |
-| R5 | A stateful fake `gh` lets the contract suites run offline in CI; an environment-gated run exercises a real scratch repository | `fake-gh`, `contract-wiring` |
+| R5 | A stateful fake `gh` lets the contract suites run offline in CI; no test calls GitHub or a real `gh` | `fake-gh`, `contract-wiring` |
 | R6 | No credential is read, stored, logged, or passed on a command line | `exec`, `issue-source` |
 
 ## 4. Deferred work
@@ -88,7 +88,7 @@ Label ensure: on first use, `gh label create <name> --repo <o>/<r> --color <hex>
 
 **Fake `gh` (`test/fixtures/fake-gh/fake-gh.mjs`).** A Node script that implements, against a JSON state file named by `FAKE_GH_STATE`, exactly the commands and GraphQL operations this provider issues: `repo view`, `label create`, `issue edit`, `pr list`, `pr create`, `api` for the REST paths above, and `api graphql` dispatching on the operation name. It exposes failure injection by reading `FAKE_GH_FAIL` (a kind and a count) and exiting with a classified stderr message. Test `ExecFn` maps `gh` to `node fake-gh.mjs`. Human actions in the contract fixture edit the state file directly. The fake is test code; it never ships.
 
-**Gated real run.** If `ARGONYX_TEST_GH_REPO` (`owner/repo` of a scratch repository the tester controls) is set, a second run of both contract suites uses the real `gh` with a unique label prefix per run and cleans up the issues it creates (it closes them and removes the labels). It skips with a clear message otherwise, and a plain `pnpm test` never starts it.
+**No real `gh` in tests.** `gh` is the isolation boundary. The tests check that this provider, given the responses `gh` produces, behaves correctly; they do not check `gh` or GitHub. Every test runs against the fake or an injected `ExecFn` stub, with no environment variable gate and no skipped test.
 
 ## 6. Relevant Files
 
@@ -101,7 +101,7 @@ Label ensure: on first use, `gh label create <name> --repo <o>/<r> --color <hex>
 3. Implement `IssueSource` operations and label management.
 4. Implement `CodeHost`.
 5. Build the fake `gh` and the contract fixtures; run both suites against the fake.
-6. Add the gated real run and the documentation.
+6. Write the documentation.
 
 ## 8. Machine-readable plan
 
@@ -166,11 +166,11 @@ tasks:
       - packages/argonyx/test/fixtures/fake-gh
   - id: contract-wiring
     agent: builder
-    description: Wire the fixtures to run both contract suites against the fake, add the environment-gated real run, and register the module in builtin.ts.
+    description: Wire the fixtures to run both contract suites against the fake, and register the module in builtin.ts.
     dependencies: [fake-gh]
     acceptance_criteria:
       - runIssueSourceContract and runCodeHostContract pass unchanged against the fake
-      - Without ARGONYX_TEST_GH_REPO the real run is skipped with a clear message and no gh process starts
+      - No test starts a real gh process or reads an environment variable to decide whether to run
       - If a suite case cannot pass, work stops and the gap is reported as an amendment to spec 05
     scope:
       - packages/argonyx/test/providers/github
@@ -202,14 +202,12 @@ pnpm --filter @argonyx/argonyx test
 pnpm check
 ```
 
-Gated, run manually: `ARGONYX_TEST_GH_REPO=<owner>/<scratch-repo> pnpm --filter @argonyx/argonyx test`.
-
 ## 10. Stage criteria
 
 Advances none (enabling work).
 
 ## 11. Risks and notes
 
-- The fake `gh` encodes our understanding of `gh` output, so a mismatch with the real tool is possible; the gated real run is the check, and it must be run once before this spec's PR is merged.
+- The fake `gh` encodes our understanding of `gh` output, so a mismatch with the real tool is possible. The fake is built from the documented `gh` JSON and GraphQL shapes, and a mismatch found in use is fixed by correcting the fake and the parser together.
 - `gh` output formats change between versions. The provider uses `--json` and `gh api` only, never parsed human-readable output.
 - GitHub GraphQL and REST rate limits apply to the authenticated account; `rate_limited` errors feed the watcher's backoff (spec 14).
