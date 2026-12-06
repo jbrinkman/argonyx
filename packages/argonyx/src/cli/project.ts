@@ -107,6 +107,7 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
   const root = resolve(normalize(top));
 
   const paths = await readPathsFile(pathsFile(env));
+  if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));
   const known = Object.entries(paths.projects).find(([, p]) => resolve(p.path) === root);
   if (known) {
     deps.write(`${root} is already registered as project ${known[0]}; nothing changed.`);
@@ -251,6 +252,7 @@ async function projectList(options: { json?: boolean }, deps: ProjectDeps): Prom
   const { projects, errors } = await readProjectList(configRepo);
   if (errors.length > 0) return fail(deps, errors.join("; "));
   const paths = await readPathsFile(pathsFile(env));
+  if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));
   const store = (deps.openStore ?? (() => openStore(dbPath(env))))();
   try {
     const rows = projects.map((p) => {

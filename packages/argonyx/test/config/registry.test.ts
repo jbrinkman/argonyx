@@ -107,4 +107,25 @@ describe("registry files (spec 08 R6)", () => {
     expect(projects).toEqual([]);
     expect(errors.length).toBeGreaterThan(0);
   });
+
+  it("invalid syntax or a wrong top-level shape in projects.yaml is an error value, not a throw (review comment)", async () => {
+    const dir = await tmp();
+    for (const text of ["projects: [1\n", "- just\n- a list\n", "projects: nope\n"]) {
+      await writeFile(join(dir, "projects.yaml"), text);
+      const { projects, errors } = await readProjectList(dir);
+      expect(projects).toEqual([]);
+      expect(errors[0], text).toMatch(/^projects\.yaml: /);
+    }
+  });
+
+  it("invalid JSON or a wrong shape in paths.json is an error value, not a throw (review comment)", async () => {
+    const dir = await tmp();
+    const file = join(dir, "paths.json");
+    for (const text of ["{ nope", "[]", '{"projects": 3}']) {
+      await writeFile(file, text);
+      const { projects, errors } = await readPathsFile(file);
+      expect(projects).toEqual({});
+      expect(errors[0], text).toMatch(/^paths\.json: /);
+    }
+  });
 });

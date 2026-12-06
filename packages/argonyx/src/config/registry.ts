@@ -95,13 +95,21 @@ function schemaErrors(schema: TSchema, value: unknown, label: string): string[] 
 
 export const PROJECTS_FILE = "projects.yaml";
 
-async function readProjectsDoc(configRepo: string): Promise<Record<string, unknown>> {
+type DocResult = { doc: Record<string, unknown>; error?: undefined } | { error: string };
+
+/** Invalid syntax or a wrong top-level shape is an expected outcome for a hand-edited file. */
+async function readProjectsDoc(configRepo: string): Promise<DocResult> {
   const text = await readOptional(join(configRepo, PROJECTS_FILE));
-  if (text === undefined || text.trim() === "") return { projects: [] };
-  const doc: unknown = parse(text);
-  if (doc === null || doc === undefined) return { projects: [] };
-  if (!isRecord(doc)) throw new Error(`${PROJECTS_FILE}: must be a mapping`);
-  return doc;
+  if (text === undefined || text.trim() === "") return { doc: { projects: [] } };
+  let doc: unknown;
+  try {
+    doc = parse(text);
+  } catch (error) {
+    return { error: `${PROJECTS_FILE}: invalid YAML (${(error as Error).message.split("\n")[0]})` };
+  }
+  if (doc === null || doc === undefined) return { doc: { projects: [] } };
+  if (!isRecord(doc)) return { error: `${PROJECTS_FILE}: must be a mapping` };
+  return { doc };
 }
 
 export interface ProjectList {
@@ -110,8 +118,9 @@ export interface ProjectList {
 }
 
 export async function readProjectList(configRepo: string): Promise<ProjectList> {
-  const doc = await readProjectsDoc(configRepo);
-  const raw = doc.projects ?? [];
+  const read = await readProjectsDoc(configRepo);
+  if (read.error !== undefined) return { projects: [], errors: [read.error] };
+  const raw = read.doc.projects ?? [];
   if (!Array.isArray(raw))
     return { projects: [], errors: [`${PROJECTS_FILE}: projects must be a list`] };
   const projects: ProjectRecord[] = [];
@@ -139,7 +148,9 @@ export async function appendProjectRecord(
     ...findCredentialKeys(record).map((k) => `${k}: credentials are never stored`),
   ];
   if (problems.length > 0) throw new Error(problems.join("; "));
-  const doc = await readProjectsDoc(configRepo);
+  const read = await readProjectsDoc(configRepo);
+  if (read.error !== undefined) throw new Error(read.error);
+  const { doc } = read;
   const projects = Array.isArray(doc.projects) ? doc.projects : [];
   await writeFileAtomic(
     join(configRepo, PROJECTS_FILE),
@@ -151,13 +162,24 @@ export interface PathsDoc {
   projects: Record<string, ProjectPaths>;
 }
 
-export async function readPathsFile(file: string): Promise<PathsDoc> {
+export type PathsResult = PathsDoc & { errors: string[] };
+
+/** A malformed file is an error value: `projects` is empty and `errors` says why. */
+export async function readPathsFile(file: string): Promise<PathsResult> {
   const text = await readOptional(file);
-  if (text === undefined || text.trim() === "") return { projects: {} };
-  const doc: unknown = JSON.parse(text);
+  if (text === undefined || text.trim() === "") return { projects: {}, errors: [] };
+  let doc: unknown;
+  try {
+    doc = JSON.parse(text);
+  } catch (error) {
+    return {
+      projects: {},
+      errors: [`paths.json: invalid JSON (${(error as Error).message.split("\n")[0]})`],
+    };
+  }
   const problems = schemaErrors(PathsSchema, doc, "paths.json");
-  if (problems.length > 0) throw new Error(problems.join("; "));
-  return doc as PathsDoc;
+  if (problems.length > 0) return { projects: {}, errors: problems };
+  return { ...(doc as PathsDoc), errors: [] };
 }
 
 /** Sets one project's entry, preserving unknown keys at every level. */
@@ -168,7 +190,8 @@ export async function writeProjectPaths(
 ): Promise<void> {
   const problems = findCredentialKeys(entry);
   if (problems.length > 0) throw new Error(`${problems.join(", ")}: credentials are never stored`);
-  const doc = await readPathsFile(file);
+  const { errors, ...doc } = await readPathsFile(file);
+  if (errors.length > 0) throw new Error(errors.join("; "));
   const existing = doc.projects[projectId];
   const next = { ...doc, projects: { ...doc.projects, [projectId]: { ...existing, ...entry } } };
   await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);

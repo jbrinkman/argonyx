@@ -289,3 +289,31 @@ describe("project list (spec 08 R7)", () => {
     expect((await run(box, ["project", "list"])).out).toMatch(/No projects registered/);
   });
 });
+
+describe("malformed registry files (review comment)", () => {
+  it("project list and project add print an error and exit 1 for each malformed file", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "bad");
+    await writeFile(join(box.configRepo, "projects.yaml"), "projects: [1\n");
+    for (const args of [
+      ["project", "list"],
+      ["project", "add", repo, "--provider", "file"],
+    ]) {
+      const r = await run(box, args);
+      expect(r.exitCode, args.join(" ")).toBe(1);
+      expect(r.out).toMatch(/^error: projects\.yaml: /);
+    }
+    await writeFile(join(box.configRepo, "projects.yaml"), "projects: []\n");
+    await mkdir(join(box.root, "state", "argonyx"), { recursive: true });
+    await writeFile(pathsFile(box.env), "{ nope");
+    for (const args of [
+      ["project", "list"],
+      ["project", "add", repo, "--provider", "file"],
+    ]) {
+      const r = await run(box, args);
+      expect(r.exitCode, args.join(" ")).toBe(1);
+      expect(r.out).toMatch(/^error: paths\.json: /);
+    }
+    expect((await readProjectList(box.configRepo)).projects).toEqual([]);
+  });
+});
