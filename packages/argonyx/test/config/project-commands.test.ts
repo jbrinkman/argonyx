@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { parseRemote, proposeAlias } from "../../src/cli/project.js";
@@ -304,7 +304,7 @@ describe("malformed registry files (review comment)", () => {
       expect(r.out).toMatch(/^error: projects\.yaml: /);
     }
     await writeFile(join(box.configRepo, "projects.yaml"), "projects: []\n");
-    await mkdir(join(box.root, "state", "argonyx"), { recursive: true });
+    await mkdir(dirname(pathsFile(box.env)), { recursive: true });
     await writeFile(pathsFile(box.env), "{ nope");
     for (const args of [
       ["project", "list"],
