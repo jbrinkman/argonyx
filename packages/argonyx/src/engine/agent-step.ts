@@ -1,0 +1,379 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AgentRunResult, AgentRunSpec, ThinkingLevel } from "@argonyx/subagents";
+import type { AgentDef } from "../definitions/resolve.js";
+import type { AgentStep } from "../definitions/schemas.js";
+import { applyGuards, type GuardEntry, type WorktreeSnapshot } from "./guards.js";
+import { effectiveStepTimeout, lowered } from "./limits.js";
+import { recordingHooks } from "./recording.js";
+import {
+  baselineOf,
+  emit,
+  type Flow,
+  failFlow,
+  finishStep,
+  OK,
+  openStep,
+  type RunState,
+  stop,
+  storeResult,
+} from "./run-state.js";
+import { buildTaskPrompt, renderRunInput } from "./task-prompt.js";
+
+export interface AgentStepEnv {
+  step: AgentStep;
+  path: string;
+  parent?: string;
+  /** The position is reached again after a budget grant. */
+  retrying: boolean;
+}
+
+type Attempt =
+  | { k: "ok"; resultHash: string; commit?: string }
+  | { k: "retry"; reason: string }
+  | { k: "fail"; reason: string }
+  | { k: "punch_out"; punchOut: string; reason: string }
+  | { k: "cancelled" };
+
+const REFERENCE = /\$\{\{\s*(run\.input|steps\.([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.artifact)\s*\}\}/g;
+
+/** Expands the step's `gates` shorthand into the pre and post guards it stands for. */
+export function expandGuards(step: AgentStep): { pre: GuardEntry[]; post: GuardEntry[] } {
+  const pre: GuardEntry[] = [...(step.guards?.pre ?? [])];
+  const post: GuardEntry[] = [...(step.guards?.post ?? [])];
+  if (step.gates !== undefined) {
+    pre.push(`gates_run:${step.gates}`);
+    post.push(`gates_verify:${step.gates}`);
+  }
+  return { pre, post };
+}
+
+export function resolveModel(
+  r: RunState,
+  agent: AgentDef,
+): { ok: true; model: string } | { ok: false; reason: string } {
+  const { profile, allowedModels } = r.deps;
+  let model: string | undefined = agent.model;
+  if (model === undefined) {
+    if (agent.tier === undefined) {
+      return { ok: false, reason: `agent ${agent.name} sets neither a tier nor a model` };
+    }
+    model = Object.hasOwn(profile.tiers, agent.tier) ? profile.tiers[agent.tier] : undefined;
+    if (model === undefined) {
+      return {
+        ok: false,
+        reason: `profile "${profile.name}" maps no model for tier "${agent.tier}" (agent ${agent.name})`,
+      };
+    }
+  }
+  if (allowedModels.length > 0 && !allowedModels.includes(model)) {
+    return {
+      ok: false,
+      reason: `model ${model} (agent ${agent.name}) is not in allowed_models: ${allowedModels.join(", ")}`,
+    };
+  }
+  return { ok: true, model };
+}
+
+function resolveInputs(
+  r: RunState,
+  step: AgentStep,
+): { ok: true; inputs: Array<[string, string]> } | { ok: false; reason: string } {
+  const out: Array<[string, string]> = [];
+  for (const [name, template] of Object.entries(step.inputs ?? {})) {
+    let missing: string | undefined;
+    const text = template.replace(REFERENCE, (_all, whole: string, stepId?: string) => {
+      if (whole === "run.input") return renderRunInput(r.ctx.input);
+      const artifact = stepId === undefined ? undefined : r.artifacts.get(stepId);
+      if (artifact === undefined) missing = stepId;
+      return artifact ?? "";
+    });
+    if (missing !== undefined) {
+      return { ok: false, reason: `unresolved_input:${name}: step ${missing} has no artifact` };
+    }
+    out.push([name, text]);
+  }
+  return { ok: true, inputs: out };
+}
+
+/** Writes each referenced skill to a per-run directory outside the worktree. */
+async function writeSkills(
+  r: RunState,
+  agent: AgentDef,
+): Promise<{ dir?: string; paths: string[]; missing?: string }> {
+  if (agent.skills.length === 0) return { paths: [] };
+  const dir = await mkdtemp(join(tmpdir(), "argonyx-skills-"));
+  const paths: string[] = [];
+  for (const name of agent.skills) {
+    const skill = r.deps.definitions.skills.get(name);
+    if (!skill) return { dir, paths, missing: name };
+    const skillDir = join(dir, name);
+    await mkdir(skillDir, { recursive: true });
+    const header = `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n`;
+    await writeFile(join(skillDir, "SKILL.md"), header + skill.body);
+    paths.push(skillDir);
+  }
+  return { dir, paths };
+}
+
+function feedbackOf(result: AgentRunResult): string {
+  switch (result.status) {
+    case "invalid_result":
+      return `The previous attempt submitted an invalid result: ${result.errors.join("; ")}`;
+    case "timeout":
+      return "The previous attempt timed out before it submitted a result.";
+    case "error":
+      return `The previous attempt failed: ${result.error.message}`;
+    default:
+      return "";
+  }
+}
+
+/** Runs one agent step: attempts, guards, retries with feedback, and exhaustion. */
+export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow> {
+  const { deps, ctx } = r;
+  const { step, path } = env;
+  const agent = deps.definitions.agents.get(step.agent);
+  const stepScope = `run ${ctx.runId}, step ${path} (agent ${step.agent})`;
+
+  const fail = (reason: string, stepId?: string): Flow => {
+    if (stepId !== undefined) finishStep(r, stepId, "failed", { reason });
+    return failFlow(r, reason, stepId);
+  };
+  const opened = (attempt: number) =>
+    openStep(r, {
+      path,
+      stepKey: step.id,
+      kind: "agent",
+      agent: step.agent,
+      attempt,
+      ...(env.parent !== undefined ? { parent: env.parent } : {}),
+    });
+
+  let attempt = r.attempts.get(path) ?? 0;
+  if (!agent) {
+    const o = opened(attempt + 1);
+    return o.ok ? fail(`unknown_agent:${step.agent}`, o.stepId) : o.flow;
+  }
+  const model = resolveModel(r, agent);
+  if (!model.ok) {
+    const o = opened(attempt + 1);
+    return o.ok ? fail(model.reason, o.stepId) : o.flow;
+  }
+  const inputs = resolveInputs(r, step);
+  if (!inputs.ok) {
+    const o = opened(attempt + 1);
+    return o.ok ? fail(inputs.reason, o.stepId) : o.flow;
+  }
+
+  const workflowLocator = ctx.workflow.provenance.locator;
+  const timeout = effectiveStepTimeout(
+    deps.limits.step_timeout_seconds,
+    step,
+    agent,
+    `${workflowLocator}: steps.${step.id}.timeout_seconds`,
+  );
+  const maxAttempts = lowered(deps.limits.max_attempts, undefined);
+  const base = baselineOf(r, path).attempts;
+  const guards = expandGuards(step);
+  const skills = await writeSkills(r, agent);
+
+  try {
+    if (skills.missing !== undefined) {
+      const o = opened(attempt + 1);
+      return o.ok ? fail(`unknown_skill:${skills.missing}`, o.stepId) : o.flow;
+    }
+    const promptVersionId = deps.store.upsertPromptVersion({
+      agent: agent.name,
+      sourceLayer: agent.provenance.layer,
+      promptText: agent.prompt,
+      settings: {
+        tier: agent.tier,
+        model: model.model,
+        thinking: agent.thinking,
+        tools: agent.tools,
+      },
+    });
+
+    const policy = deps.toolPolicy;
+    let feedback: string | undefined;
+    for (;;) {
+      attempt += 1;
+      r.attempts.set(path, attempt);
+      const o = opened(attempt);
+      if (!o.ok) return o.flow;
+      const stepId = o.stepId;
+
+      const runAttempt = async (): Promise<Attempt> => {
+        let snapshot: WorktreeSnapshot | undefined;
+        if (deps.snapshot) snapshot = await deps.snapshot(ctx.worktreePath);
+        const guardBase = {
+          stepId,
+          agent: step.agent,
+          worktreePath: ctx.worktreePath,
+          attempt,
+          ...(snapshot ? { snapshotBefore: snapshot } : {}),
+        };
+
+        const pre = await applyGuards(deps, ctx, guards.pre, { ...guardBase, phase: "pre" });
+        if (pre.k !== "pass") return pre;
+        const named: Array<[string, string]> = [...inputs.inputs, ...Object.entries(pre.addInputs)];
+        if (feedback !== undefined) named.push(["feedback", feedback]);
+
+        const spec: AgentRunSpec = {
+          name: agent.name,
+          cwd: ctx.worktreePath,
+          model: model.model,
+          ...(agent.thinking !== undefined ? { thinking: agent.thinking as ThinkingLevel } : {}),
+          promptAppend: agent.prompt,
+          tools: agent.tools,
+          skills: skills.paths,
+          contextFiles: agent.projectContext ? "project" : "none",
+          task: buildTaskPrompt(ctx.input, named),
+          resultSchema: agent.result,
+          limits: {
+            stepTimeoutMs: timeout.value * 1000,
+            maxResultRetries: deps.limits.max_result_retries.value,
+          },
+        };
+        const recorder = recordingHooks(
+          deps.store,
+          { stepId, promptVersionId },
+          {
+            logger: deps.logger,
+            now: deps.now,
+            ...(policy ? { beforeToolCall: (call) => policy(call, ctx) } : {}),
+          },
+        );
+        const run = await deps.runAgent(
+          spec,
+          recorder.hooks,
+          ctx.signal,
+          deps.modelRuntime ? { modelRuntime: deps.modelRuntime } : {},
+        );
+
+        if (run.status === "aborted" || ctx.signal.aborted) return { k: "cancelled" };
+        if (run.status === "timeout") {
+          const remaining = Math.max(0, maxAttempts.value - (attempt - base));
+          emit(r, {
+            key: "step_timeout_seconds",
+            scope: stepScope,
+            value: timeout.value,
+            source: timeout.source,
+            locator: timeout.locator,
+            ...(timeout.ceiling !== undefined ? { ceiling: timeout.ceiling } : {}),
+            effect: `the step was stopped after ${timeout.value} seconds and counted as a failed attempt; ${remaining} attempt${remaining === 1 ? "" : "s"} remain${remaining === 1 ? "s" : ""}.`,
+            adjust: [],
+          });
+          return { k: "retry", reason: feedbackOf(run) };
+        }
+        if (run.status !== "completed") return { k: "retry", reason: feedbackOf(run) };
+
+        const envelope = run.envelope;
+        if (typeof envelope !== "object" || envelope === null || Array.isArray(envelope)) {
+          return { k: "retry", reason: "The result must be a JSON object." };
+        }
+        const result = envelope as Record<string, unknown>;
+        const artifact = typeof result.artifact === "string" ? result.artifact : undefined;
+        const resultHash = storeResult(r, step.id, result, artifact);
+
+        const post = await applyGuards(deps, ctx, guards.post, {
+          ...guardBase,
+          phase: "post",
+          result,
+        });
+        if (post.k !== "pass") return post;
+
+        let commit: string | undefined;
+        if (step.commit && deps.commitAccepted) {
+          const message =
+            typeof result.commit_message === "string" ? result.commit_message : undefined;
+          const committed = await deps.commitAccepted(ctx.worktreePath, message);
+          if (!committed.ok) return { k: "retry", reason: committed.feedback };
+          commit = committed.sha;
+        }
+        return { k: "ok", resultHash, ...(commit !== undefined ? { commit } : {}) };
+      };
+      const outcome = await runAttempt();
+
+      switch (outcome.k) {
+        case "ok":
+          finishStep(r, stepId, "completed", {
+            resultHash: outcome.resultHash,
+            ...(outcome.commit !== undefined ? { reason: `commit ${outcome.commit}` } : {}),
+          });
+          return OK;
+        case "cancelled":
+          finishStep(r, stepId, "cancelled");
+          return stop({ state: "cancelled" });
+        case "fail":
+          return fail(outcome.reason, stepId);
+        case "punch_out": {
+          finishStep(r, stepId, "punched_out", { reason: outcome.reason });
+          return pauseAt(r, outcome.punchOut, outcome.reason, stepId, path, path);
+        }
+        case "retry": {
+          if (attempt - base >= maxAttempts.value) {
+            finishStep(r, stepId, "exhausted", { reason: outcome.reason });
+            emit(r, {
+              key: "max_attempts",
+              scope: stepScope,
+              value: maxAttempts.value,
+              source: maxAttempts.source,
+              locator: maxAttempts.locator,
+              ...(maxAttempts.ceiling !== undefined ? { ceiling: maxAttempts.ceiling } : {}),
+              effect: `the step failed ${maxAttempts.value} times and has no attempts left; the run failed.`,
+              adjust: [],
+            });
+            return failFlow(r, `attempts_exhausted:${step.id}: ${outcome.reason}`, stepId);
+          }
+          deps.store.appendStepEvent({
+            stepId,
+            kind: "retry",
+            outcome: "retry",
+            reason: outcome.reason,
+          });
+          feedback = outcome.reason;
+        }
+      }
+    }
+  } finally {
+    if (skills.dir) await rm(skills.dir, { recursive: true, force: true });
+  }
+}
+
+/** Appends the `paused` event and returns the paused outcome. */
+export function pauseAt(
+  r: RunState,
+  punchOut: string,
+  reason: string,
+  stepId: string,
+  path: string,
+  budgetKey: string | undefined,
+): Flow {
+  const { deps, ctx } = r;
+  if (!Object.hasOwn(ctx.workflow.punchOuts, punchOut)) {
+    return failFlow(r, `undeclared_punch_out:${punchOut}`, stepId);
+  }
+  const message = (ctx.workflow.punchOuts[punchOut] as { message: string }).message;
+  deps.store.appendRunEvent({
+    runId: ctx.runId,
+    kind: "paused",
+    punchOut,
+    reason,
+    detail: {
+      punch_out: punchOut,
+      message,
+      resume:
+        budgetKey === undefined ? { kind: "continue", path } : { kind: "retry", path, budgetKey },
+    },
+  });
+  return stop({
+    state: "paused",
+    punchOut,
+    message,
+    stepId,
+    ...(r.notices.length > 0 ? { notices: [...r.notices] } : {}),
+  });
+}
