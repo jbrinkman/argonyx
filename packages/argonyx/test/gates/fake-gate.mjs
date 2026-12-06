@@ -1,6 +1,7 @@
 // A cross-platform stand-in for a project's gate command. Usage: node fake-gate.mjs <mode> [arg]
 import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 
 const [mode, arg] = process.argv.slice(2);
@@ -30,6 +31,8 @@ switch (mode) {
   case "bg":
     // Leaves a background process holding stdout, like `server & sleep 1; curl ...`.
     spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], {
+      // Not the gate's directory: on Windows a process there would block the repo's cleanup.
+      cwd: tmpdir(),
       stdio: "inherit",
       detached: true,
     }).unref();
