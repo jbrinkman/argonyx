@@ -6,7 +6,7 @@ Argonyx talks to issue trackers and code hosts only through two interfaces in `p
 
 | Implementation | Spec | Role |
 |---|---|---|
-| Local file provider | 06 | `IssueSource` and `CodeHost`, issue files outside every repo and worktree |
+| Local file provider (`file` and `local`) | 06 | `IssueSource` and `CodeHost`, issue files outside every repo and worktree; see [providers/file.md](providers/file.md) |
 | `gh` provider | 07 | `IssueSource` and `CodeHost` through the `gh` CLI |
 | Remote tracker such as Jira | later | Stress test of the interfaces; out of scope for the MVP |
 
