@@ -1,6 +1,5 @@
 import type { StepKind } from "../db/types.js";
 import { evaluateCondition, parseCondition } from "../definitions/conditions.js";
-import type { Step } from "../definitions/schemas.js";
 import { emitLimitNotice, type LimitNotice } from "./notices.js";
 import type { EngineDeps, RunContext, RunOutcome, StepView } from "./types.js";
 
@@ -106,10 +105,6 @@ export function evaluateIf(r: RunState, text: string): IfOutcome {
   const parsed = parseCondition(text);
   if (!parsed.ok) return { ok: false, error: parsed.error };
   return { ok: true, value: evaluateCondition(parsed.value, resultsObject(r)) };
-}
-
-export function stepKind(step: Step): StepKind {
-  return step.kind;
 }
 
 export function pathKey(segs: readonly string[]): string {
