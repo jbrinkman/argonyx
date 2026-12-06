@@ -1,13 +1,10 @@
 import type { GuardRef } from "../definitions/schemas.js";
+import type { WorktreeSnapshot } from "../gates/snapshot.js";
 import type { EngineDeps, RunContext } from "./types.js";
 
-export type GuardOutcome = "pass" | "retry" | "fail" | "punch_out";
+export type { WorktreeSnapshot };
 
-/** Produced by spec 10. */
-export interface WorktreeSnapshot {
-  head: string;
-  files: Record<string, string>;
-}
+export type GuardOutcome = "pass" | "retry" | "fail" | "punch_out";
 
 export interface GuardVerdict {
   outcome: GuardOutcome;

@@ -1,4 +1,4 @@
-import type { AgentRunResult, AgentRunSpec, UsageTotals } from "@argonyx/subagents";
+import type { AgentRunResult, AgentRunSpec, RunHooks, UsageTotals } from "@argonyx/subagents";
 
 export const NO_USAGE: UsageTotals = {
   input: 0,
@@ -17,7 +17,7 @@ export type Reply =
   | { error: string }
   /** Waits until the signal aborts, then reports `aborted`. */
   | { hang: true }
-  | ((spec: AgentRunSpec, call: number) => Reply);
+  | ((spec: AgentRunSpec, call: number, hooks: RunHooks) => Reply);
 
 export interface Scripted {
   /** Stands in for `runAgent`. */
@@ -31,15 +31,16 @@ function resolve(
   reply: Reply,
   spec: AgentRunSpec,
   call: number,
-): Exclude<Reply, (spec: AgentRunSpec, call: number) => Reply> {
-  return typeof reply === "function" ? resolve(reply(spec, call), spec, call) : reply;
+  hooks: RunHooks,
+): Exclude<Reply, (spec: AgentRunSpec, call: number, hooks: RunHooks) => Reply> {
+  return typeof reply === "function" ? resolve(reply(spec, call, hooks), spec, call, hooks) : reply;
 }
 
 /** Scripted agents: each agent name has a queue of replies; the last one repeats. */
 export function scriptedAgents(script: Record<string, Reply[]>): Scripted {
   const calls: AgentRunSpec[] = [];
   const counts = new Map<string, number>();
-  const run: Scripted["run"] = async (spec, _hooks, signal) => {
+  const run: Scripted["run"] = async (spec, hooks, signal) => {
     calls.push(spec);
     const n = counts.get(spec.name) ?? 0;
     counts.set(spec.name, n + 1);
@@ -51,7 +52,12 @@ export function scriptedAgents(script: Record<string, Reply[]>): Scripted {
         usage: NO_USAGE,
       };
     }
-    const reply = resolve(queue[Math.min(n, queue.length - 1)] as Reply, spec, n + 1);
+    const reply = resolve(
+      queue[Math.min(n, queue.length - 1)] as Reply,
+      spec,
+      n + 1,
+      hooks as RunHooks,
+    );
     if ("ok" in reply) {
       return { status: "completed", envelope: reply.ok, usage: NO_USAGE, finalText: "" };
     }

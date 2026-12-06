@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { AgentRunResult, AgentRunSpec, ThinkingLevel } from "@argonyx/subagents";
 import type { AgentDef } from "../definitions/resolve.js";
 import type { AgentStep } from "../definitions/schemas.js";
-import { applyGuards, type GuardEntry, type WorktreeSnapshot } from "./guards.js";
+import { applyGuards, type GuardEntry } from "./guards.js";
 import { effectiveStepTimeout, lowered } from "./limits.js";
 import { recordingHooks } from "./recording.js";
 import {
@@ -203,6 +203,9 @@ export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow
     });
 
     const policy = deps.toolPolicy;
+    // One baseline for the whole step: a file a guard flagged on an earlier attempt must not
+    // become the baseline of the next one.
+    const snapshot = deps.snapshot ? await deps.snapshot(ctx.worktreePath) : undefined;
     let feedback: string | undefined;
     for (;;) {
       attempt += 1;
@@ -212,8 +215,6 @@ export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow
       const stepId = o.stepId;
 
       const runAttempt = async (): Promise<Attempt> => {
-        let snapshot: WorktreeSnapshot | undefined;
-        if (deps.snapshot) snapshot = await deps.snapshot(ctx.worktreePath);
         const guardBase = {
           stepId,
           agent: step.agent,
