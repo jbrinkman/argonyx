@@ -7,7 +7,7 @@ Argonyx talks to issue trackers and code hosts only through two interfaces in `p
 | Implementation | Spec | Role |
 |---|---|---|
 | Local file provider (`file` and `local`) | 06 | `IssueSource` and `CodeHost`, issue files outside every repo and worktree; see [providers/file.md](providers/file.md) |
-| `gh` provider | 07 | `IssueSource` and `CodeHost` through the `gh` CLI |
+| `gh` provider (`github`) | 07 | `IssueSource` and `CodeHost` through the `gh` CLI; see [providers/github.md](providers/github.md) |
 | Remote tracker such as Jira | later | Stress test of the interfaces; out of scope for the MVP |
 
 **The interfaces are provisional** until the second implementation (the file provider, spec 06) passes the shared contract tests. If it needs a change, amend spec 05 first, then update the implementations. The in-memory fixture in `test/support/providers/memory-fixture.ts` is a test double. It does not count as an implementation.
