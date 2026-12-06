@@ -67,6 +67,22 @@ describe("LocalCodeHost", () => {
     expect(isProviderErrorKind(error, "invalid")).toBe(true);
   });
 
+  it("opening a PR with a nonexistent base throws invalid and leaves no record (review comment)", async () => {
+    await makeBranchWithCommit(t.repo, "argonyx/a");
+    const error = await rejection(
+      host.openPullRequest({ branch: "argonyx/a", base: "mian", title: "t", body: "b" }),
+    );
+    expect(isProviderErrorKind(error, "invalid")).toBe(true);
+    await expect(stat(join(t.dir, "reviews", "argonyx-a.md"))).rejects.toThrow();
+    const retry = await host.openPullRequest({
+      branch: "argonyx/a",
+      base: "main",
+      title: "t",
+      body: "b",
+    });
+    expect(retry.state).toBe("open");
+  });
+
   it("opening twice for one branch throws invalid", async () => {
     await makeBranchWithCommit(t.repo, "argonyx/a");
     const input = { branch: "argonyx/a", base: "main", title: "t", body: "b" };

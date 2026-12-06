@@ -124,6 +124,9 @@ export class LocalCodeHost implements CodeHost {
     const tipSha = tip.stdout.trim();
     if (tip.code !== 0 || tipSha === "")
       throw new ProviderError("invalid", `branch "${branch}" does not exist in the checkout`);
+    const baseRef = await this.git(["rev-parse", "--verify", "--quiet", `refs/heads/${base}`]);
+    if (baseRef.code !== 0)
+      throw new ProviderError("invalid", `base branch "${base}" does not exist in the checkout`);
 
     const id = branchSlug(branch);
     const front = stringify(
