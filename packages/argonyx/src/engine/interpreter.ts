@@ -225,7 +225,11 @@ async function runLoop(
 
   const done = (flow: Flow): Flow => {
     if (flow.k === "stop") {
+      // A pause leaves the row open: resume reuses it.
       if (flow.outcome.state === "cancelled") finishStep(r, rowId, "cancelled");
+      else if (flow.outcome.state === "failed") {
+        finishStep(r, rowId, "failed", { reason: flow.outcome.reason });
+      }
       return flow;
     }
     return flow;

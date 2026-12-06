@@ -183,3 +183,36 @@ steps:
   expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
   expect(h.scripted.callsFor("worker")).toHaveLength(0);
 });
+
+test("[loops] a step that fails inside the loop body finishes the loop row failed, and a pause leaves it open", async () => {
+  const failing = harness({
+    workflow: LOOP(5),
+    script: { prep: [{ ok: {} }], worker: [{ invalid: ["bad"] }], checker: replies("done") },
+    limits: { max_attempts: { value: 1, source: "user_settings", locator: "settings.yaml" } },
+  });
+  const out = await executeRun(failing.deps, failing.ctx);
+  expect(out.state).toBe("failed");
+  const loopRow = exported(failing.store, failing.runId).steps.find((s) => s.kind === "loop");
+  expect(loopRow?.events.at(-1)).toMatchObject({ kind: "finished", outcome: "failed" });
+
+  const paused = harness({
+    workflow: `name: t
+punch_outs:
+  ask: { message: "Ask" }
+steps:
+  - loop: qa
+    max_iterations: 3
+    until: "\${{ steps.check-it.result.status == 'done' }}"
+    on_exhausted: fail
+    steps:
+      - id: gate
+        punch_out: ask
+      - id: check-it
+        agent: checker
+`,
+    script: { checker: replies("done") },
+  });
+  expect((await executeRun(paused.deps, paused.ctx)).state).toBe("paused");
+  const openRow = exported(paused.store, paused.runId).steps.find((s) => s.kind === "loop");
+  expect(openRow?.events.some((e) => e.kind === "finished")).toBe(false);
+});
