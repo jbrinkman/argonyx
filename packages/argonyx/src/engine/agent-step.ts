@@ -105,14 +105,20 @@ async function writeSkills(
   if (agent.skills.length === 0) return { paths: [] };
   const dir = await mkdtemp(join(tmpdir(), "argonyx-skills-"));
   const paths: string[] = [];
-  for (const name of agent.skills) {
-    const skill = r.deps.definitions.skills.get(name);
-    if (!skill) return { dir, paths, missing: name };
-    const skillDir = join(dir, name);
-    await mkdir(skillDir, { recursive: true });
-    const header = `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n`;
-    await writeFile(join(skillDir, "SKILL.md"), header + skill.body);
-    paths.push(skillDir);
+  try {
+    for (const name of agent.skills) {
+      const skill = r.deps.definitions.skills.get(name);
+      if (!skill) return { dir, paths, missing: name };
+      const skillDir = join(dir, name);
+      await mkdir(skillDir, { recursive: true });
+      const header = `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n`;
+      await writeFile(join(skillDir, "SKILL.md"), header + skill.body);
+      paths.push(skillDir);
+    }
+  } catch (error) {
+    // The caller never receives `dir` on a throw, so its cleanup cannot remove it.
+    await rm(dir, { recursive: true, force: true });
+    throw error;
   }
   return { dir, paths };
 }

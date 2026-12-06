@@ -1,4 +1,7 @@
-import { expect, test } from "vitest";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, test, vi } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { exported, harness, stepRows } from "../support/engine/harness.js";
 
@@ -288,4 +291,37 @@ test("[agent-step] an unknown agent fails the run", async () => {
     reason: "unknown_agent:builder",
   });
   void ONE_ATTEMPT;
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+test("[agent-step] the skills directory is removed when writing a skill throws", async () => {
+  // A private temp root, so the check sees only directories made by this test.
+  const root = mkdtempSync(join(tmpdir(), "argonyx-test-root-"));
+  try {
+    vi.stubEnv("TMPDIR", root);
+    vi.stubEnv("TEMP", root);
+    vi.stubEnv("TMP", root);
+    const h = harness({
+      workflow: ONE,
+      agents: { builder: { skills: ["a", "a/SKILL.md"] } },
+      script: { builder: [{ ok: {} }] },
+    });
+    for (const name of ["a", "a/SKILL.md"]) {
+      h.deps.definitions.skills.set(name, {
+        kind: "skill",
+        name,
+        description: "d",
+        body: "b",
+        provenance: { layer: "user", locator: `skills/${name}`, contentHash: "h", statusHash: "h" },
+      });
+    }
+    // The second skill's directory is the first skill's SKILL.md file, so creating it throws.
+    await expect(executeRun(h.deps, h.ctx)).rejects.toThrow();
+    expect(readdirSync(root).filter((n) => n.startsWith("argonyx-skills-"))).toEqual([]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
