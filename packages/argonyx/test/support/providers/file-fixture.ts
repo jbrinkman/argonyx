@@ -208,12 +208,10 @@ export async function createFileIssueSourceFixture(
 }
 
 /** Fixture for the local `CodeHost`, backed by a temporary git repository. */
-export async function createLocalCodeHostFixture(
-  logger: Logger = fakeLogger().logger,
-): Promise<CodeHostFixture> {
+export async function createLocalCodeHostFixture(): Promise<CodeHostFixture> {
   const t = await makeTempRepo();
   const failer = new Failer();
-  const inner = new LocalCodeHost({ repoPath: t.repo, dir: t.dir, exec: realExec, logger });
+  const inner = new LocalCodeHost({ repoPath: t.repo, dir: t.dir, exec: realExec });
   // Fail fast if the helper environment is broken rather than inside a contract case.
   await git(t.repo, "rev-parse", "--verify", "refs/heads/main");
   return {

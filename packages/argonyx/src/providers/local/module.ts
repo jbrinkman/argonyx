@@ -14,6 +14,5 @@ export const localModule: ProviderModule<Record<string, never>> = {
       repoPath: ctx.repoPath,
       dir: resolveProviderDir(ctx),
       exec: ctx.exec,
-      logger: ctx.logger,
     }),
 };

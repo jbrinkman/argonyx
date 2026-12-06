@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isProviderErrorKind } from "../../../src/providers/errors.js";
 import { LocalCodeHost } from "../../../src/providers/local/host.js";
 import type { ExecFn } from "../../../src/providers/registry.js";
-import { fakeLogger, git, realExec, removeDir } from "../../support/providers/file-support.js";
+import { git, realExec, removeDir } from "../../support/providers/file-support.js";
 import {
   makeBranchWithCommit,
   makeTempRepo,
@@ -32,7 +32,7 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 beforeEach(async () => {
   t = await makeTempRepo();
   calls = [];
-  host = new LocalCodeHost({ repoPath: t.repo, dir: t.dir, exec, logger: fakeLogger().logger });
+  host = new LocalCodeHost({ repoPath: t.repo, dir: t.dir, exec });
 });
 afterEach(() => removeDir(t.root));
 
@@ -210,7 +210,6 @@ describe("LocalCodeHost", () => {
       repoPath: t.root,
       dir: t.dir,
       exec,
-      logger: fakeLogger().logger,
     });
     const result = await bad.preflight();
     expect(result.ok).toBe(false);
@@ -227,7 +226,6 @@ describe("LocalCodeHost", () => {
       repoPath: t.repo,
       dir: join(t.repo, "reviews"),
       exec,
-      logger: fakeLogger().logger,
     });
     expect((await inside.preflight()).ok).toBe(false);
   });

@@ -2,7 +2,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse, stringify } from "yaml";
-import type { Logger } from "../../logger.js";
 import { isProviderError, ProviderError } from "../errors.js";
 import { errorCode } from "../file/atomic.js";
 import { checkProviderDir } from "../file/dir.js";
@@ -19,11 +18,9 @@ export interface LocalCodeHostOptions {
   /** The provider directory; review records live in `<dir>/reviews`. */
   dir: string;
   exec: ExecFn;
-  logger: Logger;
 }
 
 interface ReviewRecord {
-  title: string;
   branch: string;
   base: string;
   tipSha: string;
@@ -179,7 +176,6 @@ export class LocalCodeHost implements CodeHost {
     )
       throw new ProviderError("invalid", `review record ${id}.md is malformed`);
     return {
-      title: fields.title,
       branch: fields.branch,
       base: fields.base,
       tipSha: fields.tip_sha,
