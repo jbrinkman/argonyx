@@ -33,7 +33,7 @@ A guard returns `pass`, `retry`, `fail`, or `punch_out`, with a reason and evide
 
 A step written as `gates: <list>` expands to the `gates_run` and `gates_verify` pair. A step cannot report `pass` over a failing gate. The agent's own account of its test results is self-attestation and is never trusted over a gate result.
 
-The `scope` and `no_binaries` guards compare a snapshot taken before each attempt with one taken after. A missing snapshot fails the guard.
+The `scope` and `no_binaries` guards compare a snapshot taken once per step, before its first attempt, with one taken after each attempt. A file flagged on an earlier attempt is therefore still judged on a retry. A missing snapshot fails the guard.
 
 ## Gate rules
 

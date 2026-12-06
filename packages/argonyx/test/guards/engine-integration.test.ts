@@ -108,3 +108,19 @@ test("[engine-integration] the engine takes a snapshot before each attempt and u
   );
   expect(denied).toMatchObject({ allow: false });
 });
+
+test("[engine-integration] a file a guard flagged on attempt 1 is still judged on attempt 2 when the agent leaves it alone", async () => {
+  const { h, repo } = rig([OK], {
+    builder: [
+      (spec, call) => {
+        if (call === 1) write(spec.cwd, "assets/logo.png", Buffer.from([0x89, 0x50, 0x00, 0x47]));
+        return { ok: { status: "pass", commit_message: "feat: add logo" } };
+      },
+    ],
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out).toMatchObject({ state: "failed" });
+  expect(out.state === "failed" && out.reason).toContain("attempts_exhausted");
+  expect(h.scripted.calls).toHaveLength(3);
+  expect(git(repo.dir, "log", "--format=%s")).not.toContain("add logo");
+});
