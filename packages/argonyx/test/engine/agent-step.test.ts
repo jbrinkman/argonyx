@@ -298,30 +298,32 @@ afterEach(() => {
 });
 
 test("[agent-step] the skills directory is removed when writing a skill throws", async () => {
-  // A private temp root, so the check sees only directories made by this test.
+  const h = harness({
+    workflow: ONE,
+    agents: { builder: { skills: ["a", "a/SKILL.md"] } },
+    script: { builder: [{ ok: {} }] },
+  });
+  for (const name of ["a", "a/SKILL.md"]) {
+    h.deps.definitions.skills.set(name, {
+      kind: "skill",
+      name,
+      description: "d",
+      body: "b",
+      provenance: { layer: "user", locator: `skills/${name}`, contentHash: "h", statusHash: "h" },
+    });
+  }
+  // A private temp root, made after the harness so it holds only what the skills writer creates
+  // (the harness's open database file would block removing it on Windows).
   const root = mkdtempSync(join(tmpdir(), "argonyx-test-root-"));
   try {
     vi.stubEnv("TMPDIR", root);
     vi.stubEnv("TEMP", root);
     vi.stubEnv("TMP", root);
-    const h = harness({
-      workflow: ONE,
-      agents: { builder: { skills: ["a", "a/SKILL.md"] } },
-      script: { builder: [{ ok: {} }] },
-    });
-    for (const name of ["a", "a/SKILL.md"]) {
-      h.deps.definitions.skills.set(name, {
-        kind: "skill",
-        name,
-        description: "d",
-        body: "b",
-        provenance: { layer: "user", locator: `skills/${name}`, contentHash: "h", statusHash: "h" },
-      });
-    }
     // The second skill's directory is the first skill's SKILL.md file, so creating it throws.
     await expect(executeRun(h.deps, h.ctx)).rejects.toThrow();
-    expect(readdirSync(root).filter((n) => n.startsWith("argonyx-skills-"))).toEqual([]);
+    expect(readdirSync(root)).toEqual([]);
   } finally {
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   }
 });
