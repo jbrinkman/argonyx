@@ -41,7 +41,7 @@ Plan summary ...
 
 - Front matter is YAML between the first two `---` lines. Unknown keys and YAML comments are kept when Argonyx rewrites a file.
 - The body runs to the last line that is exactly `## Comments` outside a fenced code block (backticks or tildes). Without that heading the whole remainder is the body.
-- A comment starts at `### Comment <id> · <ISO time> · <author>`; the author is optional. Lines in comment text that look like those headings are escaped with a backslash when Argonyx writes them, so comment text cannot forge structure.
+- A comment starts at `### Comment <id> · <ISO time> · <author>`; the author is optional. Lines in comment text that look like those headings are escaped with a backslash when Argonyx writes them, so comment text cannot forge structure. A body line that is exactly `## Comments` outside a fence is escaped the same way, so Argonyx never writes a file whose body is cut off at it; a hand-written file that uses such a line as the heading is still read as having comments.
 - `updated_at` and `created_at` are optional for a hand-written file. `updatedAt` as Argonyx reports it is the later of `updated_at` and the file's modification time, so a plain edit moves it forward.
 
 A file is malformed when front matter is missing or unterminated, is not a YAML mapping, has no `title`, or has a `state` or `markers` value outside the allowed sets. Argonyx logs a warning naming the file, skips it in `listAdmittable`, reports it as `open` from `getIssueStates` (a dependency on an unreadable issue is never satisfied), and `getIssue` and the write operations throw `ProviderError` of kind `invalid`.

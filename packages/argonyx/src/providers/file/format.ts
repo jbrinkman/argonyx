@@ -69,6 +69,42 @@ function unescapeCommentText(text: string): string {
     .join("\n");
 }
 
+/** A body line that would be read as the comments heading; escaped with a leading backslash. */
+const BODY_STRUCTURAL = /^(\\*)(## Comments\s*)$/;
+
+/** Applies `fn` to each line outside fenced code blocks, using the same fence rules as the scan. */
+function mapOutsideFences(lines: readonly string[], fn: (line: string) => string): string[] {
+  let fence: { char: string; length: number } | null = null;
+  return lines.map((line) => {
+    const match = FENCE.exec(line);
+    if (fence) {
+      if (
+        match?.[1] !== undefined &&
+        match[1][0] === fence.char &&
+        match[1].length >= fence.length &&
+        (match[2] ?? "").trim() === ""
+      )
+        fence = null;
+      return line;
+    }
+    if (match?.[1] !== undefined) {
+      fence = { char: match[1][0] ?? "`", length: match[1].length };
+      return line;
+    }
+    return fn(line);
+  });
+}
+
+function escapeBody(lines: readonly string[]): string[] {
+  return mapOutsideFences(lines, (line) => (BODY_STRUCTURAL.test(line) ? `\\${line}` : line));
+}
+
+function unescapeBody(lines: readonly string[]): string[] {
+  return mapOutsideFences(lines, (line) =>
+    BODY_STRUCTURAL.exec(line)?.[1] ? line.slice(1) : line,
+  );
+}
+
 function problem(kind: FormatProblemKind, message: string): ParseResult {
   return { ok: false, problem: { kind, message } };
 }
@@ -179,7 +215,7 @@ export function parseIssueFile(text: string): ParseResult {
 
   const lines = split.rest.split("\n");
   const headingAt = scanFences(lines).heading;
-  const bodyLines = headingAt === -1 ? lines : lines.slice(0, headingAt);
+  const bodyLines = unescapeBody(headingAt === -1 ? lines : lines.slice(0, headingAt));
   const issue: ParsedIssue = {
     title,
     state,
@@ -233,7 +269,7 @@ export function serializeIssueFile(issue: ParsedIssue): string {
     const open = scanFences(body.split("\n")).openFence;
     if (open) body += `\n${open}`;
   }
-  if (body !== "") out += `${body}\n`;
+  if (body !== "") out += `${escapeBody(body.split("\n")).join("\n")}\n`;
   if (issue.comments.length > 0) {
     out += `\n${COMMENTS_HEADING}\n\n`;
     out += issue.comments

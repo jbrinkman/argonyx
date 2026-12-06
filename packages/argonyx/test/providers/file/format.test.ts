@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseIssueFile, serializeIssueFile } from "../../../src/providers/file/format.js";
+import {
+  newIssueFile,
+  parseIssueFile,
+  serializeIssueFile,
+} from "../../../src/providers/file/format.js";
 
 const CANONICAL = [
   "---",
@@ -169,5 +173,30 @@ describe("issue file format: untrusted text", () => {
     issue.comments = [{ id: "1", createdAt: "2026-01-01T00:00:00Z", body: "hi" }];
     const again = parsed(serializeIssueFile(issue));
     expect(again.comments.map((c) => c.body)).toEqual(["hi"]);
+  });
+
+  it("keeps a bare ## Comments line in a body with no comments through a round trip (review comment)", () => {
+    const body = "intro\n\n## Comments\n\nmy own notes";
+    const created = newIssueFile({ title: "T", body, now: "2026-01-01T00:00:00Z" });
+    const again = parsed(serializeIssueFile(created));
+    expect(again.body).toBe(body);
+    expect(again.comments).toEqual([]);
+    expect(parsed(serializeIssueFile(again)).body).toBe(body);
+  });
+
+  it("keeps a bare ## Comments body line when comments are added later (review comment)", () => {
+    const body = "intro\n\n## Comments\n\nmy own notes";
+    const issue = parsed(serializeIssueFile(newIssueFile({ title: "T", body, now: "x" })));
+    issue.comments = [{ id: "1", createdAt: "2026-01-01T00:00:00Z", body: "hi" }];
+    const again = parsed(serializeIssueFile(issue));
+    expect(again.body).toBe(body);
+    expect(again.comments.map((c) => c.body)).toEqual(["hi"]);
+  });
+
+  it("does not alter a ## Comments line inside a fence in the body (review comment)", () => {
+    const body = "```md\n## Comments\n```";
+    const written = serializeIssueFile(newIssueFile({ title: "T", body, now: "x" }));
+    expect(written).toContain("```md\n## Comments\n```");
+    expect(parsed(written).body).toBe(body);
   });
 });
