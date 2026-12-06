@@ -7,8 +7,7 @@ import { matchesAny } from "./globs.js";
 import { runProcess } from "./process.js";
 import { resolveShell } from "./shell.js";
 import { changedSinceBase, diffSnapshots, snapshotWorktree } from "./snapshot.js";
-
-export const OUTPUT_TAIL_CHARS = 4000;
+import { redactedTail } from "./tail.js";
 
 export interface GateRunResult {
   name: string;
@@ -46,10 +45,6 @@ export interface RunGatesOptions {
   stopOnFail?: boolean;
   env?: Record<string, string | undefined>;
   killGraceMs?: number;
-}
-
-function tail(text: string): string {
-  return text.length > OUTPUT_TAIL_CHARS ? text.slice(text.length - OUTPUT_TAIL_CHARS) : text;
 }
 
 /**
@@ -143,7 +138,7 @@ async function runOne(
   else if (run.aborted) reason = "cancelled";
   else if (run.timedOut) reason = "timed_out";
   else if (!unchanged) reason = "worktree_modified";
-  const output = tail(run.spawnError !== undefined ? run.spawnError : run.output);
+  const output = redactedTail(run.spawnError !== undefined ? run.spawnError : run.output);
   return record(
     {
       name,

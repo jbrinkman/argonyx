@@ -179,3 +179,13 @@ test("[registry] it resolves exactly the known guard names, except issue_body wh
     expect(registry.resolve(`${prefix}final`), prefix).toBeDefined();
   }
 });
+
+test("[gate-guards] secrets in a failing gate's output reach neither the verdict reason nor the agent's gate_results", async () => {
+  const leak: Gate = { name: "leak", run: node("fail", "API_TOKEN=abcd1234efgh5678") };
+  const rig = guardRig({ gates: { after_each_task: [], final: [leak] } });
+  const post = await gateListGuard("final", nodeExec).evaluate(await rig.input());
+  expect(post.reason).not.toContain("abcd1234efgh5678");
+  const pre = await gatesRunGuard("final", nodeExec).evaluate(await rig.input({ phase: "pre" }));
+  expect(pre.addInputs?.gate_results).not.toContain("abcd1234efgh5678");
+  expect(pre.addInputs?.gate_results).toContain("[REDACTED]");
+});

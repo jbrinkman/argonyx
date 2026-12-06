@@ -166,3 +166,10 @@ test("[gate-runner] a gate that leaves a background process holding its output f
   expect(r?.output).toContain("started");
   expect(r?.durationMs).toBeLessThan(6000);
 }, 20_000);
+
+test("[gate-runner] secrets in gate output are redacted from the result tail", async () => {
+  const { run } = setup();
+  const [r] = await run([{ name: "leak", run: node("fail", "API_TOKEN=abcd1234efgh5678") }]);
+  expect(r?.output).toContain("[REDACTED]");
+  expect(r?.output).not.toContain("abcd1234efgh5678");
+});

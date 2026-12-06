@@ -1,9 +1,8 @@
 import { DEFAULT_GATE_TIMEOUT_SECONDS } from "../config/project-settings.js";
-import { redact } from "../db/redact.js";
 import { validateCommitMessage } from "./commit-message.js";
 import { gateEnv } from "./env.js";
 import { type ProcessResult, runProcess } from "./process.js";
-import { OUTPUT_TAIL_CHARS } from "./runner.js";
+import { redactedTail } from "./tail.js";
 
 export type CommitResult =
   | { ok: true; sha?: string; skipped?: boolean }
@@ -27,9 +26,6 @@ export const COMMIT_ARGS: readonly string[] = [
   "-F",
   "-",
 ];
-
-const tail = (text: string) =>
-  redact(text.length > OUTPUT_TAIL_CHARS ? text.slice(text.length - OUTPUT_TAIL_CHARS) : text);
 
 /**
  * Commits the worktree as the agent's message says, running the project's git hooks (never
@@ -58,7 +54,7 @@ export async function commitAccepted(
 
   const status = await git(["status", "--porcelain"], undefined, 60);
   if (status.exitCode !== 0) {
-    return { ok: false, reason: "commit_failed", feedback: tail(status.output) };
+    return { ok: false, reason: "commit_failed", feedback: redactedTail(status.output) };
   }
   if (status.output.trim() === "") return { ok: true, skipped: true };
 
@@ -71,13 +67,14 @@ export async function commitAccepted(
   }
 
   const add = await git(["add", "-A"]);
-  if (add.exitCode !== 0) return { ok: false, reason: "commit_failed", feedback: tail(add.output) };
+  if (add.exitCode !== 0)
+    return { ok: false, reason: "commit_failed", feedback: redactedTail(add.output) };
   const commit = await git(COMMIT_ARGS, message, options.timeoutSeconds);
   if (commit.exitCode !== 0 || commit.timedOut) {
     const note = commit.timedOut
       ? `the commit timed out after ${options.timeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS} seconds\n`
       : "";
-    return { ok: false, reason: "commit_failed", feedback: note + tail(commit.output) };
+    return { ok: false, reason: "commit_failed", feedback: note + redactedTail(commit.output) };
   }
   const sha = await git(["rev-parse", "HEAD"], undefined, 60);
   return { ok: true, ...(sha.exitCode === 0 ? { sha: sha.output.trim() } : {}) };
