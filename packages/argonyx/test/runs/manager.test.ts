@@ -304,6 +304,32 @@ test("[run-end] a resume loads the user library from the commit recorded at star
   expect(rig.scripted.callsFor("helper")[0]?.promptAppend).toContain("version one");
 });
 
+test("[run-end] a resumed re-run keeps the previous-run filter: comments older than the previous run's finish stay out of its input", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK, OK, OK] } });
+  const first = await started(rig);
+  await rig.manager.whenIdle();
+  await rig.fx.human.comment(rig.key, "stale: written before the first run ended");
+  await rig.manager.resume(rig.project, first, { kind: "rejected" });
+  await rig.manager.whenIdle();
+  expect(state(rig, first)).toBe("failed");
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  await rig.fx.human.comment(rig.key, "guidance: written after the first run ended");
+  const second = await rig.manager.start(
+    rig.project,
+    await rig.admission(rig.key, { previousRunId: first, resolvedBy: "readmission" }),
+  );
+  if (!second.ok) throw new Error(second.reason);
+  await rig.manager.whenIdle();
+  expect(state(rig, second.runId)).toBe("paused");
+  expect(await rig.manager.resume(rig.project, second.runId, { kind: "approved" })).toMatchObject({
+    ok: true,
+  });
+  await rig.manager.whenIdle();
+  const task = rig.scripted.callsFor("worker").at(-1)?.task ?? "";
+  expect(task).toContain("guidance: written after the first run ended");
+  expect(task).not.toContain("stale: written before the first run ended");
+});
+
 test("[run-end] a rejected resume ends the run failed with reason rejected and projects failed", async () => {
   const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
   const runId = await started(rig);

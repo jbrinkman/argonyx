@@ -830,15 +830,19 @@ export class RunManager {
       const pausedAt = [...(store.exportRun(runId)?.events ?? [])]
         .reverse()
         .find((e) => e.kind === "paused")?.at;
-      const input = buildRunInput(store, project, issue);
       const fresh = (c: Issue["comments"][number]) =>
         pausedAt !== undefined && Date.parse(c.createdAt) > Date.parse(pausedAt);
       const answers = issue.comments
         .filter((c) => !isEngineComment(c.body) && fresh(c))
         .map((c) => c.body);
-      input.comments = issue.comments
-        .filter((c) => !isEngineComment(c.body) && !fresh(c))
-        .map((c) => c.body);
+      // The same input the run started with: comments from before the pause, filtered by the
+      // previous run (if any), and carrying `previous`. The answers reach the engine separately.
+      const input = buildRunInput(
+        store,
+        project,
+        { ...issue, comments: issue.comments.filter((c) => !fresh(c)) },
+        run.previous_run_id ?? undefined,
+      );
 
       if (resolution.kind === "approved") {
         const epoch = this.phase(runId);
