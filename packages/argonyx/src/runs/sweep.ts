@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { StructuredLogger } from "@argonyx/subagents";
 import type { Store } from "../db/store.js";
 import type { RunRow, RunState } from "../db/types.js";
-import type { ExecFn } from "../providers/registry.js";
+import type { Git } from "../git/types.js";
 import { errorText } from "./errors.js";
 import { clearMarkerIntent } from "./projection.js";
 import type { ProjectRuntime } from "./types.js";
@@ -23,7 +23,7 @@ export interface SweepReport {
 
 export interface SweepInput {
   store: Store;
-  exec: ExecFn;
+  git: Git;
   logger: StructuredLogger;
   projects: ProjectRuntime[];
   /** Runs this process is driving; they are not lost. */
@@ -49,7 +49,7 @@ async function removeTree(
     repoPath: project.repoPath,
     path,
     branch,
-    exec: input.exec,
+    git: input.git,
     ...(keepBranch ? { keepBranch: true } : {}),
   });
   report.warnings.push(...out.warnings);
@@ -136,7 +136,7 @@ export async function sweepRuns(input: SweepInput): Promise<SweepReport> {
       }
       await removeTree(input, project, path, run?.branch ?? "", state === "success", report);
     }
-    await input.exec("git", ["worktree", "prune"], { cwd: project.repoPath });
+    await input.git.worktreePrune(project.repoPath);
   }
   for (const warning of report.warnings) input.logger.warn({}, warning);
   return report;
@@ -146,7 +146,7 @@ export async function sweepRuns(input: SweepInput): Promise<SweepReport> {
 
 export interface PruneInput {
   store: Store;
-  exec: ExecFn;
+  git: Git;
   projects: Array<{ projectId: string; repoPath: string }>;
   dryRun: boolean;
   includeFailed: boolean;
@@ -198,7 +198,7 @@ export async function pruneRuns(input: PruneInput): Promise<PruneAction[]> {
         repoPath: project.repoPath,
         path,
         branch: run.branch ?? "",
-        exec: input.exec,
+        git: input.git,
         ...(state === "success" ? { keepBranch: true } : {}),
       });
       actions.push({ runId: run.run_id, path, action: out.removed ? "removed" : "kept" });

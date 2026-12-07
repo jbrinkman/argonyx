@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { isProviderErrorKind, type ProviderErrorKind } from "../../../src/providers/errors.js";
-import { GithubIssueSource } from "../../../src/providers/github/source.js";
-import { fakeLogger } from "../../support/providers/file-support.js";
-import { createFakeGh, type FakeGh } from "../../support/providers/github-fixture.js";
+import { isProviderErrorKind, type ProviderErrorKind } from "../../src/providers/errors.js";
+import { GithubIssueSource } from "../../src/providers/github/source.js";
+import { fakeLogger } from "../../test/support/providers/file-support.js";
+import { createFakeGh, type FakeGh } from "../support/github-fixture.js";
 
 let fake: FakeGh | undefined;
 afterEach(async () => {

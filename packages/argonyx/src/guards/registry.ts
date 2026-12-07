@@ -1,6 +1,6 @@
-import { nodeExec } from "../config/exec.js";
 import type { Guard, GuardEntry, GuardRegistry } from "../engine/guards.js";
-import type { ExecFn } from "../providers/registry.js";
+import { nodeGit } from "../git/node-git.js";
+import type { Git } from "../git/types.js";
 import {
   commandGuard,
   gateListGuard,
@@ -13,18 +13,18 @@ import { schemaGuard } from "./schema.js";
 import { scopeGuard } from "./scope.js";
 
 export interface GuardRegistryOptions {
-  exec?: ExecFn;
+  git?: Git;
   /** Guards other specs add by name (spec 11 adds `issue_body`). */
   extra?: Readonly<Record<string, Guard>>;
 }
 
 /** Resolves the MVP guard names and command objects; anything else is `undefined`. */
 export function createGuardRegistry(options: GuardRegistryOptions = {}): GuardRegistry {
-  const exec = options.exec ?? nodeExec;
+  const git = options.git ?? nodeGit();
   const extra = options.extra ?? {};
   return {
     resolve(entry: GuardEntry): Guard | undefined {
-      if (typeof entry !== "string") return commandGuard(entry.command, exec);
+      if (typeof entry !== "string") return commandGuard(entry.command, git);
       switch (entry) {
         case "schema":
           return schemaGuard;
@@ -33,12 +33,12 @@ export function createGuardRegistry(options: GuardRegistryOptions = {}): GuardRe
         case "no_binaries":
           return noBinariesGuard();
         case "gates.after_each_task":
-          return gateListGuard("after_each_task", exec);
+          return gateListGuard("after_each_task", git);
         case "gates.final":
-          return gateListGuard("final", exec);
+          return gateListGuard("final", git);
       }
       for (const [prefix, make] of [
-        ["gates_run:", (l: Parameters<typeof gatesRunGuard>[0]) => gatesRunGuard(l, exec)],
+        ["gates_run:", (l: Parameters<typeof gatesRunGuard>[0]) => gatesRunGuard(l, git)],
         ["gates_verify:", gatesVerifyGuard],
       ] as const) {
         if (entry.startsWith(prefix)) {

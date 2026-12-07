@@ -13,6 +13,6 @@ export const localModule: ProviderModule<Record<string, never>> = {
     new LocalCodeHost({
       repoPath: ctx.repoPath,
       dir: resolveProviderDir(ctx),
-      exec: ctx.exec,
+      git: ctx.git,
     }),
 };

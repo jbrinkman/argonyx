@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { agentMd, libraryYaml, put } from "../definitions/fixtures.js";
-import { git, makeTempDir, realExec, removeDir } from "../support/providers/file-support.js";
-import { makeRepo, type Sandbox, sandbox } from "./cli-helpers.js";
+import { makeTempDir, removeDir } from "../support/providers/file-support.js";
+import { gitFake, makeRepo, type Sandbox, sandbox } from "./cli-helpers.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -20,7 +20,7 @@ async function validate(box: Sandbox, builtIn: string, args: string[] = []) {
   const program = buildProgram((l) => lines.push(l), {
     builtInDir: builtIn,
     pathEnv: box.env,
-    exec: realExec,
+    git: gitFake,
     useConfigRepo: true,
   });
   program.exitOverride();
@@ -71,7 +71,7 @@ describe("validate defaults --user-library to the config repo (spec 08 R8)", () 
   it("a config repo with no commit yet validates against the built-ins only and exits 0", async () => {
     const { box, builtIn } = await setup();
     await mkdir(box.configRepo, { recursive: true });
-    await git(box.configRepo, "init", "-b", "main");
+    await gitFake.init(box.configRepo, "main");
     await writeFile(join(box.configRepo, "projects.yaml"), "projects: []\n");
     const { out, exitCode } = await validate(box, builtIn);
     expect(exitCode).toBe(0);

@@ -9,6 +9,7 @@ import {
   resolveIssueSource,
 } from "../../src/providers/registry.js";
 import type { CodeHost, IssueSource } from "../../src/providers/types.js";
+import { FakeGit } from "../support/fake-git.js";
 
 const ctx: ProviderContext = {
   projectId: "p1",
@@ -16,6 +17,7 @@ const ctx: ProviderContext = {
   dataDir: "/data",
   logger: rootLogger,
   exec: async () => ({ stdout: "", stderr: "", code: 0 }),
+  git: new FakeGit(),
 };
 
 const fakeSource = { kind: "fake" } as unknown as IssueSource;

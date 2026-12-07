@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { AgentRunResult } from "@argonyx/subagents";
 import { afterEach } from "vitest";
 import { parse as parseYaml } from "yaml";
-import { nodeExec } from "../../src/config/exec.js";
 import { parseProjectSettings } from "../../src/config/project-settings.js";
 import { DEFAULT_USER_SETTINGS, type UserSettings } from "../../src/config/user-settings.js";
 import { FsSource } from "../../src/definitions/sources.js";
@@ -19,8 +18,9 @@ import { tempStore } from "../db/helpers.js";
 import { agentMd, libraryYaml } from "../definitions/fixtures.js";
 import type { Reply } from "../support/engine/scripted-agents.js";
 import { type Scripted, scriptedAgents } from "../support/engine/scripted-agents.js";
+import { FakeGit } from "../support/fake-git.js";
 import { createFileIssueSourceFixture } from "../support/providers/file-fixture.js";
-import { git, makeTempDir, realExec, removeDir } from "../support/providers/file-support.js";
+import { makeTempDir, removeDir } from "../support/providers/file-support.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -87,11 +87,8 @@ export interface RigOptions {
 export async function makeRig(options: RigOptions = {}) {
   const root = await makeTempDir("argonyx-runs-");
   cleanups.push(() => removeDir(root));
-  const origin = join(root, "origin.git");
   const repo = join(root, "repo");
-  await mkdir(repo);
-  await git(root, "init", "--bare", "-b", "main", origin);
-  await git(repo, "init", "-b", "main");
+  const fake = new FakeGit();
   const files: Record<string, string> = {
     ".gitignore": "setup.log\nnode_modules/\n",
     "README.md": "hello\n",
@@ -101,15 +98,14 @@ export async function makeRig(options: RigOptions = {}) {
     ...(options.settingsYaml ? { ".argonyx/settings.yaml": options.settingsYaml } : {}),
     ...options.files,
   };
-  for (const [rel, content] of Object.entries(files)) {
-    await mkdir(join(repo, rel, ".."), { recursive: true });
-    await writeFile(join(repo, rel), content);
-  }
-  await git(repo, "add", "-A");
-  await git(repo, "commit", "-m", "init");
-  await git(repo, "remote", "add", "origin", origin);
-  await git(repo, "push", "-u", "origin", "main");
-  const commitSha = await git(repo, "rev-parse", "HEAD");
+  const fakeRepo = fake.createRepo(repo, {
+    files,
+    origin: { url: join(root, "origin.git") },
+  });
+  fakeRepo.setOriginHead("main");
+  // The remote tracking ref, as after a push with -u.
+  const commitSha = fakeRepo.branchSha("main") as string;
+  fakeRepo.refs.set("refs/remotes/origin/main", commitSha);
 
   const builtIn = join(root, "builtin");
   await mkdir(builtIn);
@@ -117,11 +113,7 @@ export async function makeRig(options: RigOptions = {}) {
 
   const configRepo = join(root, "config");
   if (options.configRepo !== undefined) {
-    await mkdir(configRepo);
-    await git(configRepo, "init", "-b", "main");
-    await writeFile(join(configRepo, "settings.yaml"), "active_profile: default\n");
-    await git(configRepo, "add", "-A");
-    await git(configRepo, "commit", "-m", "init");
+    fake.createRepo(configRepo, { files: { "settings.yaml": "active_profile: default\n" } });
     if (options.configRepo === "dirty") await writeFile(join(configRepo, "scratch.txt"), "x\n");
   }
 
@@ -151,7 +143,7 @@ export async function makeRig(options: RigOptions = {}) {
     repoPath: repo,
     defaultBranch: "main",
     issueSource: fx.source,
-    codeHost: new LocalCodeHost({ repoPath: repo, dir, exec: realExec }),
+    codeHost: new LocalCodeHost({ repoPath: repo, dir, git: fake }),
     userSettings,
     projectSettings: { settings: parsed.settings, commitSha },
     configRepoPath: configRepo,
@@ -222,7 +214,7 @@ export async function makeRig(options: RigOptions = {}) {
     scheduler,
     runAgent: (options.runAgent ?? scripted.run) as never,
     builtIn: new FsSource(builtIn),
-    exec: nodeExec,
+    git: fake,
     actions,
     ...(options.modelRuntime === "default" ? {} : { modelRuntime: options.modelRuntime ?? null }),
     newId: () => `id-${++n}`,
@@ -251,6 +243,7 @@ export async function makeRig(options: RigOptions = {}) {
   return {
     root,
     repo,
+    git: fake,
     store,
     fx,
     key,

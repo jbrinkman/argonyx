@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Command } from "commander";
 import type { Store } from "../db/store.js";
+import type { Git } from "../git/types.js";
 import type { PathEnv } from "../paths.js";
 import type { ExecFn } from "../providers/registry.js";
 import { registerExport } from "./export.js";
@@ -21,6 +22,7 @@ export function buildProgram(
     builtInDir?: string;
     pathEnv?: PathEnv;
     exec?: ExecFn;
+    git?: Git;
     openStore?: () => Store;
     /** `main` sets this so `validate` reads the config repo's user library by default. */
     useConfigRepo?: boolean;
@@ -39,12 +41,13 @@ export function buildProgram(
     ...(options.builtInDir ? { builtInDir: options.builtInDir } : {}),
     ...(options.useConfigRepo ? { useConfigRepo: true } : {}),
     ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
-    ...(options.exec ? { exec: options.exec } : {}),
+    ...(options.git ? { git: options.git } : {}),
   });
   const shared = {
     write,
     ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
     ...(options.exec ? { exec: options.exec } : {}),
+    ...(options.git ? { git: options.git } : {}),
   };
   registerInit(program, shared);
   registerProject(program, {

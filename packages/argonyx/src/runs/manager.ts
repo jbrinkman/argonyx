@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
-import { nodeExec } from "../config/exec.js";
 import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config/profiles.js";
 import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
@@ -11,7 +10,8 @@ import { executeRun, resumeRun } from "../engine/interpreter.js";
 import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps, RunOutcome as EngineOutcome, RunContext } from "../engine/types.js";
 import { runGates } from "../gates/runner.js";
-import type { ExecFn } from "../providers/registry.js";
+import { nodeGit } from "../git/node-git.js";
+import type { Git } from "../git/types.js";
 import type { Issue, Marker } from "../providers/types.js";
 import { buildEngineDeps, configRepoState, loadRunDefinitions } from "./engine-wiring.js";
 import { errorText } from "./errors.js";
@@ -37,7 +37,7 @@ export interface ManagerDeps {
   runAgent: typeof runAgent;
   /** The built-in library, read in place from the running Argonyx version. */
   builtIn: DefinitionSource;
-  exec?: ExecFn;
+  git?: Git;
   /** The action registry (spec 15 fills it). Default: no actions. */
   actions?: ActionRegistry;
   /**
@@ -105,7 +105,7 @@ const emptyActions: ActionRegistry = { resolve: () => undefined };
 export class RunManager {
   private readonly deps: ManagerDeps;
   private readonly store: Store;
-  private readonly exec: ExecFn;
+  private readonly git: Git;
   private readonly active = new Map<string, ActiveRun>();
   private readonly projects = new Map<string, ProjectRuntime>();
   private readonly listeners: Array<(runId: string, outcome: SettledOutcome) => void> = [];
@@ -113,7 +113,7 @@ export class RunManager {
   constructor(deps: ManagerDeps) {
     this.deps = deps;
     this.store = deps.store;
-    this.exec = deps.exec ?? nodeExec;
+    this.git = deps.git ?? nodeGit();
   }
 
   onSettled(listener: (runId: string, outcome: SettledOutcome) => void): void {
@@ -220,13 +220,13 @@ export class RunManager {
         slug: slugify(issue.title),
         seq,
         defaultBranch: project.defaultBranch,
-        exec: this.exec,
+        git: this.git,
       });
     } catch (error) {
       return { ok: false, reason: "worktree_failed", detail: errorText(error) };
     }
     for (const warning of plan.warnings) deps.logger.warn({ project_id: projectId }, warning);
-    const lib = await configRepoState(project, this.exec);
+    const lib = await configRepoState(project, this.git);
     const snapshot = snapshotProfile(profile.profile);
     const runId = (deps.newId ?? randomUUID)();
     const created = store.createRun({
@@ -260,7 +260,7 @@ export class RunManager {
     });
 
     try {
-      const made = await createWorktree(plan, { exec: this.exec });
+      const made = await createWorktree(plan, { git: this.git });
       if (!made.ok) {
         const detail = `${made.reason}: ${made.detail}`;
         await this.endFailed(active, "worktree_failed", {
@@ -289,6 +289,7 @@ export class RunManager {
         project,
         worktreePath: plan.path,
         librarySha: lib.sha,
+        git: this.git,
         builtIn: deps.builtIn,
         profile: profile.profile,
       });
@@ -425,7 +426,7 @@ export class RunManager {
       kind: "setup",
       worktreePath: active.worktreePath,
       baseSha,
-      exec: this.exec,
+      git: this.git,
       recorder: store,
       stepId,
       signal: active.controller.signal,
@@ -498,7 +499,7 @@ export class RunManager {
       logger: this.deps.logger,
       now: this.deps.now ?? (() => new Date()),
       newId: this.deps.newId ?? randomUUID,
-      exec: this.exec,
+      git: this.git,
     });
     const ctx: RunContext = {
       runId: active.runId,
@@ -765,7 +766,7 @@ export class RunManager {
       repoPath: active.project.repoPath,
       path: active.worktreePath,
       branch: active.branch,
-      exec: this.exec,
+      git: this.git,
       ...(opts.keepBranch ? { keepBranch: true } : {}),
     });
     for (const warning of out.warnings) this.deps.logger.warn({}, warning);
@@ -857,6 +858,7 @@ export class RunManager {
         project,
         worktreePath,
         librarySha: run.library_commit_sha ?? undefined,
+        git: this.git,
         builtIn: deps.builtIn,
         profile: profile.profile,
       });
@@ -1046,7 +1048,7 @@ export class RunManager {
     for (const p of projects) this.projects.set(p.record.project_id, p);
     return sweepRuns({
       store: this.store,
-      exec: this.exec,
+      git: this.git,
       logger: this.deps.logger,
       projects,
       owned: new Set(this.active.keys()),

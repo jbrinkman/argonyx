@@ -1,5 +1,5 @@
 import { parse } from "yaml";
-import type { ExecFn } from "../providers/registry.js";
+import type { Git } from "../git/types.js";
 import {
   type ParsedProjectSettings,
   type ProjectSettings,
@@ -18,32 +18,17 @@ export type ReadProjectSettingsResult =
     }
   | { ok: false; errors: string[]; warnings: string[] };
 
-async function git(exec: ExecFn, repoPath: string, args: string[]) {
-  return exec("git", args, { cwd: repoPath });
-}
-
-async function refExists(exec: ExecFn, repoPath: string, ref: string): Promise<boolean> {
-  const r = await git(exec, repoPath, [
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    "--end-of-options",
-    `${ref}^{commit}`,
-  ]);
-  return r.code === 0;
-}
-
 /** `origin/HEAD` when set, else `main`, else `master`. */
-export async function defaultBranchName(exec: ExecFn, repoPath: string): Promise<string> {
-  const head = await git(exec, repoPath, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-  if (head.code === 0) {
-    const name = head.stdout.trim().replace(/^origin\//, "");
+export async function defaultBranchName(git: Git, repoPath: string): Promise<string> {
+  const head = await git.symbolicRef(repoPath, "refs/remotes/origin/HEAD");
+  if (head !== undefined) {
+    const name = head.replace(/^origin\//, "");
     if (name !== "") return name;
   }
   for (const candidate of ["main", "master"]) {
     if (
-      (await refExists(exec, repoPath, `origin/${candidate}`)) ||
-      (await refExists(exec, repoPath, candidate))
+      (await git.resolveCommit(repoPath, `origin/${candidate}`)) !== undefined ||
+      (await git.resolveCommit(repoPath, candidate)) !== undefined
     ) {
       return candidate;
     }
@@ -57,16 +42,16 @@ export async function defaultBranchName(exec: ExecFn, repoPath: string): Promise
  */
 export async function readProjectSettings(options: {
   repoPath: string;
-  exec: ExecFn;
+  git: Git;
 }): Promise<ReadProjectSettingsResult> {
-  const { repoPath, exec } = options;
-  const branch = await defaultBranchName(exec, repoPath);
+  const { repoPath, git } = options;
+  const branch = await defaultBranchName(git, repoPath);
   let source: "origin" | "local";
   let ref: string;
-  if (await refExists(exec, repoPath, `origin/${branch}`)) {
+  if ((await git.resolveCommit(repoPath, `origin/${branch}`)) !== undefined) {
     source = "origin";
     ref = `origin/${branch}`;
-  } else if (await refExists(exec, repoPath, branch)) {
+  } else if ((await git.resolveCommit(repoPath, branch)) !== undefined) {
     source = "local";
     ref = branch;
   } else {
@@ -76,30 +61,18 @@ export async function readProjectSettings(options: {
       warnings: [],
     };
   }
-  const sha = await git(exec, repoPath, [
-    "rev-parse",
-    "--verify",
-    "--end-of-options",
-    `${ref}^{commit}`,
-  ]);
-  if (sha.code !== 0) {
+  const commitSha = await git.resolveCommit(repoPath, ref);
+  if (commitSha === undefined) {
     return { ok: false, errors: [`cannot resolve ${ref}`], warnings: [] };
   }
-  const commitSha = sha.stdout.trim();
-  // `git show` of a path that is absent exits non-zero; ls-tree tells absence from other failures.
-  const listed = await git(exec, repoPath, [
-    "ls-tree",
-    "--name-only",
-    commitSha,
-    "--",
-    PROJECT_SETTINGS_PATH,
-  ]);
+  // Reading a path that is absent fails; listing the tree tells absence from other failures.
+  const listed = await settingsListing(git, repoPath, commitSha);
   let parsed: ParsedProjectSettings;
-  if (listed.code === 0 && listed.stdout.trim() === "") {
+  if (listed.ok && listed.paths.length === 0) {
     parsed = parseProjectSettings(undefined);
   } else {
-    const shown = await git(exec, repoPath, ["show", `${commitSha}:${PROJECT_SETTINGS_PATH}`]);
-    if (shown.code !== 0) {
+    const shown = await settingsText(git, repoPath, commitSha);
+    if (shown === undefined) {
       return {
         ok: false,
         errors: [`cannot read ${PROJECT_SETTINGS_PATH} at ${ref}`],
@@ -108,7 +81,7 @@ export async function readProjectSettings(options: {
     }
     let raw: unknown;
     try {
-      raw = parse(shown.stdout);
+      raw = parse(shown);
     } catch (error) {
       return {
         ok: false,
@@ -123,4 +96,30 @@ export async function readProjectSettings(options: {
   if (parsed.errors.length > 0)
     return { ok: false, errors: parsed.errors, warnings: parsed.warnings };
   return { ok: true, settings: parsed.settings, commitSha, source, warnings: parsed.warnings };
+}
+
+async function settingsListing(
+  git: Git,
+  repoPath: string,
+  commitSha: string,
+): Promise<{ ok: true; paths: string[] } | { ok: false }> {
+  try {
+    return { ok: true, paths: await git.lsTree(repoPath, commitSha, PROJECT_SETTINGS_PATH) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function settingsText(
+  git: Git,
+  repoPath: string,
+  commitSha: string,
+): Promise<string | undefined> {
+  try {
+    return Buffer.from(await git.showBlob(repoPath, commitSha, PROJECT_SETTINGS_PATH)).toString(
+      "utf8",
+    );
+  } catch {
+    return undefined;
+  }
 }

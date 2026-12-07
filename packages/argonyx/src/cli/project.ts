@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join, normalize, resolve } from "node:path";
 import type { Command } from "commander";
 import { nodeExec } from "../config/exec.js";
@@ -17,6 +17,9 @@ import {
 } from "../config/registry.js";
 import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
+import { ensureExcluded } from "../git/exclude.js";
+import { nodeGit } from "../git/node-git.js";
+import type { Git } from "../git/types.js";
 import { childLogger } from "../logger.js";
 import { configRepoPath, dataDir, dbPath, type PathEnv, pathsFile } from "../paths.js";
 import type { ExecFn } from "../providers/registry.js";
@@ -53,7 +56,9 @@ export function parseRemote(url: string): { owner: string; repo: string } | unde
 export interface ProjectDeps {
   write: (line: string) => void;
   pathEnv?: PathEnv;
+  /** For `gh`; git goes through `git`. */
   exec?: ExecFn;
+  git?: Git;
   /** Opens the global store; tests pass a temporary one. */
   openStore?: () => Store;
 }
@@ -71,38 +76,14 @@ function fail(deps: ProjectDeps, message: string): void {
   process.exitCode = 1;
 }
 
-async function git(exec: ExecFn, cwd: string, args: string[]): Promise<string | undefined> {
-  const r = await exec("git", args, { cwd });
-  return r.code === 0 ? r.stdout.trim() : undefined;
-}
-
-async function addExcludeEntry(exec: ExecFn, root: string): Promise<boolean> {
-  const rel = await git(exec, root, ["rev-parse", "--git-path", "info/exclude"]);
-  if (rel === undefined) throw new Error("cannot locate the git exclude file");
-  // `--git-path` prints forward slashes on Windows; normalize before use.
-  const file = resolve(root, normalize(rel));
-  let text = "";
-  try {
-    text = await readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (text.split(/\r?\n/).some((line) => line.trim() === EXCLUDE_ENTRY)) return false;
-  await mkdir(dirname(file), { recursive: true });
-  await appendFile(file, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE_ENTRY}\n`);
-  return true;
-}
-
 async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps): Promise<void> {
-  const exec = deps.exec ?? nodeExec;
+  const git = deps.git ?? nodeGit();
   const env = deps.pathEnv;
   const configRepo = configRepoPath(env);
   if (!existsSync(join(configRepo, "projects.yaml"))) {
     return fail(deps, `no config repo at ${configRepo}; run "argonyx init" first`);
   }
-  const top = existsSync(target)
-    ? await git(exec, resolve(target), ["rev-parse", "--show-toplevel"])
-    : undefined;
+  const top = existsSync(target) ? await git.topLevel(resolve(target)) : undefined;
   if (top === undefined) return fail(deps, `${resolve(target)} is not a git repository`);
   const root = resolve(normalize(top));
 
@@ -127,7 +108,7 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     let slug =
       options.owner && options.repo ? { owner: options.owner, repo: options.repo } : undefined;
     if (!slug) {
-      const remote = await git(exec, root, ["remote", "get-url", "origin"]);
+      const remote = await git.remoteUrl(root, "origin");
       slug = remote === undefined ? undefined : parseRemote(remote);
     }
     if (!slug) {
@@ -166,7 +147,7 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     issue_source: issueSource,
     code_host: codeHost,
   };
-  const settingsRead = await readProjectSettings({ repoPath: root, exec });
+  const settingsRead = await readProjectSettings({ repoPath: root, git });
   if (!settingsRead.ok) {
     deps.write(`warning: project settings not used (${settingsRead.errors.join("; ")})`);
   }
@@ -178,7 +159,8 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     {
       dataDir: dataDir(env),
       logger: childLogger({ project_id: record.project_id }),
-      exec,
+      exec: deps.exec ?? nodeExec,
+      git,
     },
   );
   if (!resolved.ok) return fail(deps, resolved.errors.join("; "));
@@ -225,7 +207,7 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     store.close();
   }
 
-  const excluded = await addExcludeEntry(exec, root);
+  const excluded = await ensureExcluded(git, root, EXCLUDE_ENTRY);
   const written = [
     `${join(configRepo, "projects.yaml")} (project record)`,
     `${pathsFile(env)} (path)`,

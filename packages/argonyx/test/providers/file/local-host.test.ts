@@ -3,8 +3,7 @@ import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isProviderErrorKind } from "../../../src/providers/errors.js";
 import { LocalCodeHost } from "../../../src/providers/local/host.js";
-import type { ExecFn } from "../../../src/providers/registry.js";
-import { git, realExec, removeDir } from "../../support/providers/file-support.js";
+import { removeDir } from "../../support/providers/file-support.js";
 import {
   makeBranchWithCommit,
   makeTempRepo,
@@ -12,13 +11,7 @@ import {
 } from "../../support/providers/local-repo.js";
 
 let t: TempRepo;
-let calls: Array<{ file: string; args: readonly string[] }>;
 let host: LocalCodeHost;
-
-const exec: ExecFn = (file, args, opts) => {
-  calls.push({ file, args });
-  return realExec(file, args, opts);
-};
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
   try {
@@ -31,8 +24,7 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 
 beforeEach(async () => {
   t = await makeTempRepo();
-  calls = [];
-  host = new LocalCodeHost({ repoPath: t.repo, dir: t.dir, exec });
+  host = new LocalCodeHost({ repoPath: t.repo, dir: t.dir, git: t.git });
 });
 afterEach(() => removeDir(t.root));
 
@@ -48,15 +40,15 @@ describe("LocalCodeHost", () => {
 
   it("defaultBranch falls back to main, then master, and throws unavailable when neither exists", async () => {
     expect(await host.defaultBranch()).toBe("main");
-    await git(t.repo, "branch", "-m", "main", "master");
+    t.fake.renameBranch("main", "master");
     expect(await host.defaultBranch()).toBe("master");
-    await git(t.repo, "branch", "-m", "master", "trunk");
+    t.fake.renameBranch("master", "trunk");
     expect(isProviderErrorKind(await rejection(host.defaultBranch()), "unavailable")).toBe(true);
   });
 
   it("defaultBranch uses origin/HEAD when set, stripping origin/", async () => {
-    await git(t.repo, "update-ref", "refs/remotes/origin/develop", "HEAD");
-    await git(t.repo, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop");
+    t.fake.refs.set("refs/remotes/origin/develop", t.fake.branchSha("main") as string);
+    t.fake.setOriginHead("develop");
     expect(await host.defaultBranch()).toBe("develop");
   });
 
@@ -68,7 +60,7 @@ describe("LocalCodeHost", () => {
   });
 
   it("opening a PR with a nonexistent base throws invalid and leaves no record (review comment)", async () => {
-    await makeBranchWithCommit(t.repo, "argonyx/a");
+    await makeBranchWithCommit(t, "argonyx/a");
     const error = await rejection(
       host.openPullRequest({ branch: "argonyx/a", base: "mian", title: "t", body: "b" }),
     );
@@ -84,16 +76,17 @@ describe("LocalCodeHost", () => {
   });
 
   it("opening twice for one branch throws invalid", async () => {
-    await makeBranchWithCommit(t.repo, "argonyx/a");
+    await makeBranchWithCommit(t, "argonyx/a");
     const input = { branch: "argonyx/a", base: "main", title: "t", body: "b" };
     await host.openPullRequest(input);
     expect(isProviderErrorKind(await rejection(host.openPullRequest(input)), "invalid")).toBe(true);
   });
 
   it("writes a review record outside the checkout and leaves the checkout unchanged", async () => {
-    await makeBranchWithCommit(t.repo, "argonyx/a");
-    const before = await git(t.repo, "status", "--porcelain");
-    const refsBefore = await git(t.repo, "for-each-ref");
+    await makeBranchWithCommit(t, "argonyx/a");
+    const before = await t.git.statusPaths(t.repo);
+    const refsBefore = JSON.stringify([...t.fake.refs]);
+    const callsBefore = t.git.calls.length;
     const pr = await host.openPullRequest({
       branch: "argonyx/a",
       base: "main",
@@ -108,29 +101,32 @@ describe("LocalCodeHost", () => {
     expect(text).toContain("title: Add a");
     expect(text).toContain("branch: argonyx/a");
     expect(text).toContain("base: main");
-    expect(text).toContain(`tip_sha: ${await git(t.repo, "rev-parse", "refs/heads/argonyx/a")}`);
+    expect(text).toContain(`tip_sha: ${t.fake.branchSha("argonyx/a")}`);
     expect(text).toContain("created_at:");
     expect(text).toContain("Closes issue 3");
     expect(relative(t.repo, record).startsWith("..")).toBe(true);
-    expect(await git(t.repo, "status", "--porcelain")).toBe(before);
-    expect(await git(t.repo, "for-each-ref")).toBe(refsBefore);
+    expect(await t.git.statusPaths(t.repo)).toEqual(before);
+    expect(JSON.stringify([...t.fake.refs])).toBe(refsBefore);
+    // Read-only: opening the review asked git only questions.
+    const asked = t.git.calls.slice(callsBefore).map((c) => c.method);
+    expect(asked.every((m) => ["resolveCommit", "statusPaths"].includes(m))).toBe(true);
     await expect(stat(join(t.repo, ".argonyx"))).rejects.toThrow();
-    expect((await readdir(t.repo)).sort()).toEqual([".git", "README.md"]);
+    expect((await readdir(t.repo)).sort()).toEqual(["README.md"]);
   });
 
   it("findPullRequest is null with no record, open after opening, and merged after the tip is merged", async () => {
-    await makeBranchWithCommit(t.repo, "argonyx/a");
+    await makeBranchWithCommit(t, "argonyx/a");
     expect(await host.findPullRequest("argonyx/a")).toBeNull();
     await host.openPullRequest({ branch: "argonyx/a", base: "main", title: "t", body: "b" });
     expect((await host.findPullRequest("argonyx/a"))?.state).toBe("open");
-    await git(t.repo, "merge", "--no-ff", "-m", "merge", "argonyx/a");
+    t.fake.mergeBranch("argonyx/a");
     expect((await host.findPullRequest("argonyx/a"))?.state).toBe("merged");
   });
 
   it("findPullRequest throws unavailable when git cannot resolve the recorded base (review comment)", async () => {
-    await makeBranchWithCommit(t.repo, "argonyx/a");
+    await makeBranchWithCommit(t, "argonyx/a");
     await host.openPullRequest({ branch: "argonyx/a", base: "main", title: "t", body: "b" });
-    await git(t.repo, "branch", "-m", "main", "trunk");
+    t.fake.renameBranch("main", "trunk");
     expect(
       isProviderErrorKind(await rejection(host.findPullRequest("argonyx/a")), "unavailable"),
     ).toBe(true);
@@ -142,20 +138,20 @@ describe("LocalCodeHost", () => {
   ])(
     "findPullRequest throws invalid for a record with %s (review comment)",
     async (_name, pattern, replacement) => {
-      await makeBranchWithCommit(t.repo, "argonyx/a");
+      await makeBranchWithCommit(t, "argonyx/a");
       await host.openPullRequest({ branch: "argonyx/a", base: "main", title: "t", body: "b" });
       const record = join(t.dir, "reviews", "argonyx-a.md");
       await writeFile(record, (await readFile(record, "utf8")).replace(pattern, replacement));
-      calls = [];
+      t.git.calls.length = 0;
       expect(
         isProviderErrorKind(await rejection(host.findPullRequest("argonyx/a")), "invalid"),
       ).toBe(true);
-      expect(calls.some((c) => c.args.includes("merge-base"))).toBe(false);
+      expect(t.git.callsTo("isAncestor")).toHaveLength(0);
     },
   );
 
   it("round-trips title, body, and branch names whose slugs differ", async () => {
-    await makeBranchWithCommit(t.repo, "feat/x");
+    await makeBranchWithCommit(t, "feat/x");
     await host.openPullRequest({
       branch: "feat/x",
       base: "main",
@@ -167,20 +163,6 @@ describe("LocalCodeHost", () => {
     expect(await host.findPullRequest("feat-x")).toBeNull();
   });
 
-  it("uses git only through the injected ExecFn with argument arrays", async () => {
-    await makeBranchWithCommit(t.repo, "argonyx/a");
-    calls = [];
-    await host.defaultBranch();
-    await host.openPullRequest({ branch: "argonyx/a", base: "main", title: "t", body: "b" });
-    await host.findPullRequest("argonyx/a");
-    expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) {
-      expect(call.file).toBe("git");
-      expect(Array.isArray(call.args)).toBe(true);
-      expect(call.args.every((a) => typeof a === "string")).toBe(true);
-    }
-  });
-
   it("rejects a branch or base that could be read as a git option", async () => {
     expect(
       isProviderErrorKind(
@@ -190,7 +172,7 @@ describe("LocalCodeHost", () => {
         "invalid",
       ),
     ).toBe(true);
-    await makeBranchWithCommit(t.repo, "ok");
+    await makeBranchWithCommit(t, "ok");
     expect(
       isProviderErrorKind(
         await rejection(
@@ -209,7 +191,7 @@ describe("LocalCodeHost", () => {
     const bad = new LocalCodeHost({
       repoPath: t.root,
       dir: t.dir,
-      exec,
+      git: t.git,
     });
     const result = await bad.preflight();
     expect(result.ok).toBe(false);
@@ -217,7 +199,7 @@ describe("LocalCodeHost", () => {
   });
 
   it("preflight reports a missing default branch", async () => {
-    await git(t.repo, "branch", "-m", "main", "trunk");
+    t.fake.renameBranch("main", "trunk");
     expect((await host.preflight()).ok).toBe(false);
   });
 
@@ -225,7 +207,7 @@ describe("LocalCodeHost", () => {
     const inside = new LocalCodeHost({
       repoPath: t.repo,
       dir: join(t.repo, "reviews"),
-      exec,
+      git: t.git,
     });
     expect((await inside.preflight()).ok).toBe(false);
   });

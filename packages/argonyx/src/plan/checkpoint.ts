@@ -1,11 +1,9 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_GATE_TIMEOUT_SECONDS } from "../config/project-settings.js";
 import { redact } from "../db/redact.js";
 import type { EngineDeps } from "../engine/types.js";
-import { gateEnv } from "../gates/env.js";
-import { runProcess } from "../gates/process.js";
+import type { Git } from "../git/types.js";
 
 export type CheckpointResult =
   | { k: "committed"; sha: string | undefined }
@@ -32,32 +30,14 @@ export async function checkpoint(
 
 const DIFF_CAP_CHARS = 200_000;
 
-async function git(
-  worktreePath: string,
-  args: readonly string[],
-  env: Record<string, string> = {},
-): Promise<{ ok: boolean; output: string }> {
-  const out = await runProcess({
-    file: "git",
-    args,
-    cwd: worktreePath,
-    env: { ...gateEnv(), ...env },
-    timeoutMs: DEFAULT_GATE_TIMEOUT_SECONDS * 1000,
-  });
-  return {
-    ok: out.exitCode === 0 && !out.timedOut && out.spawnError === undefined,
-    output: out.spawnError ?? out.output,
-  };
-}
-
 /**
  * The worktree's changes against the last checkpoint (HEAD), new files included, as a unified
  * diff. New files are marked intent-to-add first, which only touches the index; the commit's own
  * `git add -A` and a discard both ignore it.
  */
-export async function diffSinceCheckpoint(worktreePath: string): Promise<string> {
-  await git(worktreePath, ["add", "-N", "--", "."]);
-  const diff = await git(worktreePath, ["diff", "HEAD", "--no-ext-diff", "--no-color"]);
+export async function diffSinceCheckpoint(git: Git, worktreePath: string): Promise<string> {
+  await git.intentToAdd(worktreePath);
+  const diff = await git.diffHead(worktreePath, "patch");
   const text = redact(
     diff.ok ? diff.output : `(the diff could not be read: ${diff.output.trim()})`,
   );
@@ -67,24 +47,24 @@ export async function diffSinceCheckpoint(worktreePath: string): Promise<string>
 }
 
 /** A short summary of the uncommitted changes, for replan evidence. */
-export async function changeSummary(worktreePath: string): Promise<string> {
-  await git(worktreePath, ["add", "-N", "--", "."]);
-  const stat = await git(worktreePath, ["diff", "HEAD", "--stat", "--no-color"]);
+export async function changeSummary(git: Git, worktreePath: string): Promise<string> {
+  await git.intentToAdd(worktreePath);
+  const stat = await git.diffHead(worktreePath, "stat");
   return redact(stat.ok ? stat.output.trim() || "(no changes)" : stat.output.trim());
 }
 
 export type DiscardResult = { ok: true } | { ok: false; error: string };
 
 /**
- * Throws away uncommitted changes: `git reset --hard` to the last checkpoint, then `git clean -fd`.
- * Ignored files are kept. This is the only place the engine deletes uncommitted work, and it runs
- * only at a replan.
+ * Throws away uncommitted changes: a hard reset to the last checkpoint, then a clean of untracked
+ * files. Ignored files are kept. This is the only place the engine deletes uncommitted work, and it
+ * runs only at a replan.
  */
-export async function discardUncommitted(worktreePath: string): Promise<DiscardResult> {
-  const reset = await git(worktreePath, ["reset", "--hard", "-q", "HEAD"]);
-  if (!reset.ok) return { ok: false, error: `git reset failed: ${reset.output.trim()}` };
-  const clean = await git(worktreePath, ["clean", "-fdq"]);
-  if (!clean.ok) return { ok: false, error: `git clean failed: ${clean.output.trim()}` };
+export async function discardUncommitted(git: Git, worktreePath: string): Promise<DiscardResult> {
+  const reset = await git.resetHard(worktreePath);
+  if (!reset.ok) return { ok: false, error: `git reset failed: ${reset.error}` };
+  const clean = await git.clean(worktreePath);
+  if (!clean.ok) return { ok: false, error: `git clean failed: ${clean.error}` };
   return { ok: true };
 }
 
@@ -96,23 +76,19 @@ export type Fingerprint = { ok: true; tree: string } | { ok: false; error: strin
  * `diffSinceCheckpoint` it is neither redacted nor capped, so it is what an integrity check
  * compares. A worktree git cannot read is an error, never "unchanged".
  */
-export async function worktreeFingerprint(worktreePath: string): Promise<Fingerprint> {
+export async function worktreeFingerprint(git: Git, worktreePath: string): Promise<Fingerprint> {
   const dir = await mkdtemp(join(tmpdir(), "argonyx-index-"));
   try {
-    const env = { GIT_INDEX_FILE: join(dir, "index") };
-    for (const args of [
-      ["read-tree", "HEAD"],
-      ["add", "-A", "--", "."],
-    ] as const) {
-      const step = await git(worktreePath, args, env);
-      if (!step.ok) return { ok: false, error: `git ${args[0]} failed: ${step.output.trim()}` };
+    const indexFile = join(dir, "index");
+    const read = await git.readTree(worktreePath, "HEAD", indexFile);
+    if (!read.ok) return { ok: false, error: `git read-tree failed: ${read.error}` };
+    const added = await git.addAll(worktreePath, indexFile);
+    if (!added.ok) return { ok: false, error: `git add failed: ${added.error}` };
+    const tree = await git.writeTree(worktreePath, indexFile);
+    if (!tree.ok || !/^[0-9a-f]{40,64}$/.test(tree.tree)) {
+      return { ok: false, error: `git write-tree failed: ${tree.ok ? tree.tree : tree.error}` };
     }
-    const tree = await git(worktreePath, ["write-tree"], env);
-    const id = tree.output.trim().split(/\s+/).at(-1) ?? "";
-    if (!tree.ok || !/^[0-9a-f]{40,64}$/.test(id)) {
-      return { ok: false, error: `git write-tree failed: ${tree.output.trim()}` };
-    }
-    return { ok: true, tree: id };
+    return { ok: true, tree: tree.tree };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

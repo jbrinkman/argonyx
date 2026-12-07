@@ -1,13 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FsSource, GitRefSource } from "../../src/definitions/sources.js";
 import { tempDir } from "../db/helpers.js";
-
-function git(cwd: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
-}
+import { FakeGit, type FakeRepo } from "../support/fake-git.js";
 
 function write(root: string, rel: string, content: string): void {
   const full = join(root, rel);
@@ -43,56 +39,55 @@ describe("FsSource (spec 04 R2)", () => {
 });
 
 describe("GitRefSource (R2)", () => {
-  function repo(): string {
+  function repo(files: Record<string, string> = {}): {
+    root: string;
+    git: FakeGit;
+    fake: FakeRepo;
+  } {
     const root = tempDir();
-    git(root, "init", "-q", "-b", "main");
-    git(root, "config", "user.email", "t@example.com");
-    git(root, "config", "user.name", "t");
-    git(root, "config", "commit.gpgsign", "false");
-    write(root, "agents/builder/agent.md", "committed\n");
-    write(root, "skills/tdd/SKILL.md", "skill\n");
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "init");
-    return root;
+    const git = new FakeGit();
+    const fake = git.createRepo(root, {
+      files: {
+        "agents/builder/agent.md": "committed\n",
+        "skills/tdd/SKILL.md": "skill\n",
+        ...files,
+      },
+    });
+    return { root, git, fake };
   }
 
   it("reads the ref's content and ignores uncommitted working tree changes", async () => {
-    const root = repo();
+    const { root, git } = repo();
     write(root, "agents/builder/agent.md", "dirty edit\n");
     write(root, "agents/untracked/agent.md", "new\n");
-    const source = new GitRefSource({ repoPath: root, ref: "main" });
+    const source = new GitRefSource({ git, repoPath: root, ref: "main" });
     expect(await source.list("agent")).toEqual(["builder"]);
     const files = await source.readDir("agent", "builder");
     expect(text(files[0] as { bytes: Uint8Array })).toBe("committed\n");
   });
 
-  it("reports the commit SHA that git rev-parse gives for the ref", async () => {
-    const root = repo();
-    const source = new GitRefSource({ repoPath: root, ref: "main" });
-    expect(await source.commitSha()).toBe(git(root, "rev-parse", "main^{commit}"));
+  it("reports the commit SHA the ref names", async () => {
+    const { root, git, fake } = repo();
+    const source = new GitRefSource({ git, repoPath: root, ref: "main" });
+    expect(await source.commitSha()).toBe(fake.branchSha("main"));
   });
 
   it("reads under a subdirectory when one is given", async () => {
     const root = tempDir();
-    git(root, "init", "-q", "-b", "main");
-    git(root, "config", "user.email", "t@example.com");
-    git(root, "config", "user.name", "t");
-    git(root, "config", "commit.gpgsign", "false");
-    write(root, "lib/agents/a/agent.md", "x\n");
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "init");
-    const source = new GitRefSource({ repoPath: root, ref: "main", subdir: "lib" });
+    const git = new FakeGit();
+    git.createRepo(root, { files: { "lib/agents/a/agent.md": "x\n" } });
+    const source = new GitRefSource({ git, repoPath: root, ref: "main", subdir: "lib" });
     expect(await source.list("agent")).toEqual(["a"]);
   });
 
-  it("normalizes CRLF to LF and does not use a shell for a hostile ref", async () => {
-    const root = repo();
-    write(root, "agents/crlf/agent.md", "a\r\nb\r\n");
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "crlf");
-    const files = await new GitRefSource({ repoPath: root, ref: "main" }).readDir("agent", "crlf");
+  it("normalizes CRLF to LF and does not resolve a hostile ref", async () => {
+    const { root, git } = repo({ "agents/crlf/agent.md": "a\r\nb\r\n" });
+    const files = await new GitRefSource({ git, repoPath: root, ref: "main" }).readDir(
+      "agent",
+      "crlf",
+    );
     expect(text(files[0] as { bytes: Uint8Array })).toBe("a\nb\n");
-    const hostile = new GitRefSource({ repoPath: root, ref: "main; touch pwned" });
+    const hostile = new GitRefSource({ git, repoPath: root, ref: "main; touch pwned" });
     await expect(hostile.commitSha()).rejects.toThrow();
   });
 });

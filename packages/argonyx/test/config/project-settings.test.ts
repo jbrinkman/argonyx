@@ -1,74 +1,68 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   parseProjectSettings,
   validateProjectSettings,
 } from "../../src/config/project-settings.js";
-import { readProjectSettings } from "../../src/config/project-settings-reader.js";
+import {
+  defaultBranchName,
+  readProjectSettings,
+} from "../../src/config/project-settings-reader.js";
 import { DEFAULT_USER_SETTINGS } from "../../src/config/user-settings.js";
-import type { ExecFn } from "../../src/providers/registry.js";
-import { git, makeTempDir, realExec, removeDir } from "../support/providers/file-support.js";
+import { FakeGit, type FakeRepo } from "../support/fake-git.js";
+import { makeTempDir, removeDir } from "../support/providers/file-support.js";
 
 const dirs: string[] = [];
 afterEach(async () => {
   while (dirs.length) await removeDir(dirs.pop() as string);
 });
 
-async function repo(settingsYaml?: string): Promise<string> {
-  // A directory name with shell metacharacters proves no shell is involved.
+const SETTINGS = ".argonyx/settings.yaml";
+const git = new FakeGit();
+
+async function repo(settingsYaml?: string): Promise<{ dir: string; fake: FakeRepo }> {
   const parent = await makeTempDir("argonyx-ps-");
   dirs.push(parent);
-  const dir = join(parent, "repo $(x) & y");
-  await mkdir(dir);
-  await git(dir, "init", "-b", "main");
-  if (settingsYaml !== undefined) {
-    await mkdir(join(dir, ".argonyx"));
-    await writeFile(join(dir, ".argonyx", "settings.yaml"), settingsYaml);
-  }
-  await writeFile(join(dir, "f.txt"), "x");
-  await git(dir, "add", "-A");
-  await git(dir, "commit", "-m", "init");
-  return dir;
+  const dir = join(parent, "repo");
+  const fake = git.createRepo(dir, {
+    files: { "f.txt": "x", ...(settingsYaml !== undefined ? { [SETTINGS]: settingsYaml } : {}) },
+  });
+  return { dir, fake };
 }
 
 describe("readProjectSettings (spec 08 R5)", () => {
   it("does not see a working-tree change, and sees one committed to the default branch", async () => {
-    const dir = await repo("limits: { max_attempts: 2 }\n");
-    const settingsFile = join(dir, ".argonyx", "settings.yaml");
-    await writeFile(settingsFile, "limits: { max_attempts: 1 }\n");
-    const before = await readProjectSettings({ repoPath: dir, exec: realExec });
+    const { dir, fake } = await repo("limits: { max_attempts: 2 }\n");
+    // The working tree says 1; only the committed 2 counts.
+    writeFileSync(join(dir, SETTINGS), "limits: { max_attempts: 1 }\n");
+    const before = await readProjectSettings({ repoPath: dir, git });
     if (!before.ok) throw new Error(before.errors.join());
     expect(before.settings.limits.max_attempts).toBe(2);
     expect(before.source).toBe("local");
 
-    await git(dir, "commit", "-am", "lower");
-    const after = await readProjectSettings({ repoPath: dir, exec: realExec });
+    fake.commitOn("main", { [SETTINGS]: "limits: { max_attempts: 1 }\n" }, "lower");
+    const after = await readProjectSettings({ repoPath: dir, git });
     if (!after.ok) throw new Error(after.errors.join());
     expect(after.settings.limits.max_attempts).toBe(1);
-    expect(after.commitSha).toBe(await git(dir, "rev-parse", "HEAD"));
+    expect(after.commitSha).toBe(fake.branchSha("main"));
     expect(after.commitSha).not.toBe(before.commitSha);
   });
 
   it("prefers origin/<default> over the local branch", async () => {
-    const dir = await repo("limits: { max_attempts: 2 }\n");
-    const origin = await makeTempDir("argonyx-origin-");
-    dirs.push(origin);
-    await git(origin, "init", "--bare", "-b", "main");
-    await git(dir, "remote", "add", "origin", origin);
-    await git(dir, "push", "origin", "main");
-    await git(dir, "fetch", "origin");
-    await writeFile(join(dir, ".argonyx", "settings.yaml"), "limits: { max_attempts: 1 }\n");
-    await git(dir, "commit", "-am", "local only");
-    const r = await readProjectSettings({ repoPath: dir, exec: realExec });
+    const { dir, fake } = await repo("limits: { max_attempts: 2 }\n");
+    fake.addRemote("origin", "https://example.test/o/r.git");
+    await git.fetch(dir, "origin", "+refs/heads/main:refs/remotes/origin/main");
+    fake.commitOn("main", { [SETTINGS]: "limits: { max_attempts: 1 }\n" }, "local only");
+    const r = await readProjectSettings({ repoPath: dir, git });
     if (!r.ok) throw new Error(r.errors.join());
     expect(r.source).toBe("origin");
     expect(r.settings.limits.max_attempts).toBe(2);
   });
 
   it("a missing settings file returns defaults and no error", async () => {
-    const dir = await repo();
-    const r = await readProjectSettings({ repoPath: dir, exec: realExec });
+    const { dir } = await repo();
+    const r = await readProjectSettings({ repoPath: dir, git });
     if (!r.ok) throw new Error(r.errors.join());
     expect(r.settings.routing.default).toBe("issue-to-pr");
     expect(r.settings.gates).toEqual({ after_each_task: [], final: [] });
@@ -76,24 +70,37 @@ describe("readProjectSettings (spec 08 R5)", () => {
   });
 
   it("an invalid file returns an error value", async () => {
-    const dir = await repo("limits: { max_attempts: many }\n");
-    const r = await readProjectSettings({ repoPath: dir, exec: realExec });
+    const { dir } = await repo("limits: { max_attempts: many }\n");
+    const r = await readProjectSettings({ repoPath: dir, git });
     expect(r.ok).toBe(false);
   });
 
-  it("invokes git with argument arrays and no shell", async () => {
-    const dir = await repo("");
-    const calls: Array<{ file: string; args: readonly string[] }> = [];
-    const spy: ExecFn = (file, args, opts) => {
-      calls.push({ file, args });
-      return realExec(file, args, opts);
-    };
-    await readProjectSettings({ repoPath: dir, exec: spy });
-    expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) {
-      expect(call.file).toBe("git");
-      expect(Array.isArray(call.args)).toBe(true);
-    }
+  it("an unreadable default branch is an error value naming the branch", async () => {
+    const { dir } = await repo("");
+    const empty = new FakeGit();
+    await empty.init(dir, "main");
+    const r = await readProjectSettings({ repoPath: dir, git: empty });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors[0]).toContain('default branch "main" was not found');
+  });
+});
+
+describe("defaultBranchName", () => {
+  it("uses origin/HEAD when it is set", async () => {
+    const { dir, fake } = await repo("");
+    fake.addRemote("origin", "u", []);
+    fake.refs.set("refs/remotes/origin/develop", fake.branchSha("main") as string);
+    fake.setOriginHead("develop");
+    expect(await defaultBranchName(git, dir)).toBe("develop");
+  });
+
+  it("falls back to main, then master, then main when nothing exists", async () => {
+    const { dir, fake } = await repo("");
+    expect(await defaultBranchName(git, dir)).toBe("main");
+    fake.renameBranch("main", "master");
+    expect(await defaultBranchName(git, dir)).toBe("master");
+    fake.renameBranch("master", "trunk");
+    expect(await defaultBranchName(git, dir)).toBe("main");
   });
 });
 

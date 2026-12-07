@@ -1,7 +1,7 @@
 import type { Gate, SetupEntry } from "../config/project-settings.js";
 import { DEFAULT_GATE_TIMEOUT_SECONDS } from "../config/project-settings.js";
 import type { GateRunInput } from "../db/repositories/checks.js";
-import type { ExecFn } from "../providers/registry.js";
+import type { Git } from "../git/types.js";
 import { gateEnv } from "./env.js";
 import { matchesAny } from "./globs.js";
 import { runProcess } from "./process.js";
@@ -37,7 +37,7 @@ export interface RunGatesOptions {
   kind?: "gate" | "setup";
   worktreePath: string;
   baseSha: string;
-  exec: ExecFn;
+  git: Git;
   recorder: GateRecorder;
   stepId: string;
   signal?: AbortSignal;
@@ -63,7 +63,7 @@ export async function runGates(opts: RunGatesOptions): Promise<GateRunResult[]> 
     const base = { name, timeoutSeconds, exitCode: null, timedOut: false };
     const whenChanged = kind === "gate" ? (gate as Gate).when_changed : undefined;
     if (whenChanged !== undefined) {
-      changed ??= await changedSinceBase(opts.worktreePath, opts.baseSha, opts.exec);
+      changed ??= await changedSinceBase(opts.worktreePath, opts.baseSha, opts.git);
       if (!changed.some((path) => matchesAny(path, whenChanged))) {
         results.push({
           ...base,
@@ -119,7 +119,7 @@ async function runOne(
   });
   if (!resolved.ok) return record(failed(resolved.error, "no_shell"), gate.shell ?? "sh");
 
-  const before = await snapshotWorktree(opts.worktreePath, opts.exec);
+  const before = await snapshotWorktree(opts.worktreePath, opts.git);
   const run = await runProcess({
     file: resolved.file,
     args: resolved.args,
@@ -130,8 +130,8 @@ async function runOne(
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.killGraceMs !== undefined ? { killGraceMs: opts.killGraceMs } : {}),
   });
-  const after = await snapshotWorktree(opts.worktreePath, opts.exec);
-  const changedPaths = await diffSnapshots(before, after, opts.worktreePath, opts.exec);
+  const after = await snapshotWorktree(opts.worktreePath, opts.git);
+  const changedPaths = await diffSnapshots(before, after, opts.worktreePath, opts.git);
   const unchanged = changedPaths.length === 0;
 
   let reason: GateRunResult["reason"];

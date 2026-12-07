@@ -6,14 +6,16 @@ import {
   resolveCodeHost,
   resolveIssueSource,
 } from "../../../src/providers/registry.js";
-import { fakeLogger, realExec } from "../../support/providers/file-support.js";
+import { FakeGit } from "../../support/fake-git.js";
+import { fakeLogger } from "../../support/providers/file-support.js";
 
 const ctx = {
   projectId: "p1",
   repoPath: "/repo",
   dataDir: "/data",
   logger: fakeLogger().logger,
-  exec: realExec,
+  exec: async () => ({ stdout: "", stderr: "", code: 0 }),
+  git: new FakeGit(),
 };
 
 beforeEach(() => clearProviders());

@@ -9,8 +9,8 @@ import { readPathsFile, readProjectList } from "../../src/config/registry.js";
 import { openStore } from "../../src/db/open.js";
 import { pathsFile } from "../../src/paths.js";
 import type { ExecFn } from "../../src/providers/registry.js";
-import { git, realExec, removeDir } from "../support/providers/file-support.js";
-import { makeRepo, run, type Sandbox, sandbox } from "./cli-helpers.js";
+import { removeDir } from "../support/providers/file-support.js";
+import { gitFake, makeRepo, run, type Sandbox, sandbox } from "./cli-helpers.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -24,33 +24,32 @@ async function ready(): Promise<Sandbox> {
   return box;
 }
 
-/** `gh` is not installed. Everything else runs for real. */
-const noGh: ExecFn = (file, args, opts) => {
-  if (file === "gh")
-    return Promise.reject(Object.assign(new Error("spawn gh"), { code: "ENOENT" }));
-  return realExec(file, args, opts);
-};
+/** `gh` is not installed. */
+const noGh: ExecFn = () => Promise.reject(Object.assign(new Error("spawn gh"), { code: "ENOENT" }));
+
+/** The repository's `info/exclude` as the application left it ("" when it never wrote one). */
+async function readExclude(repo: string): Promise<string> {
+  return readFile(join(repo, ".git", "info", "exclude"), "utf8").catch(() => "");
+}
 
 describe("project add (spec 08 R7)", () => {
   it("a repository whose provider preflight fails registers nothing and prints the reason", async () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "app");
-    await git(repo, "remote", "add", "origin", "https://github.com/o/app.git");
+    gitFake.repoAt(repo).addRemote("origin", "https://github.com/o/app.git");
     const { out, exitCode } = await run(box, ["project", "add", repo], noGh);
     expect(exitCode).toBe(1);
     expect(out).toMatch(/preflight failed: gh is not installed/);
     expect((await readProjectList(box.configRepo)).projects).toEqual([]);
     expect(existsSync(pathsFile(box.env))).toBe(false);
-    expect(await readFile(join(repo, ".git", "info", "exclude"), "utf8")).not.toContain(
-      ".argonyx/worktrees/",
-    );
+    expect(await readExclude(repo)).not.toContain(".argonyx/worktrees/");
     expect(existsSync(join(repo, ".argonyx"))).toBe(false);
   });
 
   it("writes the record, the path, the DB registration, and the exclude entry, and commits nothing", async () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "my-app");
-    const head = await git(repo, "rev-parse", "HEAD");
+    const head = await gitFake.resolveCommit(repo, "HEAD");
     const { out, exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
     expect(exitCode).toBe(0);
     expect(out).toMatch(/Nothing is committed/);
@@ -72,12 +71,10 @@ describe("project add (spec 08 R7)", () => {
       name: "my-app",
     });
     store.close();
-    expect(await readFile(join(repo, ".git", "info", "exclude"), "utf8")).toContain(
-      ".argonyx/worktrees/",
-    );
+    expect(await readExclude(repo)).toContain(".argonyx/worktrees/");
     // Nothing committed in the project or the config repo.
-    expect(await git(repo, "rev-parse", "HEAD")).toBe(head);
-    await expect(git(box.configRepo, "rev-parse", "--verify", "HEAD")).rejects.toThrow();
+    expect(await gitFake.resolveCommit(repo, "HEAD")).toBe(head);
+    expect(await gitFake.resolveCommit(box.configRepo, "HEAD")).toBeUndefined();
   });
 
   it("the alias proposal is valid and unique; an invalid or duplicate --alias is rejected", async () => {
@@ -123,9 +120,7 @@ describe("project add (spec 08 R7)", () => {
     expect(out).toMatch(/already registered in the database/);
     expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(before);
     expect(existsSync(pathsFile(box.env))).toBe(false);
-    expect(await readFile(join(repo, ".git", "info", "exclude"), "utf8")).not.toContain(
-      ".argonyx/worktrees/",
-    );
+    expect(await readExclude(repo)).not.toContain(".argonyx/worktrees/");
     // A retry with a free alias then succeeds instead of reporting "already registered".
     expect(
       (await run(box, ["project", "add", repo, "--provider", "file", "--alias", "free"])).exitCode,

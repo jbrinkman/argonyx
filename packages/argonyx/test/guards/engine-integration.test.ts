@@ -4,8 +4,8 @@ import type { Gate } from "../../src/config/project-settings.js";
 import { DEFAULT_PROJECT_SETTINGS } from "../../src/config/project-settings.js";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { guardEngineDeps } from "../../src/guards/engine-deps.js";
-import { git, tempRepo, write } from "../gates/git-fixture.js";
 import { exported, harness } from "../support/engine/harness.js";
+import { logSubjects, tempRepo, write } from "../support/fake-repo-fixture.js";
 
 const SCRIPT = join(import.meta.dirname, "..", "gates", "fake-gate.mjs");
 const node = (...args: string[]) => `node "${SCRIPT}" ${args.join(" ")}`;
@@ -32,7 +32,7 @@ function rig(finalGates: Gate[], script: NonNullable<Parameters<typeof harness>[
   const h = harness({
     workflow: WF,
     script,
-    deps: { projectSettings: settings, ...guardEngineDeps(settings) },
+    deps: { projectSettings: settings, ...guardEngineDeps(settings, { git: repo.git }) },
   });
   h.ctx.worktreePath = repo.dir;
   h.ctx.baseSha = repo.base;
@@ -53,7 +53,7 @@ test("[engine-integration] a builder that edits a protected path fails the run w
   expect(out).toMatchObject({ state: "failed", originStepId: step?.step_id });
   expect(out.state === "failed" && out.reason).toContain("guard_failed:scope");
   expect(h.scripted.calls).toHaveLength(1);
-  expect(git(repo.dir, "log", "--format=%s")).not.toContain("sneak");
+  expect(logSubjects(repo.repo).join("\n")).not.toContain("sneak");
 });
 
 test("[engine-integration] a builder that edits an in-scope file and passes gates completes with a commit", async () => {
@@ -67,7 +67,7 @@ test("[engine-integration] a builder that edits an in-scope file and passes gate
   });
   const out = await executeRun(h.deps, h.ctx);
   expect(out).toEqual({ state: "success" });
-  expect(git(repo.dir, "log", "-1", "--format=%s").trim()).toBe("feat: add feature");
+  expect(logSubjects(repo.repo)[0]).toBe("feat: add feature");
   const gates = exported(h.store, h.runId).gate_runs;
   expect(gates.map((g) => g.name)).toEqual(["lint"]);
 });
@@ -167,5 +167,5 @@ test("[engine-integration] a file a guard flagged on attempt 1 is still judged o
   expect(out).toMatchObject({ state: "failed" });
   expect(out.state === "failed" && out.reason).toContain("attempts_exhausted");
   expect(h.scripted.calls).toHaveLength(3);
-  expect(git(repo.dir, "log", "--format=%s")).not.toContain("add logo");
+  expect(logSubjects(repo.repo).join("\n")).not.toContain("add logo");
 });

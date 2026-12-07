@@ -1,8 +1,8 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { git, removeDir } from "../support/providers/file-support.js";
-import { run, sandbox } from "./cli-helpers.js";
+import { removeDir } from "../support/providers/file-support.js";
+import { gitFake, run, sandbox } from "./cli-helpers.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -16,27 +16,19 @@ describe("argonyx init (spec 08 R2)", () => {
     const { out, exitCode } = await run(box, ["init"]);
     expect(exitCode).toBe(0);
     expect(out).toContain(box.configRepo);
-    expect((await stat(join(box.configRepo, ".git"))).isDirectory()).toBe(true);
+    expect(gitFake.repoAt(box.configRepo).defaultBranch).toBe("main");
     expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe("projects: []\n");
     expect(await readFile(join(box.configRepo, "settings.yaml"), "utf8")).toMatch(/^# /);
     for (const dir of ["agents", "skills", "workflows"]) {
       expect(await readdir(join(box.configRepo, dir))).toEqual([".gitkeep"]);
     }
     expect((await readdir(box.configRepo)).sort()).toEqual(
-      [
-        ".git",
-        ".gitignore",
-        "agents",
-        "projects.yaml",
-        "settings.yaml",
-        "skills",
-        "workflows",
-      ].sort(),
+      [".gitignore", "agents", "projects.yaml", "settings.yaml", "skills", "workflows"].sort(),
     );
     // Nothing is committed: no HEAD commit exists, and everything is untracked.
-    await expect(git(box.configRepo, "rev-parse", "--verify", "HEAD")).rejects.toThrow();
-    expect(await git(box.configRepo, "branch", "--show-current")).toBe("main");
-    expect(await git(box.configRepo, "ls-files")).toBe("");
+    expect(await gitFake.resolveCommit(box.configRepo, "HEAD")).toBeUndefined();
+    expect(gitFake.repoAt(box.configRepo).commits.size).toBe(0);
+    expect((await gitFake.statusPaths(box.configRepo)).length).toBeGreaterThan(0);
   });
 
   it("--path creates the repo elsewhere", async () => {

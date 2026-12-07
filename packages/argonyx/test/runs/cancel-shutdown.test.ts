@@ -1,9 +1,6 @@
 import { existsSync } from "node:fs";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { ignoresAbort, makeRig, PAUSING, waitFor } from "./rig.js";
-
-// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
-vi.setConfig({ testTimeout: 60_000 });
 
 const HANG = { worker: [{ hang: true as const }] };
 

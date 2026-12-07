@@ -1,9 +1,14 @@
-import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildProgram } from "../../src/cli/main.js";
 import type { PathEnv } from "../../src/paths.js";
 import type { ExecFn } from "../../src/providers/registry.js";
-import { git, makeTempDir, realExec } from "../support/providers/file-support.js";
+import { FakeGit } from "../support/fake-git.js";
+import { makeTempDir } from "../support/providers/file-support.js";
+
+/** The fake git every CLI test in a file shares; each repository lives in its own temporary directory. */
+export const gitFake = new FakeGit();
+
+const noExternalTools: ExecFn = async () => ({ stdout: "", stderr: "", code: 0 });
 
 export interface Sandbox {
   root: string;
@@ -36,11 +41,15 @@ export async function sandbox(): Promise<Sandbox> {
 export async function run(
   box: Sandbox,
   args: string[],
-  exec: ExecFn = realExec,
+  exec: ExecFn = noExternalTools,
 ): Promise<{ out: string; exitCode: number }> {
   const lines: string[] = [];
   process.exitCode = undefined;
-  const program = buildProgram((line) => lines.push(line), { pathEnv: box.env, exec });
+  const program = buildProgram((line) => lines.push(line), {
+    pathEnv: box.env,
+    exec,
+    git: gitFake,
+  });
   program.exitOverride();
   await program.parseAsync(["node", "argonyx", ...args]);
   const exitCode = Number(process.exitCode ?? 0);
@@ -54,14 +63,6 @@ export async function makeRepo(
   files: Record<string, string> = {},
 ): Promise<string> {
   const dir = join(parent, name);
-  await mkdir(dir, { recursive: true });
-  await git(dir, "init", "-b", "main");
-  await writeFile(join(dir, "README.md"), "x");
-  for (const [path, text] of Object.entries(files)) {
-    await mkdir(join(dir, path, ".."), { recursive: true });
-    await writeFile(join(dir, path), text);
-  }
-  await git(dir, "add", "-A");
-  await git(dir, "commit", "-m", "init");
+  gitFake.createRepo(dir, { files: { "README.md": "x", ...files } });
   return dir;
 }

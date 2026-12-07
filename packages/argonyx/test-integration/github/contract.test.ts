@@ -1,9 +1,9 @@
-import { runCodeHostContract } from "../../support/providers/code-host-contract.js";
+import { runCodeHostContract } from "../../test/support/providers/code-host-contract.js";
+import { runIssueSourceContract } from "../../test/support/providers/issue-source-contract.js";
 import {
   createGithubCodeHostFixture,
   createGithubIssueSourceFixture,
-} from "../../support/providers/github-fixture.js";
-import { runIssueSourceContract } from "../../support/providers/issue-source-contract.js";
+} from "../support/github-fixture.js";
 
 // The spec 05 suites, unchanged, run against the github provider over the stateful fake gh.
 runIssueSourceContract("github provider (fake gh)", () => createGithubIssueSourceFixture());

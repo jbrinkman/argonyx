@@ -4,11 +4,13 @@ import { expect, test } from "vitest";
 import { executeRun, resumeRun } from "../../src/engine/interpreter.js";
 import type { CommitResult, EngineDeps } from "../../src/engine/types.js";
 import { commitAccepted } from "../../src/gates/commit.js";
+import { snapshotWorktree } from "../../src/gates/snapshot.js";
 import { createGuardRegistry } from "../../src/guards/registry.js";
 import { loadPlan, planChecks, planGuards, planHandlers } from "../../src/plan/index.js";
-import { git, tempRepo } from "../gates/git-fixture.js";
+import { gitWorktree } from "../../src/plan/worktree.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { exported, harness, runEvents } from "../support/engine/harness.js";
+import { headChanges, logSubjects, tempRepo } from "../support/fake-repo-fixture.js";
 import { envelope, plan, SPEC } from "./fixtures.js";
 
 const WF = (reviewers = "[]", rounds = 2, onExhausted = "fail") => `name: t
@@ -55,9 +57,10 @@ function rig(o: Opts) {
       guards: createGuardRegistry({ extra: planGuards }),
       handlers: planHandlers(),
       checks: planChecks(),
+      worktree: gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git),
       ...(o.commit === "none"
         ? {}
-        : { commitAccepted: o.commit ?? ((wt, msg) => commitAccepted(wt, msg)) }),
+        : { commitAccepted: o.commit ?? ((wt, msg) => commitAccepted(repo.git, wt, msg)) }),
     },
   });
   h.ctx.worktreePath = repo.dir;
@@ -159,8 +162,8 @@ test("[plan-handler] an accepted plan is stored, a plan_revisions row is recorde
 
   const file = join(repo.dir, ".argonyx", "spec", h.ctx.specFileName);
   expect(readFileSync(file, "utf8")).toBe(SPEC);
-  expect(git(repo.dir, "log", "-1", "--format=%s").trim()).toBe("docs: add the export spec");
-  expect(git(repo.dir, "show", "--stat", "--format=", "HEAD")).toContain(h.ctx.specFileName);
+  expect(logSubjects(repo.repo)[0]).toBe("docs: add the export spec");
+  expect(headChanges(repo.repo)).toContain(`.argonyx/spec/${h.ctx.specFileName}`);
 
   const exp = exported(h.store, h.runId);
   expect(exp.plan_revisions).toHaveLength(1);
@@ -210,30 +213,30 @@ test("[plan-handler] a commit failure rejects the round with the hook output as 
     seen.push({ exists });
     if (calls === 1) {
       // Stage the file as a real failed commit would leave it.
-      git(wt, "add", "-A");
+      await repo.git.addAll(wt);
       return { ok: false, feedback: "HOOK: format check failed on spec" } as CommitResult;
     }
-    return commitAccepted(wt, msg);
+    return commitAccepted(repo.git, wt, msg);
   };
   const { h, repo } = rig({ workflow: WF("[]", 2), architect: [asOk(OK)], commit: commit });
   const out = await executeRun(h.deps, h.ctx);
   expect(out.state).toBe("success");
   expect(calls).toBe(2);
   expect(h.scripted.callsFor("architect")[1]?.task).toContain("HOOK: format check failed on spec");
-  expect(git(repo.dir, "log", "--format=%s").trim().split("\n")).toHaveLength(2);
+  expect(logSubjects(repo.repo)).toHaveLength(2);
   expect(exported(h.store, h.runId).plan_revisions).toHaveLength(1);
 });
 
 test("[plan-handler] a commit that keeps failing is not left staged or on disk and exhausts the rounds", async () => {
   const commit: EngineDeps["commitAccepted"] = async (wt) => {
-    git(wt, "add", "-A");
+    await repo.git.addAll(wt);
     return { ok: false, feedback: "HOOK: no" };
   };
   const { h, repo } = rig({ workflow: WF("[]", 1), architect: [asOk(OK)], commit });
   const out = await executeRun(h.deps, h.ctx);
   expect(out.state).toBe("failed");
   expect(existsSync(join(repo.dir, ".argonyx", "spec", h.ctx.specFileName))).toBe(false);
-  expect(git(repo.dir, "status", "--porcelain").trim()).toBe("");
+  expect(await repo.git.statusPaths(repo.dir)).toEqual([]);
   expect(exported(h.store, h.runId).plan_revisions).toHaveLength(0);
 });
 

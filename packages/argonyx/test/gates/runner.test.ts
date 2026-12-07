@@ -2,11 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { nodeExec } from "../../src/config/exec.js";
 import type { Gate } from "../../src/config/project-settings.js";
 import type { GateRunInput } from "../../src/db/repositories/checks.js";
 import { runGates } from "../../src/gates/runner.js";
-import { tempRepo, write } from "./git-fixture.js";
+import { tempRepo, write } from "../support/fake-repo-fixture.js";
 
 const SCRIPT = join(import.meta.dirname, "fake-gate.mjs");
 const node = (...args: string[]) => `node "${SCRIPT}" ${args.join(" ")}`;
@@ -19,7 +18,7 @@ function setup(files?: Record<string, string>) {
       gates,
       worktreePath: repo.dir,
       baseSha: repo.base,
-      exec: nodeExec,
+      git: repo.git,
       recorder: { recordGateRun: (r) => void rows.push(r) },
       stepId: "s1",
       ...extra,

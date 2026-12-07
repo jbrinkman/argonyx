@@ -7,6 +7,7 @@ import {
   registerProvider,
   resolveIssueSource,
 } from "../../../src/providers/registry.js";
+import { FakeGit } from "../../support/fake-git.js";
 import { fakeLogger } from "../../support/providers/file-support.js";
 
 const ok = (config: unknown) => Value.Check(githubConfigSchema, config);
@@ -28,6 +29,7 @@ const ctx = (): ProviderContext => ({
   dataDir: "d",
   logger: fakeLogger().logger,
   exec: async () => ({ code: 0, stdout: "", stderr: "" }),
+  git: new FakeGit(),
 });
 
 function resolveWith(labels: Record<string, string>) {

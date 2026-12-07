@@ -1,17 +1,17 @@
 import { existsSync } from "node:fs";
 import type { Command } from "commander";
-import { nodeExec } from "../config/exec.js";
 import { readPathsFile, readProjectList } from "../config/registry.js";
 import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
+import { nodeGit } from "../git/node-git.js";
+import type { Git } from "../git/types.js";
 import { configRepoPath, dbPath, type PathEnv, pathsFile } from "../paths.js";
-import type { ExecFn } from "../providers/registry.js";
 import { type PruneAction, pruneRuns } from "../runs/sweep.js";
 
 export interface PruneDeps {
   write: (line: string) => void;
   pathEnv?: PathEnv;
-  exec?: ExecFn;
+  git?: Git;
   openStore?: () => Store;
 }
 
@@ -54,7 +54,7 @@ async function prune(options: PruneOptions, deps: PruneDeps): Promise<void> {
   try {
     const actions = await pruneRuns({
       store,
-      exec: deps.exec ?? nodeExec,
+      git: deps.git ?? nodeGit(),
       projects: targets,
       dryRun: options.dryRun === true,
       includeFailed: options.includeFailed === true,
