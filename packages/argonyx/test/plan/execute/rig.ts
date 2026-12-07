@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AgentRunSpec, RunHooks } from "@argonyx/subagents";
 import type { LimitKey, ResolvedLimit } from "../../../src/config/limits.js";
@@ -8,8 +8,9 @@ import type { Guard } from "../../../src/engine/guards.js";
 import { guardEngineDeps } from "../../../src/guards/engine-deps.js";
 import { createGuardRegistry } from "../../../src/guards/registry.js";
 import { planChecks, planGuards, planHandlers } from "../../../src/plan/index.js";
-import { tempRepo, write } from "../../gates/git-fixture.js";
+import { tempDir } from "../../db/helpers.js";
 import { GOOD_ISSUE } from "../../issues/fixtures.js";
+import { fakeWorktree } from "../../support/engine/fake-worktree.js";
 import { harness } from "../../support/engine/harness.js";
 import type { Reply } from "../../support/engine/scripted-agents.js";
 import { COVERAGE, envelope, SPEC } from "../fixtures.js";
@@ -104,7 +105,11 @@ export interface RigOptions {
 }
 
 export function rig(options: RigOptions) {
-  const repo = tempRepo();
+  const dir = tempDir();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "a.txt"), "a\n");
+  const wt = fakeWorktree();
+  const repo = { dir };
   const guardDeps = guardEngineDeps(DEFAULT_PROJECT_SETTINGS, { extra: planGuards });
   const h = harness({
     workflow: workflowYaml(options.execute, options.policies),
@@ -121,6 +126,7 @@ export function rig(options: RigOptions) {
     ...(options.limits ? { limits: options.limits } : {}),
     deps: {
       ...guardDeps,
+      ...wt.deps,
       guards: createGuardRegistry({ extra: { ...planGuards, ...options.extraGuards } }),
       handlers: planHandlers(),
       checks: planChecks(),
@@ -128,12 +134,5 @@ export function rig(options: RigOptions) {
     },
   });
   h.ctx.worktreePath = repo.dir;
-  return { h, repo };
-}
-
-/** Installs a node-script git hook (the same way the commit helper's tests do). */
-export function hook(repoDir: string, name: string, body: string): void {
-  const path = join(repoDir, ".git", "hooks", name);
-  write(repoDir, `.git/hooks/${name}`, `#!/usr/bin/env node\n${body}\n`);
-  chmodSync(path, 0o755);
+  return { h, repo, wt };
 }

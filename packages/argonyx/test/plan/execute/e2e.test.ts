@@ -1,11 +1,7 @@
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { executeRun } from "../../../src/engine/interpreter.js";
-import { git } from "../../gates/git-fixture.js";
 import { exported } from "../../support/engine/harness.js";
 import { PASS, planOf, rig, writes } from "./rig.js";
-
-// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
-vi.setConfig({ testTimeout: 60_000 });
 
 const tasks = (checkDescription: string) => [
   { id: "model" },
@@ -20,7 +16,7 @@ const tasks = (checkDescription: string) => [
 ];
 
 test("[e2e-and-docs] a scripted three-task run with a dependency, one retry, one review loop, and one replan", async () => {
-  const { h, repo } = rig({
+  const { h, repo, wt } = rig({
     policies: "policies:\n  builder:\n    review: { agent: reviewer }\n",
     script: {
       architect: [
@@ -57,7 +53,7 @@ test("[e2e-and-docs] a scripted three-task run with a dependency, one retry, one
   expect(h.scripted.callsFor("architect")).toHaveLength(2);
   expect(h.scripted.callsFor("architect")[1]?.task).toContain("The check cannot run as planned.");
 
-  const subjects = git(repo.dir, "log", "--format=%s").trim().split("\n");
+  const subjects = wt.commits(repo.dir);
   expect(subjects).toEqual(
     expect.arrayContaining(["feat: add the model", "feat: add the view, handling empty data"]),
   );

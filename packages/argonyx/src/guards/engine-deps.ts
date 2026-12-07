@@ -3,13 +3,14 @@ import type { ProjectSettings } from "../config/project-settings.js";
 import type { EngineDeps } from "../engine/types.js";
 import { commitAccepted } from "../gates/commit.js";
 import { snapshotWorktree } from "../gates/snapshot.js";
+import { gitWorktree } from "../plan/worktree.js";
 import type { ExecFn } from "../providers/registry.js";
 import { createGuardRegistry, type GuardRegistryOptions } from "./registry.js";
 import { makeToolPolicy } from "./tool-policy.js";
 
 export type GuardEngineDeps = Pick<
   EngineDeps,
-  "guards" | "snapshot" | "toolPolicy" | "commitAccepted"
+  "guards" | "snapshot" | "toolPolicy" | "commitAccepted" | "worktree"
 >;
 
 /**
@@ -21,9 +22,11 @@ export function guardEngineDeps(
   options: GuardRegistryOptions & { exec?: ExecFn } = {},
 ): GuardEngineDeps {
   const exec = options.exec ?? nodeExec;
+  const snapshot = (worktreePath: string) => snapshotWorktree(worktreePath, exec);
   return {
     guards: createGuardRegistry({ ...options, exec }),
-    snapshot: (worktreePath) => snapshotWorktree(worktreePath, exec),
+    snapshot,
+    worktree: gitWorktree(snapshot, exec),
     toolPolicy: (call, ctx) =>
       makeToolPolicy({
         worktreePath: ctx.worktreePath,
