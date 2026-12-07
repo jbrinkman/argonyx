@@ -124,13 +124,36 @@ function scopeProblem(entry: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Concrete paths a glob matches, built by filling its wildcards. Two globs overlap when a sample
+ * of one matches the other. This is a bounded approximation, not a full glob intersection, and it
+ * errs toward reporting an overlap for patterns it cannot reason about.
+ */
+function samples(glob: string): string[] {
+  const g = glob
+    .replaceAll("\\", "/")
+    .replace(/\{([^{}]*)\}/g, (_m, alts: string) => alts.split(",")[0] ?? "");
+  const out = new Set<string>();
+  for (const deep of ["a", "a/b", ""]) {
+    out.add(
+      g
+        .replace(/\*\*\/?/g, deep === "" ? "" : `${deep}/`)
+        .replace(/\*/g, "a")
+        .replace(/\?/g, "a")
+        .replace(/\[[^\]]*\]/g, "a")
+        .replace(/\/+$/, ""),
+    );
+  }
+  return [...out].filter((x) => x !== "");
+}
+
 function touchesProtected(entry: string, protectedPaths: readonly string[]): boolean {
-  if (protectedPaths.length === 0) return false;
-  if (matchesAny(entry, protectedPaths)) return true;
-  const base = entry.replaceAll("\\", "/").split(/[*?[{]/)[0] ?? "";
-  const dir = base.replace(/\/+$/, "");
-  if (dir === "" && /[*?[{]/.test(entry)) return true;
-  return dir !== "" && matchesAny(`${dir}/x`, protectedPaths);
+  for (const protectedGlob of protectedPaths) {
+    if (matchesAny(entry, [protectedGlob])) return true;
+    if (samples(protectedGlob).some((path) => matchesAny(path, [entry]))) return true;
+    if (samples(entry).some((path) => matchesAny(path, [protectedGlob]))) return true;
+  }
+  return false;
 }
 
 export function taskFieldsRule(plan: Plan, protectedPaths: readonly string[]): Finding[] {

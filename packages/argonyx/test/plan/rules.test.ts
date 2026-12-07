@@ -223,3 +223,19 @@ test("[plan-rules] table_matches_coverage: duplicate, unknown, and missing requi
   );
   expect(run(envelope({ artifact: unknown })).join("\n")).toContain("AC9 is not in coverage");
 });
+
+test("[plan-rules] task_fields: a broad scope overlapping a protected tree fails, a disjoint glob passes", () => {
+  const scoped = (scope: string, protectedPaths: string[]) => {
+    const p = plan();
+    (p.tasks[0] as { scope: string[] }).scope = [scope];
+    // The second task must not overlap any protected tree used below.
+    (p.tasks[1] as { scope: string[] }).scope = ["tests/validate/**"];
+    return has(run(envelope({ plan: p }), { protectedPaths }), "task_fields");
+  };
+  expect(scoped("src/**", ["src/private/**"])).toBe(true);
+  expect(scoped("**", [".github/**"])).toBe(true);
+  expect(scoped("*.md", [".github/**"])).toBe(false);
+  expect(scoped("docs/**", [".github/**"])).toBe(false);
+  expect(scoped(".github/workflows/ci.yml", [".github/**"])).toBe(true);
+  expect(scoped("src/report/**", ["src/private/**"])).toBe(false);
+});
