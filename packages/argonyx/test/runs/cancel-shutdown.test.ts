@@ -155,3 +155,33 @@ test("[cancel-shutdown] a cancel reason is redacted in the log and the audit tra
   expect(end?.reason).toContain("operator asked");
   expect(JSON.stringify(rig.store.exportRun(r.runId)?.events)).not.toContain("hunter2hunter2");
 });
+
+test("[cancel-shutdown] a run that already failed durably keeps its worktree when the grace period ends during its failure projection", async () => {
+  const rig = await makeRig({ script: { worker: [{ error: "model exploded" }] } });
+  let open: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  const source = rig.fx.source;
+  const post = source.postComment.bind(source);
+  // The failure comment is slow: the run is `failed` in SQLite but its cleanup is still running.
+  source.postComment = async (key, body) => {
+    await gate;
+    return post(key, body);
+  };
+  const r = await rig.manager.start(rig.project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await waitFor(
+    () => rig.store.getRunState(r.runId) === "failed",
+    "the run to be recorded as failed",
+  );
+  const worktree = rig.store.getRun(r.runId)?.worktree_path ?? "";
+  await rig.manager.shutdown(100);
+  expect(rig.store.getRunState(r.runId)).toBe("failed");
+  expect(rig.store.exportRun(r.runId)?.events.filter((e) => e.kind === "finished")).toHaveLength(1);
+  expect(existsSync(worktree)).toBe(true);
+  open();
+  await rig.manager.whenIdle();
+  expect(existsSync(worktree)).toBe(true);
+  expect(rig.settled).toEqual([{ runId: r.runId, outcome: "failed" }]);
+});

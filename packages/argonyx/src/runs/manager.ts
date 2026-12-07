@@ -1004,6 +1004,24 @@ export class RunManager {
     if (timer) clearTimeout(timer);
     for (const a of running) {
       if (a.finalized) continue;
+      // SQLite decides the cleanup policy, never the in-memory flag: a run can already have a
+      // durable outcome while its own cleanup is still running.
+      const durable = this.store.getRunState(a.runId);
+      if (durable === "paused") {
+        // A shutdown leaves a paused run paused and resumable.
+        a.releaseSlot();
+        a.finish("paused");
+        continue;
+      }
+      if (durable !== undefined && durable !== "running") {
+        // Another path owns this run's cleanup and finishes it; a second one would, for example,
+        // remove the worktree a failed run keeps.
+        this.deps.logger.info(
+          { run_id: a.runId },
+          `run ${a.runId} already ended ${durable}; its own cleanup finishes it`,
+        );
+        continue;
+      }
       // It did not settle in time: close it ourselves; whatever the engine does later is ignored.
       try {
         this.store.appendRunEvent({
@@ -1013,7 +1031,10 @@ export class RunManager {
           reason: "shutdown",
         });
       } catch (error) {
+        // Not recorded, so not closed: drop the ownership only. The next startup sweep closes it.
         this.deps.logger.warn({ run_id: a.runId }, `could not close run: ${errorText(error)}`);
+        a.abandon();
+        continue;
       }
       a.releaseSlot();
       await this.interruptedPath(a);
