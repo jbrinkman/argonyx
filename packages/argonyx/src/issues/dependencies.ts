@@ -19,6 +19,12 @@ function dependencyLines(body: string): string[] {
   return out;
 }
 
+/** The raw value of the single `Dependencies:` line outside fenced code, if there is exactly one. */
+export function dependenciesValue(body: string): string | undefined {
+  const lines = dependencyLines(body);
+  return lines.length === 1 ? (lines[0] as string).trim() : undefined;
+}
+
 /** The strict `Dependencies:` grammar (D11). No line at all means no dependencies. */
 export function parseDependenciesLine(body: string): DependencyParse {
   const lines = dependencyLines(body);

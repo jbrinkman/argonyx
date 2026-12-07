@@ -239,3 +239,24 @@ test("[plan-rules] task_fields: a broad scope overlapping a protected tree fails
   expect(scoped(".github/workflows/ci.yml", [".github/**"])).toBe(true);
   expect(scoped("src/report/**", ["src/private/**"])).toBe(false);
 });
+
+test("[plan-rules] follow_ups: dependencies are read outside fenced code", () => {
+  const fenced = (fenceValue: string, realValue: string) =>
+    GOOD_ISSUE.replace("\nDependencies: none\n", `\nDependencies: ${realValue}\n`).replace(
+      "The report page is `src/report/page.ts`.",
+      `The report page is \`src/report/page.ts\`.\n\n\`\`\`\nDependencies: ${fenceValue}\n\`\`\``,
+    );
+  const withBody = (body: string) =>
+    plan({
+      follow_ups: [
+        { key: "a", title: "A", epic: "mvp", body },
+        { key: "b", title: "B", epic: "mvp", body: GOOD_ISSUE },
+      ],
+    });
+  // A fenced example must not hide the real reference to a later key.
+  expect(run(envelope({ plan: withBody(fenced("none", "#{b}")) })).join("\n")).toContain(
+    "not an earlier follow-up key",
+  );
+  // A fenced placeholder must not be mistaken for the real line.
+  expect(has(run(envelope({ plan: withBody(fenced("#{zz}", "none")) })), "follow_ups")).toBe(false);
+});

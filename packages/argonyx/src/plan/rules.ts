@@ -1,5 +1,6 @@
 import { validateCommitMessage } from "../gates/commit-message.js";
 import { matchesAny } from "../gates/globs.js";
+import { dependenciesValue } from "../issues/dependencies.js";
 import { validateIssueBody } from "../issues/issue-body.js";
 import { coverageFindings, type Requirement } from "./coverage.js";
 import {
@@ -286,7 +287,7 @@ export function followUpsRule(plan: Plan, limit: number): Finding[] {
     for (const finding of checked.findings) {
       findings.push(`follow_ups: ${f.key}: ${finding.code}: ${finding.message}`);
     }
-    const value = /^[ \t]*dependencies:(.*)$/im.exec(f.body)?.[1] ?? "";
+    const value = dependenciesValue(f.body) ?? "";
     const earlier = new Set(list.slice(0, i).map((x) => x.key));
     for (const m of value.matchAll(/#\{([^}]*)\}/g)) {
       const key = m[1] as string;
