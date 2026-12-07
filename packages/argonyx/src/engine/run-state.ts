@@ -66,6 +66,9 @@ export function view(
     results: r.results,
     artifacts: r.artifacts,
     notices: r.notices,
+    addExecutions: (n) => {
+      r.executions += n;
+    },
     baseline: (key) => baselineOf(r, key),
   };
 }

@@ -31,7 +31,7 @@ interface Opts {
   architect: unknown[];
   reviewer?: unknown[];
   commit?: EngineDeps["commitAccepted"] | "none";
-  maxRounds?: number;
+  limits?: Parameters<typeof harness>[0]["limits"];
 }
 
 function rig(o: Opts) {
@@ -39,6 +39,7 @@ function rig(o: Opts) {
   const h = harness({
     workflow: o.workflow ?? WF(),
     input: { body: GOOD_ISSUE },
+    ...(o.limits ? { limits: o.limits } : {}),
     agents: {
       architect: {},
       builder: { plannable: true, tools: ["read", "write", "edit", "bash"] },
@@ -47,6 +48,7 @@ function rig(o: Opts) {
     },
     script: {
       architect: o.architect as never,
+      validator: [{ ok: { status: "pass" } }],
       ...(o.reviewer ? { "plan-reviewer": o.reviewer as never } : {}),
     },
     deps: {
@@ -266,4 +268,19 @@ test("[plan-handler] an architect that cannot submit a valid result fails the ru
   const { h } = rig({ architect: [{ error: "boom" }] });
   const out = await executeRun(h.deps, h.ctx);
   expect(out.state).toBe("failed");
+});
+
+test("[plan-handler] executions of the nested architect step count toward max_step_executions", async () => {
+  const workflow = `${WF()}  - id: after\n    agent: validator\n`;
+  const cap = (value: number) => ({
+    max_step_executions: { value, source: "user_settings" as const, locator: "settings.yaml" },
+  });
+  // plan step (1) + architect (1) + after (1) = 3 executions.
+  const roomy = rig({ workflow, architect: [asOk(OK)], limits: cap(3) });
+  expect((await executeRun(roomy.h.deps, roomy.h.ctx)).state).toBe("success");
+  const tight = rig({ workflow, architect: [asOk(OK)], limits: cap(2) });
+  expect(await executeRun(tight.h.deps, tight.h.ctx)).toMatchObject({
+    state: "failed",
+    reason: "step_cap_exceeded",
+  });
 });

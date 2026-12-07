@@ -71,6 +71,7 @@ async function runInner(
 ): Promise<PlanRoundResult> {
   const deps = withInputs(base, spec.inputs);
   const r = innerState(deps, ctx, view);
+  const seeded = r.executions;
   const step: AgentStep = {
     kind: "agent",
     id: spec.key,
@@ -85,6 +86,8 @@ async function runInner(
     ...(view.stepId !== undefined ? { parent: view.stepId } : {}),
     retrying: false,
   });
+  // The interpreter's own counter must see these executions before its next step opens.
+  view.addExecutions?.(r.executions - seeded);
   if (flow.k === "ok") {
     const result = r.results.get(spec.key);
     if (result === undefined) return { k: "failed", reason: `no_result:${spec.key}` };
