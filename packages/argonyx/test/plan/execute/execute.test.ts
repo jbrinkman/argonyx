@@ -1,11 +1,14 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { executeRun } from "../../../src/engine/interpreter.js";
 import { git } from "../../gates/git-fixture.js";
 import { exported, startedKeys } from "../../support/engine/harness.js";
 import { envelope } from "../fixtures.js";
 import { hook, lim, PASS, planOf, type ReplyFn, rig, TWO, writes } from "./rig.js";
+
+// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
+vi.setConfig({ testTimeout: 60_000 });
 
 const attemptRows = (h: ReturnType<typeof rig>["h"], task: string) =>
   exported(h.store, h.runId).steps.filter((s) => s.path.includes(`/${task}/attempt`));

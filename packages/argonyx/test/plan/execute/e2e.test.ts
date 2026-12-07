@@ -1,8 +1,11 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { executeRun } from "../../../src/engine/interpreter.js";
 import { git } from "../../gates/git-fixture.js";
 import { exported } from "../../support/engine/harness.js";
 import { PASS, planOf, rig, writes } from "./rig.js";
+
+// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
+vi.setConfig({ testTimeout: 60_000 });
 
 const tasks = (checkDescription: string) => [
   { id: "model" },
