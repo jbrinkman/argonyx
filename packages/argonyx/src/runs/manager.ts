@@ -547,6 +547,12 @@ export class RunManager {
           );
           await this.mark(active, "set", "needs-human", epoch);
           await this.mark(active, "clear", "running", epoch);
+          // A cancel that arrived during the writes above only aborted the signal (the run was
+          // already paused in the store), so close it here. A shutdown leaves it paused.
+          if (active.controller.signal.aborted && !active.shutdown) {
+            await this.concludeCancelled(active);
+            return;
+          }
           active.finish("paused");
           return;
         }

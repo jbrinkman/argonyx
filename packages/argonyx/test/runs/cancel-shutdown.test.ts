@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { expect, test, vi } from "vitest";
-import { ignoresAbort, makeRig, waitFor } from "./rig.js";
+import { ignoresAbort, makeRig, PAUSING, waitFor } from "./rig.js";
 
 // Every test runs real git commands in a temporary repository; Windows runners are slow at that.
 vi.setConfig({ testTimeout: 60_000 });
@@ -57,6 +57,39 @@ test("[cancel-shutdown] shutdown closes a run that settles in the grace period a
   expect(existsSync(run?.worktree_path ?? "")).toBe(false);
   expect(await rig.markers()).toEqual(["trigger"]);
   expect(rig.store.findActiveRun("p1", rig.key)).toBeUndefined();
+});
+
+test("[cancel-shutdown] a cancel that arrives while the pause is being projected closes the run cancelled and clears needs-human", async () => {
+  const rig = await makeRig({
+    workflow: PAUSING,
+    script: { worker: [{ ok: { status: "pass" } }] },
+  });
+  let reached = false;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // The pause comment write blocks until the test lets it go.
+  const source = Object.create(rig.project.issueSource);
+  source.postComment = async (key: string, body: string) => {
+    if (body.startsWith("Paused at")) {
+      reached = true;
+      await gate;
+    }
+    return rig.project.issueSource.postComment(key, body);
+  };
+  const project = { ...rig.project, issueSource: source };
+  const r = await rig.manager.start(project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await waitFor(() => reached, "the pause comment write");
+  const cancelling = rig.manager.cancel(r.runId, "operator asked");
+  release();
+  await cancelling;
+  await rig.manager.whenIdle();
+  expect(rig.store.getRunState(r.runId)).toBe("cancelled");
+  expect(await rig.markers()).toEqual(["trigger"]);
+  expect(rig.scheduler.running()).toBe(0);
+  expect(rig.settled).toEqual([{ runId: r.runId, outcome: "cancelled" }]);
 });
 
 test("[cancel-shutdown] shutdown during setup closes the run interrupted with reason shutdown, not cancelled", async () => {
