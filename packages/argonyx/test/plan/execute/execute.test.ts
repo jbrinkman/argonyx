@@ -612,3 +612,29 @@ test("[diagnostic-and-review] the builder attempt is finished when its reviewer 
   expect((await executeRun(h.deps, h.ctx)).state).toBe("cancelled");
   expect(finishedOf(builderRow(h))).toEqual(["cancelled"]);
 });
+
+test("[task-runner] a run cancelled after the agent returned does not commit the accepted task", async () => {
+  let abort = () => {};
+  const { h, repo } = rig({
+    // The abort lands while the post guards run, after the agent's own step has returned.
+    policies: "policies:\n  builder:\n    guards:\n      post: [schema, abort_now]\n",
+    extraGuards: {
+      abort_now: {
+        name: "abort_now",
+        async evaluate() {
+          abort();
+          return { outcome: "pass", reason: "aborted the run" };
+        },
+      },
+    },
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts", "feat: add a")],
+      validator: [PASS],
+    },
+  });
+  abort = () => h.controller.abort();
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("cancelled");
+  expect(git(repo.dir, "log", "--format=%s")).not.toContain("feat: add a");
+  expect(finishedOf(builderRow(h))).toEqual(["cancelled"]);
+});

@@ -542,6 +542,11 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
       }
     }
 
+    // A cancelled run must not commit: the user asked to stop, and a commit is hard to undo.
+    if (ctx.signal.aborted) {
+      deps.store.appendStepEvent({ stepId, kind: "finished", outcome: "cancelled" });
+      return { k: "stop", result: { kind: "cancelled" } };
+    }
     const message = typeof result.commit_message === "string" ? result.commit_message : undefined;
     const committed = await checkpoint(deps, ctx.worktreePath, message);
     if (committed.k === "failed") {

@@ -4,6 +4,7 @@ import type { AgentRunSpec, RunHooks } from "@argonyx/subagents";
 import type { LimitKey, ResolvedLimit } from "../../../src/config/limits.js";
 import { DEFAULT_PROJECT_SETTINGS } from "../../../src/config/project-settings.js";
 import type { AgentDef } from "../../../src/definitions/resolve.js";
+import type { Guard } from "../../../src/engine/guards.js";
 import { guardEngineDeps } from "../../../src/guards/engine-deps.js";
 import { createGuardRegistry } from "../../../src/guards/registry.js";
 import { planChecks, planGuards, planHandlers } from "../../../src/plan/index.js";
@@ -98,6 +99,8 @@ export interface RigOptions {
   agents?: Record<string, Partial<AgentDef>>;
   limits?: Partial<Record<LimitKey, ResolvedLimit>>;
   noCommit?: boolean;
+  /** Extra guards by name, for tests that need a guard with a side effect. */
+  extraGuards?: Record<string, Guard>;
 }
 
 export function rig(options: RigOptions) {
@@ -118,7 +121,7 @@ export function rig(options: RigOptions) {
     ...(options.limits ? { limits: options.limits } : {}),
     deps: {
       ...guardDeps,
-      guards: createGuardRegistry({ extra: planGuards }),
+      guards: createGuardRegistry({ extra: { ...planGuards, ...options.extraGuards } }),
       handlers: planHandlers(),
       checks: planChecks(),
       ...(options.noCommit ? { commitAccepted: undefined as never } : {}),
