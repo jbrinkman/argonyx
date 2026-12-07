@@ -602,3 +602,18 @@ test("[run-end] a new run for an issue waits for the previous run's terminal cle
   await new Promise((resolve) => setTimeout(resolve, 200));
   expect(await rig.markers()).toContain("running");
 });
+
+test("[run-end] resume treats a run owned by another project as unknown and changes nothing", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  const markersBefore = await rig.markers();
+  const other = { ...rig.project, record: { ...rig.project.record, project_id: "p2" } };
+  expect(await rig.manager.resume(other, runId, { kind: "approved" })).toEqual({
+    ok: false,
+    reason: "unknown_run",
+  });
+  expect(state(rig, runId)).toBe("paused");
+  expect(rig.scheduler.running()).toBe(0);
+  expect(await rig.markers()).toEqual(markersBefore);
+});

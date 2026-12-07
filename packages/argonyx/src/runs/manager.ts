@@ -791,7 +791,8 @@ export class RunManager {
       };
     }
     const run = store.getRun(runId);
-    if (!run) return { ok: false, reason: "unknown_run" };
+    // A run of another project is reported as unknown, so its id is never confirmed to exist.
+    if (!run || run.project_id !== projectId) return { ok: false, reason: "unknown_run" };
     if (store.getRunState(runId) !== "paused") {
       return { ok: false, reason: "not_paused", detail: `run ${runId} is not paused` };
     }
