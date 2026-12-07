@@ -50,6 +50,7 @@ export type ReadOnlyStore = Pick<
   | "getRun"
   | "getRunState"
   | "findActiveRun"
+  | "findRunByWorktreePath"
   | "listRunsByState"
   | "lastRunForIssue"
   | "consecutiveInterruptedRuns"

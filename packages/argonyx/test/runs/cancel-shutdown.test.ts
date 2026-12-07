@@ -1,0 +1,71 @@
+import { existsSync } from "node:fs";
+import { expect, test } from "vitest";
+import { ignoresAbort, makeRig, waitFor } from "./rig.js";
+
+const HANG = { worker: [{ hang: true as const }] };
+
+async function start(rig: Awaited<ReturnType<typeof makeRig>>) {
+  const r = await rig.manager.start(rig.project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await waitFor(async () => (await rig.markers()).includes("running"), "running marker");
+  return r.runId;
+}
+
+test("[cancel-shutdown] cancel finishes the run cancelled, leaves the trigger marker alone, clears running, and keeps the worktree", async () => {
+  const rig = await makeRig({ script: HANG });
+  const runId = await start(rig);
+  await waitFor(() => rig.scripted.calls.length > 0, "the agent call");
+  await rig.manager.cancel(runId, "operator asked");
+  await rig.manager.whenIdle();
+  expect(rig.store.getRunState(runId)).toBe("cancelled");
+  expect(await rig.markers()).toEqual(["trigger"]);
+  expect(existsSync(rig.store.getRun(runId)?.worktree_path ?? "")).toBe(true);
+  expect(rig.scheduler.running()).toBe(0);
+  expect(rig.settled).toEqual([{ runId, outcome: "cancelled" }]);
+});
+
+test("[cancel-shutdown] cancelling a paused run finishes it cancelled and clears needs-human", async () => {
+  const paused = `name: flow
+punch_outs:
+  approve: { message: "ok?" }
+steps:
+  - id: gate
+    punch_out: approve
+`;
+  const rig = await makeRig({ workflow: paused });
+  const r = await rig.manager.start(rig.project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await rig.manager.whenIdle();
+  expect(await rig.markers()).toEqual(["needs-human", "trigger"]);
+  await rig.manager.cancel(r.runId, "no longer wanted");
+  expect(rig.store.getRunState(r.runId)).toBe("cancelled");
+  expect(await rig.markers()).toEqual(["trigger"]);
+  expect(rig.store.findActiveRun("p1", rig.key)).toBeUndefined();
+});
+
+test("[cancel-shutdown] shutdown closes a run that settles in the grace period as interrupted with reason shutdown and removes its unpushed worktree", async () => {
+  const rig = await makeRig({ script: HANG });
+  const runId = await start(rig);
+  await waitFor(() => rig.scripted.calls.length > 0, "the agent call");
+  const run = rig.store.getRun(runId);
+  await rig.manager.shutdown(5000);
+  const end = rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
+  expect(end).toMatchObject({ outcome: "interrupted", reason: "shutdown" });
+  expect(existsSync(run?.worktree_path ?? "")).toBe(false);
+  expect(await rig.markers()).toEqual(["trigger"]);
+  expect(rig.store.findActiveRun("p1", rig.key)).toBeUndefined();
+});
+
+test("[cancel-shutdown] shutdown closes runs that do not settle within the grace period as interrupted with reason shutdown and removes their unpushed worktrees", async () => {
+  const rig = await makeRig({ runAgent: ignoresAbort });
+  const runId = await start(rig);
+  const run = rig.store.getRun(runId);
+  const started = Date.now();
+  await rig.manager.shutdown(100);
+  expect(Date.now() - started).toBeLessThan(5000);
+  const end = rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
+  expect(end).toMatchObject({ outcome: "interrupted", reason: "shutdown" });
+  expect(existsSync(run?.worktree_path ?? "")).toBe(false);
+  expect(rig.scheduler.running()).toBe(0);
+  expect(await rig.markers()).toEqual(["trigger"]);
+});

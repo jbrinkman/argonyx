@@ -168,6 +168,29 @@ export function runsRepo(ctx: Ctx) {
       });
     },
 
+    findRunByWorktreePath(projectId: string, worktreePath: string): RunRow | undefined {
+      return db.get<RunRow>(
+        "SELECT * FROM runs WHERE project_id = :projectId AND worktree_path = :worktreePath ORDER BY rowid DESC LIMIT 1",
+        { projectId, worktreePath },
+      );
+    },
+
+    /**
+     * Deletes `active_runs` rows whose run already finished. A `finished` event releases its own
+     * row, so this only repairs a row left behind by a crash; the startup sweep calls it.
+     */
+    releaseStaleActiveRuns(): number {
+      return db.run(
+        `DELETE FROM active_runs WHERE run_id IN (
+           SELECT r.run_id FROM runs r
+           JOIN run_events e ON e.rowid = (
+             SELECT MAX(rowid) FROM run_events WHERE run_id = r.run_id AND kind IN ${STATE_KINDS}
+           )
+           WHERE e.kind = 'finished'
+         )`,
+      ).changes;
+    },
+
     findActiveRun(projectId: string, issueRef: string): RunRow | undefined {
       return db.get<RunRow>(
         `SELECT r.* FROM active_runs a JOIN runs r ON r.run_id = a.run_id

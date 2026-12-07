@@ -1,0 +1,943 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import type { ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
+import { nodeExec } from "../config/exec.js";
+import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config/profiles.js";
+import type { Store } from "../db/store.js";
+import type { RunRow } from "../db/types.js";
+import type { DefinitionSet, DefinitionSource } from "../definitions/index.js";
+import { executeRun, resumeRun } from "../engine/interpreter.js";
+import type { ActionRegistry } from "../engine/registries.js";
+import type { EngineDeps, RunOutcome as EngineOutcome, RunContext } from "../engine/types.js";
+import { runGates } from "../gates/runner.js";
+import type { ExecFn } from "../providers/registry.js";
+import type { Issue, Marker } from "../providers/types.js";
+import { buildEngineDeps, configRepoState, loadRunDefinitions } from "./engine-wiring.js";
+import {
+  clearMarkerIntent,
+  commentKey,
+  isEngineComment,
+  postCommentIntent,
+  setMarkerIntent,
+} from "./projection.js";
+import { buildRunInput } from "./run-input.js";
+import type { RunScheduler } from "./scheduler.js";
+import { slugify } from "./slug.js";
+import { type SweepReport, sweepRuns } from "./sweep.js";
+import type { Admission, ProjectRuntime, SettledOutcome } from "./types.js";
+import { createWorktree, planWorktree, removeWorktree } from "./worktrees.js";
+
+export interface ManagerDeps {
+  store: Store;
+  logger: StructuredLogger;
+  scheduler: RunScheduler;
+  runAgent: typeof runAgent;
+  /** The built-in library, read in place from the running Argonyx version. */
+  builtIn: DefinitionSource;
+  exec?: ExecFn;
+  /** The action registry (spec 15 fills it). Default: no actions. */
+  actions?: ActionRegistry;
+  /** Builds the one `ModelRuntime`; absent in tests, which use scripted agents. */
+  modelRuntime?: () => Promise<ModelRuntime>;
+  profile?: { flag?: string; env?: string };
+  now?: () => Date;
+  newId?: () => string;
+}
+
+export type StartResult =
+  | { ok: true; runId: string }
+  | {
+      ok: false;
+      reason:
+        | "active_run_exists"
+        | "no_capacity"
+        | "definitions_invalid"
+        | "worktree_failed"
+        | "provider_unavailable";
+      detail?: string;
+    };
+
+export type ResumeResult =
+  | { ok: true; runId: string }
+  | {
+      ok: false;
+      reason:
+        | "unknown_run"
+        | "not_paused"
+        | "no_capacity"
+        | "worktree_missing"
+        | "definitions_invalid"
+        | "provider_unavailable";
+      detail?: string;
+    };
+
+export interface Resolution {
+  kind: "approved" | "rejected";
+  actor?: string;
+}
+
+interface ActiveRun {
+  runId: string;
+  project: ProjectRuntime;
+  issueRef: string;
+  worktreePath: string;
+  branch: string;
+  controller: AbortController;
+  /** Set by `shutdown`: the engine's `cancelled` is recorded as `interrupted` instead. */
+  shutdown: boolean;
+  finalized: boolean;
+  /** Frees the scheduler slot; safe to call more than once. */
+  releaseSlot(): void;
+  done: Promise<void>;
+  finish(outcome: SettledOutcome): void;
+}
+
+const emptyActions: ActionRegistry = { resolve: () => undefined };
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+export class RunManager {
+  private readonly deps: ManagerDeps;
+  private readonly store: Store;
+  private readonly exec: ExecFn;
+  private readonly active = new Map<string, ActiveRun>();
+  private readonly projects = new Map<string, ProjectRuntime>();
+  private readonly listeners: Array<(runId: string, outcome: SettledOutcome) => void> = [];
+
+  constructor(deps: ManagerDeps) {
+    this.deps = deps;
+    this.store = deps.store;
+    this.exec = deps.exec ?? nodeExec;
+  }
+
+  onSettled(listener: (runId: string, outcome: SettledOutcome) => void): void {
+    this.listeners.push(listener);
+  }
+
+  /** Resolves when no run started or resumed by this manager is still in flight. */
+  async whenIdle(): Promise<void> {
+    while (this.active.size > 0) {
+      await Promise.all([...this.active.values()].map((a) => a.done));
+    }
+  }
+
+  // ---- start ---------------------------------------------------------------------------------
+
+  async start(project: ProjectRuntime, admission: Admission): Promise<StartResult> {
+    const projectId = project.record.project_id;
+    this.projects.set(projectId, project);
+    const slot = this.deps.scheduler.tryAcquire(projectId);
+    if (!slot.ok) {
+      const detail = this.noCapacity(project, admission.issue.key, slot);
+      return { ok: false, reason: "no_capacity", detail };
+    }
+    let held = true;
+    const release = () => {
+      if (held) {
+        held = false;
+        this.deps.scheduler.release(projectId);
+      }
+    };
+    try {
+      const result = await this.startHeld(project, admission, release);
+      if (!result.ok) release();
+      return result;
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  private noCapacity(
+    project: ProjectRuntime,
+    issueKey: string,
+    slot: Extract<ReturnType<RunScheduler["tryAcquire"]>, { ok: false }>,
+  ): string {
+    const which = slot.cap === "global" ? "global" : "per-project";
+    const detail = `${which} concurrency cap reached: ${slot.running} of ${slot.value} runs active (set by ${slot.setting}); issue ${issueKey} waits for the next poll`;
+    const projectId = project.record.project_id;
+    this.deps.logger.warn({ project_id: projectId, issue: issueKey }, detail);
+    this.store.recordLimitEvent({
+      projectId,
+      limitKey: slot.cap === "global" ? "concurrency_global" : "concurrency_per_project",
+      scope: `project ${projectId}, issue ${issueKey}`,
+      value: String(slot.value),
+      source: "user_settings",
+      locator: slot.setting,
+      consequence: "the run was not started; the watcher admits it when a slot frees",
+      notice: detail,
+    });
+    return detail;
+  }
+
+  private async startHeld(
+    project: ProjectRuntime,
+    admission: Admission,
+    release: () => void,
+  ): Promise<StartResult> {
+    const { store, deps } = this;
+    const projectId = project.record.project_id;
+    const { issue } = admission;
+    if (store.findActiveRun(projectId, issue.key)) {
+      return { ok: false, reason: "active_run_exists" };
+    }
+    const profile = resolveProfile(project.userSettings, {
+      flag: deps.profile?.flag,
+      env: deps.profile?.env,
+    });
+    if (!profile.ok) return { ok: false, reason: "definitions_invalid", detail: profile.error };
+
+    const previous = store.lastRunForIssue(projectId, issue.key);
+    const seq = (previous?.run_seq ?? 0) + 1;
+    let plan: Awaited<ReturnType<typeof planWorktree>>;
+    try {
+      plan = await planWorktree({
+        repoPath: project.repoPath,
+        alias: project.record.alias,
+        issueKey: issue.key,
+        slug: slugify(issue.title),
+        seq,
+        defaultBranch: project.defaultBranch,
+        exec: this.exec,
+      });
+    } catch (error) {
+      return { ok: false, reason: "worktree_failed", detail: errorText(error) };
+    }
+    for (const warning of plan.warnings) deps.logger.warn({ project_id: projectId }, warning);
+    const lib = await configRepoState(project, this.exec);
+    const snapshot = snapshotProfile(profile.profile);
+    const runId = (deps.newId ?? randomUUID)();
+    const created = store.createRun({
+      runId,
+      projectId,
+      issueProvider: project.issueSource.kind,
+      issueRef: issue.key,
+      workflow: admission.workflowName,
+      routeRule: admission.routeRule,
+      ...(admission.previousRunId !== undefined ? { previousRunId: admission.previousRunId } : {}),
+      bodyHash: store.putPayload(issue.body, "issue_body"),
+      profileSnapshotHash: snapshot.hash,
+      ...(lib.sha !== undefined ? { libraryCommitSha: lib.sha } : {}),
+      definitionCommitSha: plan.baseSha,
+      branch: plan.branch,
+      worktreePath: plan.path,
+    });
+    if (!created.ok) return { ok: false, reason: "active_run_exists" };
+    deps.logger.info(
+      { project_id: projectId, run_id: runId, resolved_by: admission.resolvedBy },
+      `run ${runId} admitted for issue ${issue.key} on workflow ${admission.workflowName}`,
+    );
+
+    const active = this.track({
+      runId,
+      project,
+      issueRef: issue.key,
+      worktreePath: plan.path,
+      branch: plan.branch,
+      release,
+    });
+
+    const made = await createWorktree(plan, { exec: this.exec });
+    if (!made.ok) {
+      const detail = `${made.reason}: ${made.detail}`;
+      await this.endFailed(active, "worktree_failed", {
+        body: `The run could not create its worktree (${detail}).`,
+        detail,
+      });
+      return { ok: false, reason: "worktree_failed", detail };
+    }
+
+    try {
+      await this.mark(active, "set", "running", 0, true);
+      for (const stale of ["failed", "done", "needs-human"] as const) {
+        await this.mark(active, "clear", stale, 0, true);
+      }
+    } catch (error) {
+      const detail = errorText(error);
+      await this.endFailed(active, "provider_unavailable", {
+        body: `The run could not update the issue's markers (${detail}).`,
+        detail,
+        discard: true,
+      });
+      return { ok: false, reason: "provider_unavailable", detail };
+    }
+
+    const loaded = await loadRunDefinitions({
+      project,
+      worktreePath: plan.path,
+      builtIn: deps.builtIn,
+      profile: profile.profile,
+      exec: this.exec,
+    });
+    this.recordDefinitions(runId, loaded.set);
+    if (lib.dirty) this.recordDirtyConfig(runId, project, lib.sha);
+    const workflow = loaded.set.workflows.get(admission.workflowName);
+    const errors = [
+      ...loaded.errors,
+      ...(workflow ? [] : [`workflow "${admission.workflowName}" was not found in any layer`]),
+    ];
+    if (errors.length > 0 || !workflow) {
+      await this.endFailed(active, "definitions_invalid", {
+        body: `The run did not start: the definitions are invalid.\n\n${errors.map((e) => `- ${e}`).join("\n")}`,
+        detail: errors.join("\n"),
+      });
+      return { ok: false, reason: "definitions_invalid", detail: errors.join("; ") };
+    }
+
+    const input = buildRunInput(store, project, issue, admission.previousRunId);
+    const background = async (): Promise<void> => {
+      const setup = await this.runSetup(active, plan.baseSha);
+      if (setup !== "ok") return;
+      const prepared = await this.prepare(active, loaded.set, workflow, profile.profile, {
+        baseSha: plan.baseSha,
+        specFileName: `issue-${project.record.alias}-${issue.key}-${slugify(issue.title)}.md`,
+        input,
+      });
+      await this.drive(active, () => executeRun(prepared.deps, prepared.ctx));
+    };
+    void background().catch((error) => this.crashed(active, error));
+    return { ok: true, runId };
+  }
+
+  /** Registers the in-flight run and returns it. `release` frees its scheduler slot once. */
+  private track(init: {
+    runId: string;
+    project: ProjectRuntime;
+    issueRef: string;
+    worktreePath: string;
+    branch: string;
+    release: () => void;
+  }): ActiveRun {
+    let finish: (outcome: SettledOutcome) => void = () => {};
+    const done = new Promise<void>((resolve) => {
+      finish = () => resolve();
+    });
+    const run: ActiveRun = {
+      runId: init.runId,
+      project: init.project,
+      issueRef: init.issueRef,
+      worktreePath: init.worktreePath,
+      branch: init.branch,
+      controller: new AbortController(),
+      shutdown: false,
+      finalized: false,
+      releaseSlot: init.release,
+      done,
+      finish: (outcome) => {
+        if (run.finalized) return;
+        run.finalized = true;
+        run.releaseSlot();
+        this.active.delete(run.runId);
+        finish(outcome);
+        for (const listener of this.listeners) {
+          try {
+            listener(run.runId, outcome);
+          } catch (error) {
+            this.deps.logger.error(
+              { run_id: run.runId },
+              `onSettled listener threw: ${errorText(error)}`,
+            );
+          }
+        }
+      },
+    };
+    this.active.set(run.runId, run);
+    return run;
+  }
+
+  private recordDefinitions(runId: string, set: DefinitionSet): void {
+    const rows = [
+      ...[...set.agents.values()].map((d) => ["agent", d] as const),
+      ...[...set.skills.values()].map((d) => ["skill", d] as const),
+      ...[...set.workflows.values()].map((d) => ["workflow", d] as const),
+    ].map(([kind, d]) => ({
+      kind,
+      name: d.name,
+      sourceLayer: d.provenance.layer,
+      contentHash: d.provenance.contentHash,
+      statusHash: d.provenance.statusHash,
+      // Stage 3 adds eval tables; until then nothing has been evaluated.
+      evalStatus: "never_evaluated" as const,
+    }));
+    this.store.recordRunDefinitions(runId, rows);
+  }
+
+  /** The audit trail has no warning event kind, so the warning is a closed preflight step. */
+  private recordDirtyConfig(runId: string, project: ProjectRuntime, sha: string | undefined): void {
+    const reason = `the config repo ${project.configRepoPath} has uncommitted changes; the user library is read from its committed default branch${sha ? ` (${sha})` : ""}, so those changes are ignored`;
+    this.deps.logger.warn({ project_id: project.record.project_id, run_id: runId }, reason);
+    const stepId = this.store.startStep({
+      runId,
+      path: "preflight/config_repo_dirty",
+      stepKey: "config_repo_dirty",
+      kind: "check",
+    });
+    this.store.appendStepEvent({ stepId, kind: "finished", outcome: "warning", reason });
+  }
+
+  private async runSetup(active: ActiveRun, baseSha: string): Promise<"ok" | "ended"> {
+    const { store } = this;
+    const setup = active.project.projectSettings.settings.setup;
+    if (setup.length === 0) return "ok";
+    const stepId = store.startStep({
+      runId: active.runId,
+      path: "setup",
+      stepKey: "setup",
+      kind: "setup",
+    });
+    const results = await runGates({
+      gates: setup,
+      kind: "setup",
+      worktreePath: active.worktreePath,
+      baseSha,
+      exec: this.exec,
+      recorder: store,
+      stepId,
+      signal: active.controller.signal,
+    });
+    const failed = results.find((r) => !r.passed);
+    if (!failed) {
+      store.appendStepEvent({ stepId, kind: "finished", outcome: "completed" });
+      return "ok";
+    }
+    store.appendStepEvent({
+      stepId,
+      kind: "finished",
+      outcome: failed.reason === "cancelled" ? "cancelled" : "failed",
+      reason: failed.reason ?? `exit code ${failed.exitCode}`,
+    });
+    if (failed.reason === "cancelled") {
+      await this.concludeCancelled(active);
+      return "ended";
+    }
+    const why =
+      failed.reason === "timed_out"
+        ? `timed out after ${failed.timeoutSeconds} seconds (the entry's timeout_seconds)`
+        : failed.reason === "worktree_modified"
+          ? `modified tracked or non-ignored files: ${(failed.changedPaths ?? []).join(", ")}`
+          : `exited with code ${failed.exitCode ?? "unknown"}`;
+    await this.endFailed(active, "setup_failed", {
+      body: `The run stopped before any agent ran: setup command \`${failed.name}\` ${why}.\n\nOutput tail:\n\n\`\`\`\n${failed.output}\n\`\`\``,
+      detail: `${failed.name}: ${why}`,
+      originStepId: stepId,
+    });
+    return "ended";
+  }
+
+  // ---- engine assembly and outcome handling --------------------------------------------------
+
+  private async prepare(
+    active: ActiveRun,
+    definitions: DefinitionSet,
+    workflow: NonNullable<ReturnType<DefinitionSet["workflows"]["get"]>>,
+    profile: ResolvedProfile,
+    run: { baseSha: string; specFileName: string; input: RunContext["input"] },
+  ): Promise<{ deps: EngineDeps; ctx: RunContext }> {
+    const modelRuntime = this.deps.modelRuntime ? await this.deps.modelRuntime() : undefined;
+    const engineDeps = buildEngineDeps({
+      store: this.engineStore(active),
+      project: active.project,
+      definitions,
+      workflow,
+      profile,
+      runAgent: this.deps.runAgent,
+      modelRuntime,
+      actions: this.deps.actions ?? emptyActions,
+      logger: this.deps.logger,
+      now: this.deps.now ?? (() => new Date()),
+      newId: this.deps.newId ?? randomUUID,
+      exec: this.exec,
+    });
+    const ctx: RunContext = {
+      runId: active.runId,
+      projectId: active.project.record.project_id,
+      worktreePath: active.worktreePath,
+      baseSha: run.baseSha,
+      specFileName: run.specFileName,
+      workflow,
+      input: run.input,
+      signal: active.controller.signal,
+    };
+    return { deps: engineDeps, ctx };
+  }
+
+  /** The engine's store: during a shutdown, `cancelled` is recorded as `interrupted`. */
+  private engineStore(active: ActiveRun): Store {
+    const { store } = this;
+    return {
+      ...store,
+      appendRunEvent: (input) =>
+        active.shutdown && input.kind === "finished" && input.outcome === "cancelled"
+          ? store.appendRunEvent({ ...input, outcome: "interrupted", reason: "shutdown" })
+          : store.appendRunEvent(input),
+    };
+  }
+
+  private async drive(active: ActiveRun, run: () => Promise<EngineOutcome>): Promise<void> {
+    let outcome: EngineOutcome;
+    try {
+      outcome = await run();
+    } catch (error) {
+      await this.crashed(active, error);
+      return;
+    }
+    if (active.finalized) return;
+    await this.handleOutcome(active, outcome);
+  }
+
+  /** An exception from the engine: the run fails with `engine_error` and a redacted message. */
+  private async crashed(active: ActiveRun, error: unknown): Promise<void> {
+    if (active.finalized) return;
+    this.deps.logger.error({ run_id: active.runId }, `engine error: ${errorText(error)}`);
+    await this.engineError(active, errorText(error));
+  }
+
+  private async engineError(active: ActiveRun, message: string): Promise<void> {
+    const state = this.store.getRunState(active.runId);
+    if (state === "running" || state === "paused") {
+      this.store.appendRunEvent({
+        runId: active.runId,
+        kind: "finished",
+        outcome: "failed",
+        reason: "engine_error",
+        detail: { message },
+      });
+    }
+    await this.failedPath(active, { reason: "engine_error", detail: message });
+    active.finish("failed");
+  }
+
+  private async handleOutcome(active: ActiveRun, outcome: EngineOutcome): Promise<void> {
+    const { store } = this;
+    active.releaseSlot();
+    try {
+      switch (outcome.state) {
+        case "paused": {
+          const epoch = this.phase(active.runId);
+          const notices = outcome.notices?.length ? `\n\n${outcome.notices.join("\n\n")}` : "";
+          await this.safely("pause comment", () =>
+            postCommentIntent({
+              store,
+              runId: active.runId,
+              source: active.project.issueSource,
+              issueKey: active.issueRef,
+              actionKey: commentKey("pause", outcome.punchOut, outcome.stepId),
+              body: `Paused at punch-out \`${outcome.punchOut}\`: ${outcome.message}${notices}`,
+            }),
+          );
+          await this.mark(active, "set", "needs-human", epoch);
+          await this.mark(active, "clear", "running", epoch);
+          active.finish("paused");
+          return;
+        }
+        case "success": {
+          const epoch = this.phase(active.runId);
+          await this.mark(active, "clear", "running", epoch);
+          await this.mark(active, "clear", "needs-human", epoch);
+          await this.removeTree(active, { keepBranch: true });
+          active.finish("success");
+          return;
+        }
+        case "cancelled": {
+          if (active.shutdown) {
+            await this.interruptedPath(active);
+            active.finish("interrupted");
+          } else {
+            await this.concludeCancelled(active);
+          }
+          return;
+        }
+        case "failed": {
+          const origin = outcome.originStepId
+            ? store.exportRun(active.runId)?.steps.find((s) => s.step_id === outcome.originStepId)
+            : undefined;
+          await this.failedPath(active, {
+            reason: outcome.reason,
+            ...(origin ? { origin: `${origin.path} (${origin.step_key})` } : {}),
+            ...(outcome.notices ? { notices: outcome.notices } : {}),
+          });
+          active.finish("failed");
+          return;
+        }
+        case "error": {
+          await this.engineError(active, outcome.error);
+          return;
+        }
+      }
+    } catch (error) {
+      this.deps.logger.error(
+        { run_id: active.runId },
+        `outcome handling failed: ${errorText(error)}`,
+      );
+      active.finish(this.terminalOr(active.runId, "failed"));
+    }
+  }
+
+  private terminalOr(runId: string, fallback: SettledOutcome): SettledOutcome {
+    const state = this.store.getRunState(runId);
+    return state === undefined || state === "running" ? fallback : state;
+  }
+
+  private async concludeCancelled(active: ActiveRun): Promise<void> {
+    const state = this.store.getRunState(active.runId);
+    if (state === "running" || state === "paused") {
+      this.store.appendRunEvent({ runId: active.runId, kind: "finished", outcome: "cancelled" });
+    }
+    active.releaseSlot();
+    const epoch = this.phase(active.runId);
+    await this.mark(active, "clear", "running", epoch);
+    await this.mark(active, "clear", "needs-human", epoch);
+    active.finish("cancelled");
+  }
+
+  /** A shutdown or lost run: clear `running` and discard the worktree and its unpushed branch. */
+  private async interruptedPath(active: ActiveRun): Promise<void> {
+    const epoch = this.phase(active.runId);
+    await this.mark(active, "clear", "running", epoch);
+    await this.removeTree(active, {});
+  }
+
+  /** Finishes the run `failed` and projects it. `discard` also removes the (untouched) worktree. */
+  private async endFailed(
+    active: ActiveRun,
+    reason: string,
+    opts: { body: string; detail?: string; originStepId?: string; discard?: boolean },
+  ): Promise<void> {
+    this.store.appendRunEvent({
+      runId: active.runId,
+      kind: "finished",
+      outcome: "failed",
+      reason,
+      ...(opts.detail !== undefined ? { detail: { message: opts.detail } } : {}),
+    });
+    active.releaseSlot();
+    await this.failedPath(active, { reason, body: opts.body });
+    if (opts.discard) await this.removeTree(active, {});
+    active.finish("failed");
+  }
+
+  private async failedPath(
+    active: ActiveRun,
+    opts: {
+      reason: string;
+      origin?: string;
+      notices?: readonly string[];
+      body?: string;
+      detail?: string;
+    },
+  ): Promise<void> {
+    const { store } = this;
+    const epoch = this.phase(active.runId);
+    await this.mark(active, "clear", "running", epoch);
+    await this.mark(active, "clear", "needs-human", epoch);
+    // The workflow's `on_failure` actions use the same keys, so these are skipped when they ran.
+    await this.mark(active, "set", "failed", 0);
+    const lines = [
+      `Run ${active.runId} failed: ${opts.reason}.`,
+      ...(opts.origin ? [`Origin step: ${opts.origin}`] : []),
+      ...(opts.detail ? [`Error: ${opts.detail}`] : []),
+      ...(opts.notices?.length ? ["", ...opts.notices] : []),
+    ];
+    await this.safely("failure comment", () =>
+      postCommentIntent({
+        store,
+        runId: active.runId,
+        source: active.project.issueSource,
+        issueKey: active.issueRef,
+        actionKey: commentKey("failure"),
+        body: opts.body ?? lines.join("\n"),
+      }),
+    );
+  }
+
+  // ---- marker and worktree helpers -----------------------------------------------------------
+
+  /** Pauses and resumes so far: the epoch that keeps repeated marker toggles distinct intents. */
+  private phase(runId: string): number {
+    const events = this.store.exportRun(runId)?.events ?? [];
+    return events.filter((e) => e.kind === "paused" || e.kind === "resumed").length;
+  }
+
+  /** A marker write. With `strict` a provider failure throws; otherwise it is logged. */
+  private async mark(
+    active: ActiveRun,
+    verb: "set" | "clear",
+    marker: Marker,
+    epoch: number,
+    strict = false,
+  ): Promise<void> {
+    const args = {
+      store: this.store,
+      runId: active.runId,
+      source: active.project.issueSource,
+      issueKey: active.issueRef,
+      marker,
+      epoch,
+    };
+    const call = () => (verb === "set" ? setMarkerIntent(args) : clearMarkerIntent(args));
+    if (strict) await call();
+    else await this.safely(`${verb} ${marker}`, call);
+  }
+
+  /** The tracker is a projection of SQLite state, so a failed write is logged and not fatal. */
+  private async safely(what: string, fn: () => Promise<unknown>): Promise<void> {
+    try {
+      await fn();
+    } catch (error) {
+      this.deps.logger.warn({}, `could not ${what} on the tracker: ${errorText(error)}`);
+    }
+  }
+
+  private async removeTree(
+    active: Pick<ActiveRun, "project" | "worktreePath" | "branch">,
+    opts: { keepBranch?: boolean },
+  ): Promise<void> {
+    const out = await removeWorktree({
+      repoPath: active.project.repoPath,
+      path: active.worktreePath,
+      branch: active.branch,
+      exec: this.exec,
+      ...(opts.keepBranch ? { keepBranch: true } : {}),
+    });
+    for (const warning of out.warnings) this.deps.logger.warn({}, warning);
+  }
+
+  // ---- resume --------------------------------------------------------------------------------
+
+  async resume(
+    project: ProjectRuntime,
+    runId: string,
+    resolution: Resolution,
+  ): Promise<ResumeResult> {
+    const { store, deps } = this;
+    const projectId = project.record.project_id;
+    this.projects.set(projectId, project);
+    const run = store.getRun(runId);
+    if (!run) return { ok: false, reason: "unknown_run" };
+    if (store.getRunState(runId) !== "paused") {
+      return { ok: false, reason: "not_paused", detail: `run ${runId} is not paused` };
+    }
+    const worktreePath = run.worktree_path ?? "";
+    if (worktreePath === "" || !existsSync(worktreePath)) {
+      return { ok: false, reason: "worktree_missing", detail: worktreePath };
+    }
+    const slot = deps.scheduler.tryAcquire(projectId);
+    if (!slot.ok) {
+      return {
+        ok: false,
+        reason: "no_capacity",
+        detail: this.noCapacity(project, run.issue_ref, slot),
+      };
+    }
+    let held = true;
+    const release = () => {
+      if (held) {
+        held = false;
+        deps.scheduler.release(projectId);
+      }
+    };
+    try {
+      const active = this.track({
+        runId,
+        project,
+        issueRef: run.issue_ref,
+        worktreePath,
+        branch: run.branch ?? "",
+        release,
+      });
+      const failed = (r: ResumeResult & { ok: false }): ResumeResult => {
+        // Nothing changed: the run stays paused and the next poll retries.
+        active.releaseSlot();
+        active.finalized = true;
+        this.active.delete(runId);
+        return r;
+      };
+      let issue: Issue | null;
+      try {
+        issue = await project.issueSource.getIssue(run.issue_ref);
+      } catch (error) {
+        return failed({
+          ok: false,
+          reason: "provider_unavailable",
+          detail: errorText(error),
+        });
+      }
+      if (!issue) {
+        return failed({
+          ok: false,
+          reason: "provider_unavailable",
+          detail: "the issue no longer exists",
+        });
+      }
+      const profile = resolveProfile(project.userSettings, {
+        flag: deps.profile?.flag,
+        env: deps.profile?.env,
+      });
+      if (!profile.ok)
+        return failed({ ok: false, reason: "definitions_invalid", detail: profile.error });
+      const loaded = await loadRunDefinitions({
+        project,
+        worktreePath,
+        builtIn: deps.builtIn,
+        profile: profile.profile,
+        exec: this.exec,
+      });
+      const workflow = loaded.set.workflows.get(run.workflow);
+      if (loaded.errors.length > 0 || !workflow) {
+        const detail = [
+          ...loaded.errors,
+          ...(workflow ? [] : [`workflow "${run.workflow}" not found`]),
+        ].join("; ");
+        return failed({ ok: false, reason: "definitions_invalid", detail });
+      }
+
+      const pausedAt = [...(store.exportRun(runId)?.events ?? [])]
+        .reverse()
+        .find((e) => e.kind === "paused")?.at;
+      const input = buildRunInput(store, project, issue);
+      const fresh = (c: Issue["comments"][number]) =>
+        pausedAt !== undefined && Date.parse(c.createdAt) > Date.parse(pausedAt);
+      const answers = issue.comments
+        .filter((c) => !isEngineComment(c.body) && fresh(c))
+        .map((c) => c.body);
+      input.comments = issue.comments
+        .filter((c) => !isEngineComment(c.body) && !fresh(c))
+        .map((c) => c.body);
+
+      if (resolution.kind === "approved") {
+        const epoch = this.phase(runId);
+        try {
+          await this.mark(active, "clear", "needs-human", epoch, true);
+          await this.mark(active, "set", "running", epoch, true);
+        } catch (error) {
+          return failed({
+            ok: false,
+            reason: "provider_unavailable",
+            detail: errorText(error),
+          });
+        }
+      }
+
+      const background = async (): Promise<void> => {
+        const prepared = await this.prepare(active, loaded.set, workflow, profile.profile, {
+          baseSha: run.definition_commit_sha ?? "",
+          specFileName: this.specFileName(project, run, issue),
+          input,
+        });
+        await this.drive(active, () =>
+          resumeRun(prepared.deps, prepared.ctx, {
+            kind: resolution.kind,
+            ...(resolution.actor !== undefined ? { actor: resolution.actor } : {}),
+            comments: answers,
+          }),
+        );
+      };
+      void background().catch((error) => this.crashed(active, error));
+      return { ok: true, runId };
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
+  /** `issue-<alias>-<n>-<slug>.md`, with the slug recovered from the run's branch. */
+  private specFileName(project: ProjectRuntime, run: RunRow, issue: Issue): string {
+    const stem = `argonyx/${project.record.alias}-${run.issue_ref}-`;
+    let slug = run.branch?.startsWith(stem) ? run.branch.slice(stem.length) : slugify(issue.title);
+    if (run.run_seq > 1 && slug.endsWith(`-r${run.run_seq}`)) {
+      slug = slug.slice(0, -`-r${run.run_seq}`.length);
+    }
+    return `issue-${project.record.alias}-${run.issue_ref}-${slug === "" ? "issue" : slug}.md`;
+  }
+
+  // ---- cancel, shutdown, sweep ---------------------------------------------------------------
+
+  async cancel(runId: string, reason: string): Promise<void> {
+    const active = this.active.get(runId);
+    if (active) {
+      this.deps.logger.info({ run_id: runId }, `cancelling run ${runId}: ${reason}`);
+      active.controller.abort(new Error(reason));
+      await active.done;
+      return;
+    }
+    const run = this.store.getRun(runId);
+    const project = run ? this.projects.get(run.project_id) : undefined;
+    if (!run || this.store.getRunState(runId) !== "paused") return;
+    this.store.appendRunEvent({ runId, kind: "finished", outcome: "cancelled", reason });
+    if (!project) return;
+    const stub = this.stubActive(project, run);
+    const epoch = this.phase(runId);
+    await this.mark(stub, "clear", "running", epoch);
+    await this.mark(stub, "clear", "needs-human", epoch);
+    this.settleDetached(runId, "cancelled");
+  }
+
+  private stubActive(project: ProjectRuntime, run: RunRow): ActiveRun {
+    return {
+      runId: run.run_id,
+      project,
+      issueRef: run.issue_ref,
+      worktreePath: run.worktree_path ?? "",
+      branch: run.branch ?? "",
+      controller: new AbortController(),
+      shutdown: false,
+      finalized: false,
+      releaseSlot: () => {},
+      done: Promise.resolve(),
+      finish: () => {},
+    };
+  }
+
+  private settleDetached(runId: string, outcome: SettledOutcome): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(runId, outcome);
+      } catch (error) {
+        this.deps.logger.error({ run_id: runId }, `onSettled listener threw: ${errorText(error)}`);
+      }
+    }
+  }
+
+  async shutdown(graceMs: number): Promise<void> {
+    const running = [...this.active.values()];
+    for (const a of running) {
+      a.shutdown = true;
+      a.controller.abort(new Error("shutdown"));
+    }
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      Promise.all(running.map((a) => a.done)),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, graceMs);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+    for (const a of running) {
+      if (a.finalized) continue;
+      // It did not settle in time: close it ourselves; whatever the engine does later is ignored.
+      try {
+        this.store.appendRunEvent({
+          runId: a.runId,
+          kind: "finished",
+          outcome: "interrupted",
+          reason: "shutdown",
+        });
+      } catch (error) {
+        this.deps.logger.warn({ run_id: a.runId }, `could not close run: ${errorText(error)}`);
+      }
+      a.releaseSlot();
+      await this.interruptedPath(a);
+      a.finish("interrupted");
+    }
+  }
+
+  async sweep(projects: ProjectRuntime[]): Promise<SweepReport> {
+    for (const p of projects) this.projects.set(p.record.project_id, p);
+    return sweepRuns({
+      store: this.store,
+      exec: this.exec,
+      logger: this.deps.logger,
+      projects,
+      owned: new Set(this.active.keys()),
+    });
+  }
+}
