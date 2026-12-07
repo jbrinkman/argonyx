@@ -157,6 +157,21 @@ export function validateIssueBody(
   if (inScope && outScope && inScope.line > outScope.line) {
     add("section_order", "`### In Scope` must come before `### Out of Scope`", outScope.line);
   }
+  if (problem && context && context.line < problem.line) {
+    add("section_order", "`## Problem Statement` must come before `## Context`", context.line);
+  }
+  if (context && scope && scope.line < context.line) {
+    add("section_order", "`## Context` must come before `## Scope`", scope.line);
+  }
+  // The Scope section runs to the next heading of its own level or higher.
+  const scopeEnd = scope
+    ? (sections.find((s) => s.line > scope.line && s.level <= 2)?.line ?? lines.length + 1)
+    : 0;
+  for (const sub of [inScope, outScope]) {
+    if (scope && sub && (sub.line < scope.line || sub.line > scopeEnd)) {
+      add("section_order", `\`### ${sub.title}\` must sit under \`## Scope\``, sub.line);
+    }
+  }
   if (scope && criteria && criteria.line < scope.line) {
     add("section_order", "`## Acceptance Criteria` must come after `## Scope`", criteria.line);
   }

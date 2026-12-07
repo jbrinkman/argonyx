@@ -146,3 +146,16 @@ test("[issue-body] a Verify line indented after a blank line still belongs to it
   );
   expect(codes(spaced)).toEqual([]);
 });
+
+test("[issue-body] rule 2: Problem Statement after Context fails", () => {
+  const swapped = GOOD_ISSUE.replace(
+    "## Problem Statement\n\nUsers cannot take report data out of the app.\n\n## Context\n\nThe report page is `src/report/page.ts`.\n",
+    "## Context\n\nThe report page is `src/report/page.ts`.\n\n## Problem Statement\n\nUsers cannot take report data out of the app.\n",
+  );
+  expect(codes(swapped)).toEqual(["section_order"]);
+});
+
+test("[issue-body] rule 2: In Scope and Out of Scope under Context instead of Scope fail", () => {
+  const moved = GOOD_ISSUE.replace("## Scope\n\n", "## Scope\n\nSee below.\n\n## Context 2\n\n");
+  expect(codes(moved)).toEqual(["section_order", "section_order"]);
+});
