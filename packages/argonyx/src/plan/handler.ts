@@ -177,6 +177,48 @@ function roundsUsed(store: Store, runId: string, path: string): { used: number; 
   return { used, grants };
 }
 
+interface Rejection {
+  findings: string;
+  spec?: string;
+  plan?: string;
+}
+
+const RAW_LIMIT = 4000;
+
+/** Records a rejected round on the plan step's row, so a resume can restore it. */
+function recordRejection(
+  deps: EngineDeps,
+  view: StepView,
+  round: number,
+  rejection: Rejection,
+): void {
+  const hash = deps.store.putPayload(JSON.stringify(rejection), "plan_rejection");
+  deps.store.appendStepEvent({
+    stepId: view.stepId,
+    kind: "retry",
+    outcome: "rejected",
+    resultHash: hash,
+    reason: `round-${round}`,
+  });
+}
+
+/** The latest rejected round of this plan step in any earlier entry (a resume re-enters it). */
+function lastRejection(store: Store, runId: string, path: string): Rejection | undefined {
+  let best: { round: number; hash: string } | undefined;
+  for (const row of store.exportRun(runId)?.steps ?? []) {
+    if (row.path !== path || row.kind !== "plan") continue;
+    for (const e of row.events) {
+      if (e.kind !== "retry" || e.outcome !== "rejected" || e.result_hash === null) continue;
+      const round = Number(/^round-(\d+)$/.exec(e.reason ?? "")?.[1]);
+      if (Number.isFinite(round) && (best === undefined || round > best.round)) {
+        best = { round, hash: e.result_hash };
+      }
+    }
+  }
+  const text = best === undefined ? undefined : store.getPayload(best.hash);
+  return text === undefined ? undefined : (JSON.parse(text) as Rejection);
+}
+
 function findingsOfReviewer(name: string, result: Record<string, unknown>): string {
   const text =
     typeof result.artifact === "string"
@@ -202,6 +244,15 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
 
   let previous: PlanRoundArgs["previous"];
   let findings: string | undefined;
+  if (used > 0) {
+    const last = lastRejection(deps.store, ctx.runId, view.path);
+    if (last) {
+      findings = last.findings;
+      if (last.spec !== undefined && last.plan !== undefined) {
+        previous = { spec: last.spec, plan: last.plan };
+      }
+    }
+  }
   for (let round = used + 1; round <= allowed; round++) {
     if (ctx.signal.aborted) return { kind: "cancelled" };
     const out = await runPlanRound(deps, ctx, {
@@ -240,9 +291,8 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
     });
     const envelope = result as unknown as ArchitectEnvelope;
     const valid = envelope.status === "ok" && ruleFindings.every((f) => !f.startsWith("schema:"));
-    if (valid) {
-      previous = { spec: envelope.artifact, plan: JSON.stringify(envelope.plan) };
-    }
+    // `previous` always matches the round the findings are about: a schema-invalid round has none.
+    previous = valid ? { spec: envelope.artifact, plan: JSON.stringify(envelope.plan) } : undefined;
     if (ruleFindings.length > 0) rejection = ruleFindings.join("\n");
 
     if (rejection === undefined && envelope.status === "ok") {
@@ -274,7 +324,15 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
     }
 
     findings = rejection ?? "the plan was rejected";
-    deps.store.putPayload(findings, "plan_findings");
+    if (previous === undefined) {
+      const raw = JSON.stringify(result);
+      const shown = raw.length > RAW_LIMIT ? `${raw.slice(0, RAW_LIMIT)}... (truncated)` : raw;
+      findings = `${findings}\n\nYour previous output was not a valid plan (shown truncated):\n${shown}`;
+    }
+    recordRejection(deps, view, round, {
+      findings,
+      ...(previous ? { spec: previous.spec, plan: previous.plan } : {}),
+    });
   }
 
   const r = newRunState(deps, ctx);

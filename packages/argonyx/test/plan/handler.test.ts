@@ -111,7 +111,9 @@ test("[plan-handler] the architect sees the catalog and the engine-assigned requ
   const task = h.scripted.callsFor("architect")[0]?.task ?? "";
   expect(task).toContain("## agent_catalog\n- builder:");
   expect(task).not.toContain("- architect:");
-  expect(task).toContain("## requirements\n<<<UNTRUSTED_DATA\nAC1: Clicking Export downloads a file named report.csv");
+  expect(task).toContain(
+    "## requirements\n<<<UNTRUSTED_DATA\nAC1: Clicking Export downloads a file named report.csv",
+  );
   expect(task).toContain("CN1: Use the existing `csv-writer` dependency");
 });
 
@@ -308,4 +310,28 @@ test("[plan-handler] the issue is not passed a second time as a named input", as
   const { h } = rig({ architect: [asOk(OK)] });
   await executeRun(h.deps, h.ctx);
   expect(h.scripted.callsFor("architect")[0]?.task).not.toContain("## issue");
+});
+
+test("[plan-handler] after a punch-out resume the first architect call gets the last rejected plan and findings", async () => {
+  const { h } = rig({ workflow: WF("[]", 1, "human"), architect: [asOk(BAD), asOk(OK)] });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("paused");
+  expect((await resumeRun(h.deps, h.ctx, { kind: "approved" })).state).toBe("success");
+  const resumed = h.scripted.callsFor("architect")[1]?.task ?? "";
+  expect(resumed).toContain("## previous_spec");
+  expect(resumed).toContain("later");
+  expect(resumed).toContain("## previous_plan");
+  expect(resumed).toContain("deferred_none: the `## Deferred work` section must be exactly `none`");
+});
+
+test("[plan-handler] a schema-invalid round clears the previous plan and shows the raw output with the findings", async () => {
+  const invalid = { status: "ok", risk: "low", summary: "RAW-MARKER no plan here" };
+  const { h } = rig({ workflow: WF("[]", 3), architect: [asOk(BAD), asOk(invalid), asOk(OK)] });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const calls = h.scripted.callsFor("architect");
+  expect(calls[1]?.task).toContain("## previous_spec");
+  const third = calls[2]?.task ?? "";
+  expect(third).not.toContain("## previous_spec");
+  expect(third).not.toContain("## previous_plan");
+  expect(third).toContain("schema:");
+  expect(third).toContain("RAW-MARKER no plan here");
 });
