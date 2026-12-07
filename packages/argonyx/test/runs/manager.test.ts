@@ -470,3 +470,22 @@ test("[run-end] an exception while a resume is being prepared leaves the run pau
   expect(state(rig, runId)).toBe("paused");
   expect(rig.scheduler.running()).toBe(0);
 });
+
+test("[run-end] a resume that cannot start abandons its tracking: a cancel racing it does not hang, no listener is told, the run stays paused", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  const settledBefore = rig.settled.length;
+  rig.fx.failNext("unavailable");
+  const resuming = rig.manager.resume(rig.project, runId, { kind: "approved" });
+  const cancelling = rig.manager.cancel(runId, "operator cancel");
+  const winner = await Promise.race([
+    cancelling.then(() => "cancelled"),
+    new Promise((r) => setTimeout(() => r("hung"), 1500)),
+  ]);
+  expect(winner).toBe("cancelled");
+  expect(await resuming).toMatchObject({ ok: false, reason: "provider_unavailable" });
+  expect(state(rig, runId)).toBe("paused");
+  expect(rig.scheduler.running()).toBe(0);
+  expect(rig.settled.length).toBe(settledBefore);
+});

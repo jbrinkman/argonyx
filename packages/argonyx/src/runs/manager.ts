@@ -91,6 +91,8 @@ interface ActiveRun {
   releaseSlot(): void;
   done: Promise<void>;
   finish(outcome: SettledOutcome): void;
+  /** Drops the tracking of a run that never started: frees the slot and `done`, tells no listener. */
+  abandon(): void;
 }
 
 const emptyActions: ActionRegistry = { resolve: () => undefined };
@@ -313,9 +315,9 @@ export class RunManager {
     branch: string;
     release: () => void;
   }): ActiveRun {
-    let finish: (outcome: SettledOutcome) => void = () => {};
+    let settle: () => void = () => {};
     const done = new Promise<void>((resolve) => {
-      finish = () => resolve();
+      settle = resolve;
     });
     const run: ActiveRun = {
       runId: init.runId,
@@ -333,7 +335,7 @@ export class RunManager {
         run.finalized = true;
         run.releaseSlot();
         this.active.delete(run.runId);
-        finish(outcome);
+        settle();
         for (const listener of this.listeners) {
           try {
             listener(run.runId, outcome);
@@ -344,6 +346,13 @@ export class RunManager {
             );
           }
         }
+      },
+      abandon: () => {
+        if (run.finalized) return;
+        run.finalized = true;
+        run.releaseSlot();
+        this.active.delete(run.runId);
+        settle();
       },
     };
     this.active.set(run.runId, run);
@@ -782,9 +791,7 @@ export class RunManager {
       });
       const failed = (r: ResumeResult & { ok: false }): ResumeResult => {
         // Nothing changed: the run stays paused and the next poll retries.
-        active.releaseSlot();
-        active.finalized = true;
-        this.active.delete(runId);
+        active.abandon();
         return r;
       };
       let issue: Issue | null;
@@ -875,11 +882,7 @@ export class RunManager {
       return { ok: true, runId };
     } catch (error) {
       // Nothing was started: the run stays paused, so only the ownership and the slot are dropped.
-      const owned = this.active.get(runId);
-      if (owned && !owned.finalized) {
-        owned.finalized = true;
-        this.active.delete(runId);
-      }
+      this.active.get(runId)?.abandon();
       release();
       throw error;
     }
@@ -930,6 +933,7 @@ export class RunManager {
       releaseSlot: () => {},
       done: Promise.resolve(),
       finish: () => {},
+      abandon: () => {},
     };
   }
 
