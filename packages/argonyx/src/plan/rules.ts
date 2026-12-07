@@ -126,6 +126,18 @@ function scopeProblem(entry: string): string | undefined {
 }
 
 /**
+ * A character the bracket class `[cls]` matches: its first listed one, or a letter it excludes.
+ * Only `^` negates, because that is how picomatch, the matcher the gates use, reads a class.
+ */
+function bracketSample(cls: string): string {
+  if (cls.startsWith("^")) {
+    const excluded = cls.slice(1);
+    return excluded.includes("a") ? "b" : "a";
+  }
+  return cls[0] ?? "a";
+}
+
+/**
  * Concrete paths a glob matches, built by filling its wildcards. Two globs overlap when a sample
  * of one matches the other. This is a bounded approximation, not a full glob intersection, and it
  * errs toward reporting an overlap for patterns it cannot reason about.
@@ -141,7 +153,7 @@ function samples(glob: string): string[] {
         .replace(/\*\*\/?/g, deep === "" ? "" : `${deep}/`)
         .replace(/\*/g, "a")
         .replace(/\?/g, "a")
-        .replace(/\[[^\]]*\]/g, "a")
+        .replace(/\[([^\]]*)\]/g, (_m, cls: string) => bracketSample(cls))
         .replace(/\/+$/, ""),
     );
   }
@@ -151,8 +163,10 @@ function samples(glob: string): string[] {
 function touchesProtected(entry: string, protectedPaths: readonly string[]): boolean {
   for (const protectedGlob of protectedPaths) {
     if (matchesAny(entry, [protectedGlob])) return true;
-    if (samples(protectedGlob).some((path) => matchesAny(path, [entry]))) return true;
-    if (samples(entry).some((path) => matchesAny(path, [protectedGlob]))) return true;
+    // A sample counts only when both globs match it, so a sample built for one glob's wildcards
+    // cannot report an overlap the other glob does not have.
+    const both = (path: string) => matchesAny(path, [entry]) && matchesAny(path, [protectedGlob]);
+    if (samples(protectedGlob).some(both) || samples(entry).some(both)) return true;
   }
   return false;
 }

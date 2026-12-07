@@ -260,3 +260,20 @@ test("[plan-rules] follow_ups: dependencies are read outside fenced code", () =>
   // A fenced placeholder must not be mistaken for the real line.
   expect(has(run(envelope({ plan: withBody(fenced("#{zz}", "none")) })), "follow_ups")).toBe(false);
 });
+
+test("[plan-rules] task_fields: a bracket class is sampled with a character it contains", () => {
+  const scoped = (scope: string, protectedPaths: string[]) => {
+    const p = plan();
+    (p.tasks[0] as { scope: string[] }).scope = [scope];
+    (p.tasks[1] as { scope: string[] }).scope = ["tests/validate/**"];
+    return has(run(envelope({ plan: p }), { protectedPaths }), "task_fields");
+  };
+  // Disjoint: the class holds digits only, the protected tree is the letter a.
+  expect(scoped("src/[0-9]/**", ["src/a/**"])).toBe(false);
+  // Overlapping: a digit directory is inside both.
+  expect(scoped("src/**", ["src/[0-9]/**"])).toBe(true);
+  expect(scoped("src/[0-9]/**", ["src/5/**"])).toBe(true);
+  // A negated class never samples a character it excludes.
+  expect(scoped("src/[^a]/**", ["src/a/**"])).toBe(false);
+  expect(scoped("src/[^a]/**", ["src/b/**"])).toBe(true);
+});
