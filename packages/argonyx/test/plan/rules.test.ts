@@ -190,3 +190,36 @@ test("[plan-rules] all findings from one plan are reported together", () => {
 test("[plan-rules] a blocked envelope skips the plan rules", () => {
   expect(run({ status: "blocked", risk: "low", summary: "s", questions: ["q"] })).toEqual([]);
 });
+
+test("[plan-rules] table_matches_coverage: an escaped pipe inside a cell does not split it", () => {
+  const piped = SPEC.replace(
+    "| AC1 | Export downloads report.csv | build |",
+    "| AC1 | CSV \\| JSON export | build |",
+  );
+  expect(run(envelope({ artifact: piped }))).toEqual([]);
+});
+
+test("[plan-rules] table_matches_coverage: a row citing different tasks than coverage fails naming the id", () => {
+  const contradicting = SPEC.replace(
+    "| AC1 | Export downloads report.csv | build |",
+    "| AC1 | Export downloads report.csv | validate |",
+  );
+  const found = run(envelope({ artifact: contradicting }));
+  expect(found.join("\n")).toContain(
+    "table_matches_coverage: AC1 cites validate but coverage says build",
+  );
+});
+
+test("[plan-rules] table_matches_coverage: duplicate, unknown, and missing requirement ids in the table fail", () => {
+  const dup = SPEC.replace(
+    "| AC2 | One row per record | build |",
+    "| AC1 | One row per record | build |",
+  );
+  expect(run(envelope({ artifact: dup })).join("\n")).toContain("AC1 appears in 2 table rows");
+  expect(run(envelope({ artifact: dup })).join("\n")).toContain("AC2 is missing from the table");
+  const unknown = SPEC.replace(
+    "| AC2 | One row per record | build |",
+    "| AC9 | One row per record | build |",
+  );
+  expect(run(envelope({ artifact: unknown })).join("\n")).toContain("AC9 is not in coverage");
+});

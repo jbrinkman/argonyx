@@ -41,17 +41,33 @@ function sectionText(spec: string, heading: string): string | undefined {
   return out.join("\n");
 }
 
+/** Splits a table row on unescaped pipes and unescapes `\\|` inside cells. */
+function splitRow(row: string): string[] {
+  const cells: string[] = [];
+  let cell = "";
+  const body = row.replace(/^\|/, "");
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i] as string;
+    if (ch === "\\" && body[i + 1] === "|") {
+      cell += "|";
+      i += 1;
+    } else if (ch === "|") {
+      cells.push(cell.trim());
+      cell = "";
+    } else cell += ch;
+  }
+  // A trailing pipe closes the last cell; text after the last pipe is a cell of its own.
+  if (cell.trim() !== "") cells.push(cell.trim());
+  return cells;
+}
+
 /** Rows of the first Markdown table in `text` (header and separator excluded). */
 function tableRows(text: string): string[][] {
   const rows: string[][] = [];
   for (const line of text.split("\n")) {
     const t = line.trim();
     if (!t.startsWith("|")) continue;
-    const cells = t
-      .replace(/^\|/, "")
-      .replace(/\|$/, "")
-      .split("|")
-      .map((c) => c.trim());
+    const cells = splitRow(t);
     if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
     rows.push(cells);
   }
@@ -186,12 +202,38 @@ export function tableMatchesCoverageRule(plan: Plan, spec: string): Finding[] {
     );
   }
   const ids = new Set(plan.tasks.map((t) => t.id));
+  const cited = (row: string[]) =>
+    (row[2] ?? "")
+      .split(/[\s,;]+/)
+      .map((t) => t.replaceAll("`", ""))
+      .filter((t) => t !== "");
+  const byId = new Map<string, string[][]>();
   for (const row of rows) {
-    for (const raw of (row[2] ?? "").split(/[\s,;]+/)) {
-      const token = raw.replaceAll("`", "");
-      if (token !== "" && !ids.has(token)) {
+    const id = (row[0] ?? "").replaceAll("`", "");
+    byId.set(id, [...(byId.get(id) ?? []), row]);
+    for (const token of cited(row)) {
+      if (!ids.has(token))
         findings.push(`table_matches_coverage: the table cites unknown task ${token}`);
-      }
+    }
+  }
+  const known = new Set(plan.coverage.map((c) => c.requirement_id));
+  for (const [id, list] of byId) {
+    if (list.length > 1)
+      findings.push(`table_matches_coverage: ${id} appears in ${list.length} table rows`);
+    if (!known.has(id)) findings.push(`table_matches_coverage: ${id} is not in coverage`);
+  }
+  for (const entry of plan.coverage) {
+    const list = byId.get(entry.requirement_id);
+    if (list === undefined) {
+      findings.push(`table_matches_coverage: ${entry.requirement_id} is missing from the table`);
+      continue;
+    }
+    const inTable = [...new Set(cited(list[0] as string[]))].sort();
+    const inCoverage = [...new Set(entry.tasks)].sort();
+    if (inTable.join(",") !== inCoverage.join(",")) {
+      findings.push(
+        `table_matches_coverage: ${entry.requirement_id} cites ${inTable.join(", ") || "nothing"} but coverage says ${inCoverage.join(", ")}`,
+      );
     }
   }
   return [...new Set(findings)];
