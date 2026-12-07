@@ -256,6 +256,19 @@ test("[run-end] a second pause after a resume sets needs-human again (a later ep
   expect(await rig.comments()).toHaveLength(2);
 });
 
+test("[run-end] overlapping approvals resume the run once; the second is refused and does not fail the run", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  const first = rig.manager.resume(rig.project, runId, { kind: "approved" });
+  const second = rig.manager.resume(rig.project, runId, { kind: "approved" });
+  expect(await second).toMatchObject({ ok: false, reason: "not_paused" });
+  expect(await first).toMatchObject({ ok: true });
+  await rig.manager.whenIdle();
+  expect(state(rig, runId)).toBe("success");
+  expect(rig.scheduler.running()).toBe(0);
+});
+
 test("[run-end] a rejected resume ends the run failed with reason rejected and projects failed", async () => {
   const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
   const runId = await started(rig);

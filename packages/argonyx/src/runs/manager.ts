@@ -717,6 +717,16 @@ export class RunManager {
     const { store, deps } = this;
     const projectId = project.record.project_id;
     this.projects.set(projectId, project);
+    // The run stays `paused` in the store until the engine records `resumed`, so the store
+    // alone cannot tell an overlapping approval from a fresh one. This check and `track` run
+    // in the same synchronous stretch, so a second caller always sees the first one's entry.
+    if (this.active.has(runId)) {
+      return {
+        ok: false,
+        reason: "not_paused",
+        detail: `run ${runId} is already being resumed by this process`,
+      };
+    }
     const run = store.getRun(runId);
     if (!run) return { ok: false, reason: "unknown_run" };
     if (store.getRunState(runId) !== "paused") {
