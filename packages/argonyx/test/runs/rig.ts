@@ -11,7 +11,7 @@ import { FsSource } from "../../src/definitions/sources.js";
 import type { ActionRegistry, EngineAction } from "../../src/engine/registries.js";
 import { LocalCodeHost } from "../../src/providers/local/host.js";
 import type { Marker } from "../../src/providers/types.js";
-import { RunManager } from "../../src/runs/manager.js";
+import { type ManagerDeps, RunManager } from "../../src/runs/manager.js";
 import { postCommentIntent, setMarkerIntent } from "../../src/runs/projection.js";
 import { RunScheduler } from "../../src/runs/scheduler.js";
 import type { Admission, ProjectRuntime } from "../../src/runs/types.js";
@@ -73,6 +73,11 @@ export interface RigOptions {
   perProjectCap?: number;
   /** Replaces the scripted agent runner. */
   runAgent?: Scripted["run"];
+  /**
+   * The manager's `modelRuntime` option. Default `null`: scripted agents, and no read of the
+   * machine's Pi configuration. `"default"` leaves the option unset, as production code would.
+   */
+  modelRuntime?: ManagerDeps["modelRuntime"] | "default";
   userSettings?: Partial<UserSettings>;
   /** A git config repo path; when `dirty`, an uncommitted file is left in it. */
   configRepo?: "clean" | "dirty";
@@ -217,6 +222,7 @@ export async function makeRig(options: RigOptions = {}) {
     builtIn: new FsSource(builtIn),
     exec: nodeExec,
     actions,
+    ...(options.modelRuntime === "default" ? {} : { modelRuntime: options.modelRuntime ?? null }),
     newId: () => `id-${++n}`,
   });
   const settled: Array<{ runId: string; outcome: string }> = [];

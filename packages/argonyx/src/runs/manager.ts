@@ -14,6 +14,7 @@ import type { ExecFn } from "../providers/registry.js";
 import type { Issue, Marker } from "../providers/types.js";
 import { buildEngineDeps, configRepoState, loadRunDefinitions } from "./engine-wiring.js";
 import { errorText } from "./errors.js";
+import { sharedModelRuntime } from "./model-runtime.js";
 import {
   clearMarkerIntent,
   commentKey,
@@ -38,8 +39,11 @@ export interface ManagerDeps {
   exec?: ExecFn;
   /** The action registry (spec 15 fills it). Default: no actions. */
   actions?: ActionRegistry;
-  /** Builds the one `ModelRuntime`; absent in tests, which use scripted agents. */
-  modelRuntime?: () => Promise<ModelRuntime>;
+  /**
+   * Builds the one `ModelRuntime`. Unset: Pi's shared runtime (`sharedModelRuntime`), built from
+   * its standard model and credential files. `null`: no runtime, for tests with scripted agents.
+   */
+  modelRuntime?: (() => Promise<ModelRuntime>) | null;
   profile?: { flag?: string; env?: string };
   now?: () => Date;
   newId?: () => string;
@@ -462,7 +466,9 @@ export class RunManager {
     profile: ResolvedProfile,
     run: { baseSha: string; specFileName: string; input: RunContext["input"] },
   ): Promise<{ deps: EngineDeps; ctx: RunContext }> {
-    const modelRuntime = this.deps.modelRuntime ? await this.deps.modelRuntime() : undefined;
+    const factory =
+      this.deps.modelRuntime === undefined ? sharedModelRuntime : this.deps.modelRuntime;
+    const modelRuntime = factory ? await factory() : undefined;
     const engineDeps = buildEngineDeps({
       store: this.engineStore(active),
       project: active.project,

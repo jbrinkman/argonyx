@@ -6,6 +6,12 @@ import { agentMd } from "../definitions/fixtures.js";
 import { git } from "../support/providers/file-support.js";
 import { makeRig, PAUSING, waitFor } from "./rig.js";
 
+// The shared factory reads Pi's standard configuration files, so no test may reach the real one.
+const SHARED = vi.hoisted(() => ({ sentinel: "shared-model-runtime" }));
+vi.mock("../../src/runs/model-runtime.js", () => ({
+  sharedModelRuntime: vi.fn(async () => SHARED),
+}));
+
 // Every test runs real git commands in a temporary repository; Windows runners are slow at that.
 vi.setConfig({ testTimeout: 60_000 });
 
@@ -514,4 +520,26 @@ steps:
   expect(rig.settled.some((s) => s.runId === runId)).toBe(false);
   expect(finished(rig, runId)).toBeUndefined();
   expect(rig.logged.some((m) => m.includes("disk full"))).toBe(true);
+});
+
+async function modelRuntimeSeenByAgent(modelRuntime: "default" | null): Promise<unknown> {
+  let seen: unknown = "never called";
+  const rig = await makeRig({
+    modelRuntime,
+    runAgent: ((_spec: unknown, _hooks: unknown, _signal: unknown, options?: object) => {
+      seen = (options as { modelRuntime?: unknown } | undefined)?.modelRuntime;
+      throw new Error("stop after recording the options");
+    }) as never,
+  });
+  await started(rig);
+  await rig.manager.whenIdle();
+  return seen;
+}
+
+test("[run-start] without a modelRuntime option the runs use Pi's shared model runtime", async () => {
+  expect(await modelRuntimeSeenByAgent("default")).toBe(SHARED);
+});
+
+test("[run-start] a null modelRuntime opts out: the agent runner gets no model runtime", async () => {
+  expect(await modelRuntimeSeenByAgent(null)).toBeUndefined();
 });
