@@ -71,7 +71,21 @@ test("[replan] exhausting a task triggers runPlanRound with the evidence passed 
 
 test("[replan] the failed task's uncommitted changes are discarded before the replan and committed work is kept", async () => {
   const { h, repo } = replanRig();
+  // What the worktree looks like at the moment the planner is called for the replan.
+  const seen: Array<{ partial: boolean; one: boolean }> = [];
+  const run = h.deps.runAgent;
+  h.deps.runAgent = (spec, ...rest) => {
+    if (spec.name === "architect") {
+      seen.push({
+        partial: existsSync(join(spec.cwd, "src/report/partial.ts")),
+        one: existsSync(join(spec.cwd, "src/report/one.ts")),
+      });
+    }
+    return run(spec, ...rest);
+  };
   await executeRun(h.deps, h.ctx);
+  // The second planner call is the replan: partial work already gone, committed work still there.
+  expect(seen[1]).toEqual({ partial: false, one: true });
   const subjects = git(repo.dir, "log", "--format=%s").trim().split("\n");
   expect(subjects).toContain("feat: add one");
   expect(subjects).toContain("feat: add two");
