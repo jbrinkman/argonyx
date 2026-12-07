@@ -5,7 +5,7 @@ import type { Guard } from "../engine/guards.js";
 import { lowered } from "../engine/limits.js";
 import type { StepHandler } from "../engine/registries.js";
 import { emit, newRunState, type RunState } from "../engine/run-state.js";
-import { renderRunInput } from "../engine/task-prompt.js";
+import { escapeDelimiters } from "../engine/task-prompt.js";
 import type { EngineDeps, RunContext, StepResult, StepView } from "../engine/types.js";
 import { buildCatalog, catalogAgents } from "./catalog.js";
 import { extractRequirements, renderRequirements } from "./coverage.js";
@@ -44,15 +44,41 @@ function innerState(deps: EngineDeps, ctx: RunContext, view: StepView): RunState
   return r;
 }
 
+const DATA_OPEN = "<<<UNTRUSTED_DATA";
+const DATA_CLOSE = "UNTRUSTED_DATA>>>";
+/** Inputs the engine builds from trusted definitions; everything else may carry issue text. */
+const TRUSTED_INPUTS = new Set(["agent_catalog"]);
+
+/** A line equal to one of this block's delimiters is prefixed with `\`, as `escapeDelimiters` does. */
+function escapeData(text: string): string {
+  return escapeDelimiters(text)
+    .split("\n")
+    .map((line) => {
+      const bare = line.endsWith("\r") ? line.slice(0, -1) : line;
+      return bare === DATA_OPEN || bare === DATA_CLOSE ? `\\${line}` : line;
+    })
+    .join("\n");
+}
+
+/** Issue-derived and agent-produced text goes in a delimited block with its delimiters escaped. */
+function wrapUntrusted(name: string, content: string): string {
+  return TRUSTED_INPUTS.has(name) ? content : `${DATA_OPEN}\n${escapeData(content)}\n${DATA_CLOSE}`;
+}
+
 /**
  * Inputs reach the agent through a pre guard, never through the step's `inputs` templates, so
- * content that looks like `${{ ... }}` is passed verbatim and never expanded.
+ * content that looks like `${{ ... }}` is passed verbatim and never expanded. Issue-derived and
+ * agent-produced inputs are wrapped as untrusted data so they cannot close a block.
  */
 function withInputs(deps: EngineDeps, inputs: Array<[string, string]>): EngineDeps {
   const guard: Guard = {
     name: INLINE_INPUTS,
     async evaluate() {
-      return { outcome: "pass", reason: "inputs supplied", addInputs: Object.fromEntries(inputs) };
+      return {
+        outcome: "pass",
+        reason: "inputs supplied",
+        addInputs: Object.fromEntries(inputs.map(([k, v]) => [k, wrapUntrusted(k, v)])),
+      };
     },
   };
   return {
@@ -115,7 +141,6 @@ export async function runPlanRound(
   const { step, view, round } = args;
   const inputs: Array<[string, string]> = [
     ["agent_catalog", buildCatalog(deps.definitions)],
-    ["issue", renderRunInput(ctx.input)],
     ["requirements", renderRequirements(extractRequirements(ctx.input.body))],
   ];
   if (args.previous) {
@@ -174,7 +199,6 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
   const allowed = maxRounds.value * (grants + 1);
   const catalog = catalogAgents(deps.definitions);
   const requirements = extractRequirements(ctx.input.body);
-  const issueText = renderRunInput(ctx.input);
 
   let previous: PlanRoundArgs["previous"];
   let findings: string | undefined;
@@ -230,7 +254,6 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
           key: `${step.id}-review-${reviewer}`,
           path: `${view.path}/round-${round}/review-${i + 1}`,
           inputs: [
-            ["issue", issueText],
             ["spec", envelope.artifact],
             ["plan", planText],
           ],
