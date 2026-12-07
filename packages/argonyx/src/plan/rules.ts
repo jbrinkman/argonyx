@@ -3,6 +3,7 @@ import { matchesAny } from "../gates/globs.js";
 import { dependenciesValue } from "../issues/dependencies.js";
 import { validateIssueBody } from "../issues/issue-body.js";
 import { coverageFindings, type Requirement } from "./coverage.js";
+import { orderTasks } from "./order.js";
 import {
   type ArchitectEnvelope,
   ArchitectEnvelopeSchema,
@@ -198,31 +199,13 @@ export function deferredNoneRule(spec: string): Finding[] {
     : ["deferred_none: the `## Deferred work` section must be exactly `none`"];
 }
 
-/** Task ids in dependency order (ties keep plan order). Unknown or cyclic edges are ignored. */
-function topological(plan: Plan): string[] {
-  const ids = new Set(plan.tasks.map((t) => t.id));
-  const done = new Set<string>();
-  const order: string[] = [];
-  const visiting = new Set<string>();
-  const visit = (id: string): void => {
-    if (done.has(id) || visiting.has(id)) return;
-    visiting.add(id);
-    const t = plan.tasks.find((x) => x.id === id);
-    for (const d of t?.dependencies ?? []) if (ids.has(d)) visit(d);
-    visiting.delete(id);
-    done.add(id);
-    order.push(id);
-  };
-  for (const t of plan.tasks) visit(t.id);
-  return order;
-}
-
 export function validationTaskRule(plan: Plan, catalog: readonly CatalogAgent[]): Finding[] {
   const tools = new Map(catalog.map((a) => [a.name, a.tools]));
   const writes = (agent: string) => (tools.get(agent) ?? []).some((t) => WRITE_TOOLS.includes(t));
   if (!plan.tasks.some((t) => writes(t.agent))) return [];
-  const lastId = topological(plan).at(-1);
-  const last = plan.tasks.find((t) => t.id === lastId);
+  // The order execute_plan runs the tasks in, so the rule checks what actually runs last.
+  const last = orderTasks(plan.tasks).at(-1);
+  const lastId = last?.id;
   if (last && !writes(last.agent)) return [];
   return [
     `validation_task: the last task (${lastId ?? "none"}) must be assigned to an agent with none of the tools write, edit, or bash, because the plan changes code`,

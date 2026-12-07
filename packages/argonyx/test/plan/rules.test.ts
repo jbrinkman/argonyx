@@ -132,6 +132,21 @@ test("[plan-rules] validation_task: a write-capable last task fails, a read-only
   expect(has(run(envelope({ plan: readOnly })), "validation_task")).toBe(false);
 });
 
+test("[plan-rules] validation_task checks the last task in the order execute_plan really runs", () => {
+  // Execution picks the first ready task in plan order: validate, prepare, build. The last task is
+  // write-capable, even though a depth-first walk would end on the read-only validate.
+  const [build, validate] = plan().tasks as [
+    ReturnType<typeof plan>["tasks"][number],
+    ReturnType<typeof plan>["tasks"][number],
+  ];
+  const tasks = [
+    { ...build, dependencies: ["prepare"] },
+    { ...validate, dependencies: [] },
+    { ...build, id: "prepare", dependencies: [] },
+  ];
+  expect(has(run(envelope({ plan: plan({ tasks }) })), "validation_task")).toBe(true);
+});
+
 test("[plan-rules] table_matches_coverage: a row-count mismatch and an unknown task fail", () => {
   const fewer = SPEC.replace("| CN1 | Use csv-writer | build |\n", "");
   expect(has(run(envelope({ artifact: fewer })), "table_matches_coverage")).toBe(true);
