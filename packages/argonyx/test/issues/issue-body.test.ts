@@ -172,3 +172,11 @@ test("[issue-body] rule 6: a digit in the Verify line is not a quantified bound 
   );
   expect(codes(bounded)).toEqual([]);
 });
+
+test("[issue-body] followup mode keeps the strict list grammar around placeholders", () => {
+  const withDeps = (value: string) =>
+    GOOD_ISSUE.replace("Dependencies: none", `Dependencies: ${value}`);
+  expect(codes(withDeps("#{a},"), "followup")).toEqual(["dependencies_bad_reference"]);
+  expect(codes(withDeps("#{a}, none"), "followup")).toEqual(["dependencies_bad_reference"]);
+  expect(codes(withDeps("#{a}, #12"), "followup")).toEqual([]);
+});

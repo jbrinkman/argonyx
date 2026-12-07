@@ -260,12 +260,8 @@ export function validateIssueBody(
     // Placeholders are allowed, but every other token must still be well formed.
     const value = dependencyValue(lines);
     for (const token of (value ?? "").split(",").map((t) => t.trim())) {
-      if (
-        token !== "" &&
-        !/^#\d+$/.test(token) &&
-        !/^#\{[^}]*\}$/.test(token) &&
-        token.toLowerCase() !== "none"
-      ) {
+      // An empty token is malformed, and `none` is only ever the whole value.
+      if (!/^#\d+$/.test(token) && !/^#\{[^}]*\}$/.test(token)) {
         add(
           "dependencies_bad_reference",
           `"${token}" is not "#<number>" or "#{key}"`,
