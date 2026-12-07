@@ -293,7 +293,7 @@ export class RunManager {
       const input = buildRunInput(store, project, issue, admission.previousRunId);
       const background = async (): Promise<void> => {
         const setup = await this.runSetup(active, plan.baseSha);
-        if (setup !== "ok") return;
+        if (setup !== "ok" || active.finalized) return;
         const prepared = await this.prepare(active, loaded.set, workflow, profile.profile, {
           baseSha: plan.baseSha,
           specFileName: `issue-${project.record.alias}-${issue.key}-${slugify(issue.title)}.md`,
@@ -509,6 +509,8 @@ export class RunManager {
   }
 
   private async drive(active: ActiveRun, run: () => Promise<EngineOutcome>): Promise<void> {
+    // Shutdown or a cancel may have closed the run while `prepare` was still waiting.
+    if (active.finalized) return;
     let outcome: EngineOutcome;
     try {
       outcome = await run();

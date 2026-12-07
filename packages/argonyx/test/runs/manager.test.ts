@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { executeRun } from "../../src/engine/interpreter.js";
 import { agentMd } from "../definitions/fixtures.js";
 import { git } from "../support/providers/file-support.js";
 import { makeRig, PAUSING, waitFor } from "./rig.js";
@@ -11,6 +12,11 @@ const SHARED = vi.hoisted(() => ({ sentinel: "shared-model-runtime" }));
 vi.mock("../../src/runs/model-runtime.js", () => ({
   sharedModelRuntime: vi.fn(async () => SHARED),
 }));
+// Wraps the real engine entry point so a test can see whether a run reached it.
+vi.mock("../../src/engine/interpreter.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/engine/interpreter.js")>();
+  return { ...actual, executeRun: vi.fn(actual.executeRun) };
+});
 
 // Every test runs real git commands in a temporary repository; Windows runners are slow at that.
 vi.setConfig({ testTimeout: 60_000 });
@@ -542,4 +548,22 @@ test("[run-start] without a modelRuntime option the runs use Pi's shared model r
 
 test("[run-start] a null modelRuntime opts out: the agent runner gets no model runtime", async () => {
   expect(await modelRuntimeSeenByAgent(null)).toBeUndefined();
+});
+
+test("[run-end] a run that shutdown closed while its model runtime was pending never starts the engine", async () => {
+  let release: (runtime: never) => void = () => {};
+  const gate = new Promise<never>((resolve) => {
+    release = resolve;
+  });
+  vi.mocked(executeRun).mockClear();
+  const rig = await makeRig({ modelRuntime: () => gate });
+  const runId = await started(rig);
+  await rig.manager.shutdown(0);
+  expect(state(rig, runId)).toBe("interrupted");
+  const eventsAtClose = rig.store.exportRun(runId)?.events.length;
+  release({} as never);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(executeRun).not.toHaveBeenCalled();
+  expect(state(rig, runId)).toBe("interrupted");
+  expect(rig.store.exportRun(runId)?.events.length).toBe(eventsAtClose);
 });
