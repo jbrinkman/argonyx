@@ -332,6 +332,9 @@ steps:
   expect(end?.detail ?? "").not.toContain("hunter2hunter2");
   expect(await rig.markers()).toEqual(["failed", "trigger"]);
   expect((await rig.comments()).join("\n")).not.toContain("hunter2hunter2");
+  // Logs pass through the shared redaction filter too.
+  expect(rig.logged.some((m) => m.includes("kaboom"))).toBe(true);
+  expect(rig.logged.join("\n")).not.toContain("hunter2hunter2");
 });
 
 test("[run-end] a provider failure while setting running fails the run with provider_unavailable", async () => {

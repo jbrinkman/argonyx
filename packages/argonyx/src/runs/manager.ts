@@ -13,6 +13,7 @@ import { runGates } from "../gates/runner.js";
 import type { ExecFn } from "../providers/registry.js";
 import type { Issue, Marker } from "../providers/types.js";
 import { buildEngineDeps, configRepoState, loadRunDefinitions } from "./engine-wiring.js";
+import { errorText } from "./errors.js";
 import {
   clearMarkerIntent,
   commentKey,
@@ -93,7 +94,6 @@ interface ActiveRun {
 }
 
 const emptyActions: ActionRegistry = { resolve: () => undefined };
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export class RunManager {
   private readonly deps: ManagerDeps;

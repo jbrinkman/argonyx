@@ -197,11 +197,16 @@ export async function makeRig(options: RigOptions = {}) {
     },
   };
   const warnings: string[] = [];
+  /** Every warning and error message the manager logged. */
+  const logged: string[] = [];
   const logger = {
     debug() {},
     info() {},
-    warn: (_o: object, msg?: string) => void warnings.push(msg ?? ""),
-    error() {},
+    warn: (_o: object, msg?: string) => {
+      warnings.push(msg ?? "");
+      logged.push(msg ?? "");
+    },
+    error: (_o: object, msg?: string) => void logged.push(msg ?? ""),
   };
   let n = 0;
   const manager = new RunManager({
@@ -246,6 +251,7 @@ export async function makeRig(options: RigOptions = {}) {
     scheduler,
     scripted,
     warnings,
+    logged,
     settled,
     admission,
     markers,

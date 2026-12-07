@@ -5,6 +5,7 @@ import type { StructuredLogger } from "@argonyx/subagents";
 import type { Store } from "../db/store.js";
 import type { RunRow, RunState } from "../db/types.js";
 import type { ExecFn } from "../providers/registry.js";
+import { errorText } from "./errors.js";
 import { clearMarkerIntent } from "./projection.js";
 import type { ProjectRuntime } from "./types.js";
 import { removeWorktree, worktreesDir } from "./worktrees.js";
@@ -30,7 +31,6 @@ export interface SweepInput {
 }
 
 const TERMINAL: readonly RunState[] = ["success", "failed", "cancelled", "interrupted"];
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 function prIntentDone(store: Store, runId: string): boolean {
   const intents = store.exportRun(runId)?.intents ?? [];
