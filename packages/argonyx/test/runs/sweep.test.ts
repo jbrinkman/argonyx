@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { nodeExec } from "../../src/config/exec.js";
 import type { Marker } from "../../src/providers/types.js";
-import { pruneRuns } from "../../src/runs/sweep.js";
+import { pruneRuns, sweepRuns } from "../../src/runs/sweep.js";
 import { createWorktree, planWorktree, worktreesDir } from "../../src/runs/worktrees.js";
 import { git } from "../support/providers/file-support.js";
 import { makeRig, type Rig } from "./rig.js";
@@ -82,6 +82,44 @@ test("[sweep] a run in this process's hands is not closed, and a paused run is l
   expect(rig.store.getRunState(r.runId)).toBe("running");
   await rig.manager.cancel(r.runId, "done");
   await rig.manager.whenIdle();
+});
+
+test("[sweep] a run admitted while the sweep is closing another project's lost run is not closed", async () => {
+  const rig = await makeRig();
+  const lost = await leftover(rig, "Lost");
+  rig.store.registerProject({ projectId: "p2", alias: "two", name: "Two" });
+  const second = {
+    ...rig.project,
+    record: { ...rig.project.record, project_id: "p2", alias: "two" },
+  };
+  let admitted = "";
+  const source = rig.fx.source;
+  const clear = source.clearMarker.bind(source);
+  // While the sweep awaits the first project's cleanup, a start() admits a run for the second.
+  source.clearMarker = async (key, marker) => {
+    if (admitted === "") {
+      const created = rig.store.createRun({
+        projectId: "p2",
+        issueProvider: "file",
+        issueRef: "99",
+        workflow: "flow",
+      });
+      if (!created.ok) throw new Error("run");
+      admitted = created.runId;
+    }
+    return clear(key, marker);
+  };
+  const report = await sweepRuns({
+    store: rig.store,
+    exec: nodeExec,
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+    projects: [rig.project, second],
+    owned: new Set(),
+  });
+  expect(admitted).not.toBe("");
+  expect(endOf(rig, lost.runId)).toMatchObject({ outcome: "interrupted" });
+  expect(rig.store.getRunState(admitted)).toBe("running");
+  expect(report.closed).toEqual([{ runId: lost.runId, outcome: "interrupted" }]);
 });
 
 test("[sweep] worktrees of an unknown or successful run are removed; failed and cancelled ones are kept until prune", async () => {

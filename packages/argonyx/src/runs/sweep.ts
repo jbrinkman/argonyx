@@ -108,12 +108,16 @@ export async function sweepRuns(input: SweepInput): Promise<SweepReport> {
     keptWorktrees: [],
     warnings: [],
   };
-  for (const project of input.projects) {
-    const projectId = project.record.project_id;
-    for (const run of store.listRunsByState("running", projectId)) {
-      if (input.owned.has(run.run_id)) continue;
-      await closeLost(input, project, run, report);
-    }
+  // One synchronous snapshot of every project's lost runs, taken together with `owned`: a run
+  // admitted while the closes below are awaited is not in it, so it is never closed as lost.
+  const lost = input.projects.flatMap((project) =>
+    store
+      .listRunsByState("running", project.record.project_id)
+      .filter((run) => !input.owned.has(run.run_id))
+      .map((run) => ({ project, run })),
+  );
+  for (const { project, run } of lost) {
+    await closeLost(input, project, run, report);
   }
   report.staleActiveRuns = store.releaseStaleActiveRuns();
 
