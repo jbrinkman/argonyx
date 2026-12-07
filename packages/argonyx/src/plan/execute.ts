@@ -655,17 +655,20 @@ export const executePlanHandler: StepHandler = async (deps, ctx, rawStep, view) 
       const parsed = JSON.parse(out.evidence) as { attempts?: Array<{ stepId: string }> };
       const attemptIds = new Set((parsed.attempts ?? []).map((a) => a.stepId));
       if (out.originStepId !== undefined) attemptIds.add(out.originStepId);
-      const evidence = JSON.stringify({
+      const raw = JSON.stringify({
         ...parsed,
         guard_verdicts: guardVerdicts(deps, ctx, attemptIds),
         diff_summary: summary,
       });
-      // The audit trail keeps the exact evidence the planner receives, referenced from the step.
+      // The store redacts what it keeps. The planner gets that stored text, so it never sees
+      // anything the audit trail does not hold, and the two are the same by construction.
+      const evidenceHash = deps.store.putPayload(raw, "replan_evidence");
+      const evidence = deps.store.getPayload(evidenceHash) ?? raw;
       deps.store.appendStepEvent({
         stepId: view.stepId,
         kind: "retry",
         outcome: "replan",
-        resultHash: deps.store.putPayload(evidence, "replan_evidence"),
+        resultHash: evidenceHash,
         reason: `replan:${task.id}`,
       });
       state.replans += 1;

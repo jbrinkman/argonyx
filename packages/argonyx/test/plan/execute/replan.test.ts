@@ -294,3 +294,27 @@ test("[bounds-and-resume] resume state survives task ids the credential redactor
   expect(builds[2]?.task).toContain("## upstream:refresh-token");
   expect(builds[2]?.task).toContain(doc);
 });
+
+test("[replan] the planner receives the stored, redacted evidence, never the raw text", async () => {
+  const leak = {
+    ok: { status: "failed", summary: "the login failed with password=hunter2hunter2" },
+  };
+  const { h } = rig({
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: THREE }, { ok: REVISED }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        leak,
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const prompt = h.scripted.callsFor("architect")[1]?.task ?? "";
+  expect(prompt).toContain("## evidence");
+  expect(prompt).toContain("the login failed with");
+  expect(prompt).not.toContain("hunter2hunter2");
+  expect(prompt).toContain("[REDACTED]");
+});
