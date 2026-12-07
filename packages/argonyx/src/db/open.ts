@@ -63,11 +63,16 @@ export function migrate(db: Db, migrations: Migration[] = loadMigrations()): num
 }
 
 /** Opens (creating if needed) the global store and brings it to the latest schema. */
-export function openStore(path: string = defaultDbPath()): Store {
+export function openStore(
+  path: string = defaultDbPath(),
+  options: { durable?: boolean } = {},
+): Store {
   mkdirSync(dirname(path), { recursive: true });
   const db = openDb(path);
   try {
     db.exec("PRAGMA journal_mode = WAL");
+    // Tests skip the fsync per commit, which is slow on Windows; production keeps the default.
+    if (options.durable === false) db.exec("PRAGMA synchronous = OFF");
     db.exec("PRAGMA foreign_keys = ON");
     db.exec("PRAGMA busy_timeout = 5000");
     migrate(db);
