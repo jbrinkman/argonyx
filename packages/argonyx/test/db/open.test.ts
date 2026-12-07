@@ -1,7 +1,13 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { defaultDbPath, loadMigrations, migrate, openStore } from "../../src/db/open.js";
+import {
+  applyStorePragmas,
+  defaultDbPath,
+  loadMigrations,
+  migrate,
+  openStore,
+} from "../../src/db/open.js";
 import { openDb } from "../../src/db/sqlite.js";
 import { tempDir, tempStore } from "./helpers.js";
 
@@ -15,6 +21,19 @@ describe("openStore", () => {
     });
     expect(raw.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
     raw.close();
+  });
+
+  it("[test-store] durable:false turns the disk sync off; the default keeps it on", () => {
+    const sync = (durable?: boolean) => {
+      const db = openDb(join(tempDir(), "sync.db"));
+      applyStorePragmas(db, durable === undefined ? {} : { durable });
+      const value = db.get<{ synchronous: number }>("PRAGMA synchronous")?.synchronous;
+      db.close();
+      return value;
+    };
+    expect(sync(false)).toBe(0); // OFF
+    expect(sync()).toBe(2); // FULL, SQLite's default
+    expect(sync(true)).toBe(2);
   });
 
   it("applies no migration twice on reopen", () => {

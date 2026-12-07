@@ -62,14 +62,26 @@ export function migrate(db: Db, migrations: Migration[] = loadMigrations()): num
   return userVersion(db);
 }
 
+export interface OpenStoreOptions {
+  /** `false` skips the disk sync on each commit. For temporary test stores only. */
+  durable?: boolean;
+}
+
+/** The per-connection settings of the read-write store; `synchronous` is not persisted. */
+export function applyStorePragmas(db: Db, options: OpenStoreOptions = {}): void {
+  db.exec("PRAGMA journal_mode = WAL");
+  // The sync per commit is slow on Windows runners and a test store is deleted after the test.
+  if (options.durable === false) db.exec("PRAGMA synchronous = OFF");
+  db.exec("PRAGMA foreign_keys = ON");
+  db.exec("PRAGMA busy_timeout = 5000");
+}
+
 /** Opens (creating if needed) the global store and brings it to the latest schema. */
-export function openStore(path: string = defaultDbPath()): Store {
+export function openStore(path: string = defaultDbPath(), options: OpenStoreOptions = {}): Store {
   mkdirSync(dirname(path), { recursive: true });
   const db = openDb(path);
   try {
-    db.exec("PRAGMA journal_mode = WAL");
-    db.exec("PRAGMA foreign_keys = ON");
-    db.exec("PRAGMA busy_timeout = 5000");
+    applyStorePragmas(db, options);
     migrate(db);
   } catch (error) {
     db.close();

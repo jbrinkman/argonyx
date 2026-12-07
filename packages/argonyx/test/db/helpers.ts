@@ -18,7 +18,7 @@ export function tempDir(): string {
 
 export function tempStore(): { store: Store; path: string } {
   const path = join(tempDir(), "argonyx.db");
-  const store = openStore(path);
+  const store = openStore(path, { durable: false });
   cleanups.push(() => store.close());
   return { store, path };
 }
