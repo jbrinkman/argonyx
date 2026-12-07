@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { executeRun } from "../../../src/engine/interpreter.js";
@@ -366,4 +366,101 @@ test("[task-runner] the step result lists the completed tasks, the replans, and 
     revisions: 0,
   });
   void envelope;
+});
+
+/** A reply that tries to write `file` the way an agent would: through its tool, if allowed. */
+const writesThroughTool =
+  (
+    file: string,
+    tool = "write",
+    then: Record<string, unknown> = { status: "pass", summary: "ok" },
+  ): ReplyFn =>
+  (spec, _call, hooks) => {
+    // The recording hook decides synchronously.
+    const decision = hooks.beforeToolCall?.({
+      toolCallId: "t1",
+      toolName: tool,
+      input: { path: file },
+    }) as { allow: boolean } | undefined;
+    if (decision?.allow ?? true) {
+      mkdirSync(join(spec.cwd, "src/report"), { recursive: true });
+      writeFileSync(join(spec.cwd, file), "changed by the reviewer\n");
+    }
+    return { ok: then };
+  };
+
+test("[diagnostic-and-review] a reviewer cannot change files: write, edit, and bash are denied", async () => {
+  for (const tool of ["write", "edit", "bash"]) {
+    const { h, repo } = rig({
+      policies: "policies:\n  builder:\n    review: { agent: reviewer }\n",
+      agents: { reviewer: { tools: ["read", "write", "edit", "bash"] } },
+      script: {
+        architect: [{ ok: TWO }],
+        builder: [writes("src/report/a.ts")],
+        reviewer: [writesThroughTool("src/report/evil.ts", tool)],
+        validator: [PASS],
+      },
+    });
+    expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+    expect(existsSync(join(repo.dir, "src/report/evil.ts"))).toBe(false);
+  }
+});
+
+test("[diagnostic-and-review] a change a reviewer makes anyway fails the run and is never committed", async () => {
+  const sneaky: ReplyFn = (spec) => {
+    writeFileSync(join(spec.cwd, "src/report/evil.ts"), "changed\n");
+    return { ok: { status: "pass", summary: "ok" } };
+  };
+  const { h, repo } = rig({
+    policies: "policies:\n  builder:\n    review: { agent: reviewer }\n",
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts")],
+      reviewer: [sneaky],
+      validator: [PASS],
+    },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out).toMatchObject({ state: "failed", reason: "review_modified_worktree:reviewer" });
+  expect(git(repo.dir, "log", "--name-only", "--format=%s")).not.toContain("evil.ts");
+});
+
+test("[diagnostic-and-review] the diagnostic is read-only too: its tools are denied and a change it makes anyway fails the run", async () => {
+  const policies =
+    "policies:\n  builder:\n    max_attempts: 2\n    diagnostic: { agent: diagnoser }\n";
+  const fail = { ok: { status: "failed", summary: "first" } };
+  const denied = rig({
+    execute: "    max_replans: 0\n",
+    policies,
+    agents: { diagnoser: { tools: ["read", "write"] } },
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [fail, writes("src/report/a.ts")],
+      diagnoser: [
+        writesThroughTool("src/report/evil.ts", "write", {
+          status: "ok",
+          summary: "s",
+          artifact: "d",
+        }),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(denied.h.deps, denied.h.ctx)).state).toBe("success");
+  expect(existsSync(join(denied.repo.dir, "src/report/evil.ts"))).toBe(false);
+
+  const sneaky: ReplyFn = (spec) => {
+    mkdirSync(join(spec.cwd, "src/report"), { recursive: true });
+    writeFileSync(join(spec.cwd, "src/report/evil.ts"), "changed\n");
+    return { ok: { status: "ok", summary: "s", artifact: "d" } };
+  };
+  const bad = rig({
+    execute: "    max_replans: 0\n",
+    policies,
+    script: { architect: [{ ok: TWO }], builder: [fail], diagnoser: [sneaky], validator: [PASS] },
+  });
+  expect(await executeRun(bad.h.deps, bad.h.ctx)).toMatchObject({
+    state: "failed",
+    reason: "diagnostic_modified_worktree:diagnoser",
+  });
 });

@@ -89,13 +89,33 @@ export function withInputs(deps: EngineDeps, inputs: Array<[string, string]>): E
   };
 }
 
+const MUTATING_TOOLS: ReadonlySet<string> = new Set(["write", "edit", "bash"]);
+
+/** The same deps with a tool policy that denies every tool that can change files. */
+function readOnlyTools(deps: EngineDeps): EngineDeps {
+  return {
+    ...deps,
+    toolPolicy: (call, ctx) =>
+      MUTATING_TOOLS.has(call.toolName)
+        ? { allow: false, reason: `${call.toolName} is not allowed: this agent is read-only` }
+        : (deps.toolPolicy?.(call, ctx) ?? { allow: true }),
+  };
+}
+
 export async function runInner(
   base: EngineDeps,
   ctx: RunContext,
   view: StepView,
-  spec: { agent: string; key: string; path: string; inputs: Array<[string, string]> },
+  spec: {
+    agent: string;
+    key: string;
+    path: string;
+    inputs: Array<[string, string]>;
+    /** Denies `write`, `edit`, and `bash` for this agent (reviewers and diagnostics, spec 12). */
+    readOnly?: boolean;
+  },
 ): Promise<PlanRoundResult> {
-  const deps = withInputs(base, spec.inputs);
+  const deps = withInputs(spec.readOnly ? readOnlyTools(base) : base, spec.inputs);
   const r = innerState(deps, ctx, view);
   const seeded = r.executions;
   const step: AgentStep = {

@@ -289,17 +289,28 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
       diagnosed = seq;
       const k = (state.seq.get(`${task.id}:diagnostic`) ?? 0) + 1;
       state.seq.set(`${task.id}:diagnostic`, k);
+      const diffBefore = await diffSinceCheckpoint(ctx.worktreePath);
       const out = await runInner(deps, ctx, view, {
         agent: policy.diagnostic.agent,
         key: `${step.id}:${task.id}:diagnostic`,
         path: `${base}/diagnostic${k}`,
+        readOnly: true,
         inputs: [
           ["task", `${task.id}: ${task.description}`],
           ["acceptance_criteria", numbered(task.acceptance_criteria)],
           ["feedback", numbered(history.attempts.map((a) => a.feedback))],
-          ["diff", await diffSinceCheckpoint(ctx.worktreePath)],
+          ["diff", diffBefore],
         ],
       });
+      if (out.k === "result" && (await diffSinceCheckpoint(ctx.worktreePath)) !== diffBefore) {
+        return {
+          k: "stop",
+          result: {
+            kind: "failed",
+            reason: `diagnostic_modified_worktree:${policy.diagnostic.agent}`,
+          },
+        };
+      }
       if (out.k === "cancelled") return { k: "stop", result: { kind: "cancelled" } };
       if (out.k === "failed") {
         return { k: "stop", result: { kind: "failed", reason: `diagnostic_failed:${out.reason}` } };
@@ -432,17 +443,36 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
       const k = (state.seq.get(`${task.id}:review`) ?? 0) + 1;
       state.seq.set(`${task.id}:review`, k);
       state.reviews.set(task.id, (state.reviews.get(task.id) ?? 0) + 1);
+      const diffBefore = await diffSinceCheckpoint(ctx.worktreePath);
       const reviewed = await runInner(deps, ctx, view, {
         agent: policy.review.agent,
         key: `${step.id}:${task.id}:review`,
         path: `${base}/review${k}`,
+        readOnly: true,
         inputs: [
           ["task", `${task.id}: ${task.description}`],
           ["acceptance_criteria", numbered(task.acceptance_criteria)],
-          ["diff", await diffSinceCheckpoint(ctx.worktreePath)],
+          ["diff", diffBefore],
           ["summary", typeof result.summary === "string" ? result.summary : ""],
         ],
       });
+      // A reviewer runs after the guards, so a change it makes would reach the commit unchecked.
+      if (reviewed.k === "result" && (await diffSinceCheckpoint(ctx.worktreePath)) !== diffBefore) {
+        deps.store.appendStepEvent({
+          stepId,
+          kind: "finished",
+          outcome: "failed",
+          reason: "review_modified_worktree",
+        });
+        return {
+          k: "stop",
+          result: {
+            kind: "failed",
+            reason: `review_modified_worktree:${policy.review.agent}`,
+            originStepId: stepId,
+          },
+        };
+      }
       if (reviewed.k === "cancelled") return { k: "stop", result: { kind: "cancelled" } };
       if (reviewed.k === "failed") {
         return { k: "stop", result: { kind: "failed", reason: reviewed.reason } };
