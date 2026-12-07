@@ -31,7 +31,7 @@ back is a bounded `loop`.
 | `actions` | Runs named actions from `deps.actions`. An action's `inputPatch.body` replaces `ctx.input.body` for every later step and is recorded as an `issue_body_updated` run event. |
 | `loop` | Runs its inner steps, then evaluates `until`. Bounded by `max_iterations`; `on_exhausted` is `fail` or a punch-out name. |
 | `punch_out` | Pauses the run at a named, declared human decision point. |
-| `plan`, `execute_plan` | Dispatched to a handler registered in `deps.handlers` (specs 11 and 12). A missing handler fails the run with `unsupported_step_kind:<kind>`. |
+| `plan`, `execute_plan` | Dispatched to a handler registered in `deps.handlers` (specs 11 and 12; see [execute_plan](#execute_plan)). A missing handler fails the run with `unsupported_step_kind:<kind>`. |
 
 An `if` on any step skips it when false and records a `skipped` step event. A condition on a step
 that has no result (for example one that was itself skipped) is false for both `==` and `!=`.
@@ -139,6 +139,59 @@ A failing step ends the run `failed` with `originStepId` set to the first failed
 workflow's `on_failure.actions` then run best effort. Each receives the failure reason, the origin
 step, and the notices, and their outcomes are recorded under a step with path `on_failure`. A failing
 `on_failure` action does not stop the others.
+
+## execute_plan
+
+`execute_plan: <plan step id>` runs the validated plan's tasks one at a time, in dependency order
+(ties keep the plan's order, so the same plan always runs in the same order). Each task goes to the
+agent the planner assigned, in a fresh session. Its inputs are the exact stored content: `task`,
+`acceptance_criteria` (numbered), `scope`, `spec`, and `upstream:<taskId>` for each dependency (that
+task's artifact, or its result `summary` when it produced none). Step paths are
+`<step path>/<taskId>/attempt<n>`; reviews and diagnostics are `review<n>` and `diagnostic<n>`.
+
+**Policies.** A `policies` map gives per-agent execution policy: `max_attempts`, `guards.post`, an
+optional `review: { agent, max_iterations }`, and an optional `diagnostic: { agent }`. The policy on
+the `execute_plan` step for an agent replaces the workflow's policy for that agent as a whole;
+without either, `max_attempts` comes from the resolved limit and the post guards are `[schema]`.
+A policy value can only lower a limit. The `scope` guard receives the task's `scope` as `taskScope`,
+and the tool policy is built per task from the same scope and the project's `protected_paths`.
+
+**Acceptance.** An attempt is accepted when every post guard passes and the result `status` is not
+`fail`, `failed`, `blocked`, or `error`. Guards and gates outrank the agent's own report. A result with status
+`replan` is not a failure and uses no attempt: it triggers a replan with its `artifact` (or `summary`)
+as evidence. A non-accepted attempt passes its reasons to the next attempt as `feedback`. If the
+policy has a `diagnostic` agent, it runs read-only before the final attempt (only when an earlier
+attempt failed) with the task, the feedback, and the diff against the last checkpoint, and its
+`artifact` becomes the `diagnosis` input. If it has a `review` agent, the reviewer runs after the
+guards pass: `pass` accepts, `fail` sends the findings back to the builder (counted against
+`review.max_iterations`, not `max_attempts`), and `replan` triggers a replan. Exhausting the review
+iterations exhausts the task.
+
+**Checkpoints.** The last part of acceptance is the commit, through `deps.commitAccepted` with the
+agent's `commit_message`: the project's hooks run, `--no-verify` is never used, and the identity is
+the fixed `Argonyx` one. No changes means no commit. A missing message or a rejecting hook fails the
+attempt, the hook output reaches the next attempt as `feedback`, and the changes stay in the
+worktree. The commit SHA is recorded in the attempt's `finished` event.
+
+**Replan and bounds.** When a task exhausts its attempts or review iterations, or an agent or reviewer
+returns `replan`, and `replans < max_replans` (the resolved `max_replans`, default 2, which the step's
+`max_replans` can lower), the engine discards the failed task's uncommitted changes (`git reset
+--hard`, `git clean -fd`; the only place it deletes uncommitted work) and calls the planner again
+with `previous_spec`, `previous_plan`, `completed_tasks`, and `evidence` (task, attempt history,
+guard verdicts, diff summary, review findings). The revision must pass every plan rule plus
+`completed_tasks_preserved` (completed tasks unchanged in every field) and `replan_not_noop` (the
+tasks differ from the previous plan). It gets a fresh `max_rounds`, is stored as a plan revision
+with reason `replan:<task id>`, and the spec file is rewritten and committed. Execution continues
+with the remaining tasks, each with fresh attempt counters. Revisions are checked by the plan rules
+only; the plan step's reviewers are not run again.
+
+When replans run out, or a replan produces no acceptable revision, the step's `on_exhausted` applies:
+`fail` (the default) ends the run `failed` with the failing task's last attempt as the origin; a
+punch-out name pauses with `resume: { kind: "retry", budgetKey: <step path> }`. Approval gives the
+failing task one fresh attempt budget (and review budget) and resets the replan counter. Every
+exhausted attempt, review, and replan budget emits a limit notice. Counters are written to the store
+when the step pauses, so a resume in a new process continues with the right numbers. The step result
+is `{ status: "ok", completed: [ids], replans, revisions }`.
 
 ## Registries
 

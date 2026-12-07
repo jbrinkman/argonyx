@@ -3,11 +3,13 @@ import { matchesAny } from "../gates/globs.js";
 import { dependenciesValue } from "../issues/dependencies.js";
 import { validateIssueBody } from "../issues/issue-body.js";
 import { coverageFindings, type Requirement } from "./coverage.js";
+import { orderTasks } from "./order.js";
 import {
   type ArchitectEnvelope,
   ArchitectEnvelopeSchema,
   type Plan,
   PlanSchema,
+  type PlanTask,
   schemaErrors,
 } from "./schemas.js";
 
@@ -24,6 +26,8 @@ export interface PlanRuleContext {
   requirements: readonly Requirement[];
   protectedPaths: readonly string[];
   followUpLimit: number;
+  /** Ids of tasks already done. Set by a replan: they will not run again (spec 12). */
+  completed?: ReadonlySet<string>;
 }
 
 export type Finding = string;
@@ -197,31 +201,20 @@ export function deferredNoneRule(spec: string): Finding[] {
     : ["deferred_none: the `## Deferred work` section must be exactly `none`"];
 }
 
-/** Task ids in dependency order (ties keep plan order). Unknown or cyclic edges are ignored. */
-function topological(plan: Plan): string[] {
-  const ids = new Set(plan.tasks.map((t) => t.id));
-  const done = new Set<string>();
-  const order: string[] = [];
-  const visiting = new Set<string>();
-  const visit = (id: string): void => {
-    if (done.has(id) || visiting.has(id)) return;
-    visiting.add(id);
-    const t = plan.tasks.find((x) => x.id === id);
-    for (const d of t?.dependencies ?? []) if (ids.has(d)) visit(d);
-    visiting.delete(id);
-    done.add(id);
-    order.push(id);
-  };
-  for (const t of plan.tasks) visit(t.id);
-  return order;
-}
-
-export function validationTaskRule(plan: Plan, catalog: readonly CatalogAgent[]): Finding[] {
+export function validationTaskRule(
+  plan: Plan,
+  catalog: readonly CatalogAgent[],
+  completed: ReadonlySet<string> = new Set(),
+): Finding[] {
   const tools = new Map(catalog.map((a) => [a.name, a.tools]));
   const writes = (agent: string) => (tools.get(agent) ?? []).some((t) => WRITE_TOOLS.includes(t));
   if (!plan.tasks.some((t) => writes(t.agent))) return [];
-  const lastId = topological(plan).at(-1);
-  const last = plan.tasks.find((t) => t.id === lastId);
+  // The order execute_plan runs the tasks in, completed ones skipped, so the rule checks what
+  // actually runs last. With nothing left to run there is nothing to validate.
+  const remaining = orderTasks(plan.tasks, completed);
+  if (remaining.length === 0) return [];
+  const last = remaining.at(-1);
+  const lastId = last?.id;
   if (last && !writes(last.agent)) return [];
   return [
     `validation_task: the last task (${lastId ?? "none"}) must be assigned to an agent with none of the tools write, edit, or bash, because the plan changes code`,
@@ -316,6 +309,56 @@ export function followUpsRule(plan: Plan, limit: number): Finding[] {
   return findings;
 }
 
+/** JSON with object keys sorted, so two equal values compare equal however they were written. */
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stable(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const TASK_FIELDS = [
+  "id",
+  "agent",
+  "description",
+  "dependencies",
+  "acceptance_criteria",
+  "scope",
+] as const;
+
+/** Replan rule: every completed task appears in the revision, unchanged in every field. */
+export function completedTasksPreservedRule(plan: Plan, completed: readonly PlanTask[]): Finding[] {
+  const findings: Finding[] = [];
+  for (const done of completed) {
+    const now = plan.tasks.find((t) => t.id === done.id);
+    if (!now) {
+      findings.push(
+        `completed_tasks_preserved: completed task ${done.id} is missing from the revision`,
+      );
+      continue;
+    }
+    for (const field of TASK_FIELDS) {
+      if (stable(now[field]) !== stable(done[field])) {
+        findings.push(
+          `completed_tasks_preserved: completed task ${done.id} changed its ${field}; a completed task must stay exactly as it was`,
+        );
+      }
+    }
+  }
+  return findings;
+}
+
+/** Replan rule: the revision's tasks must differ from the previous plan's. */
+export function replanNotNoopRule(plan: Plan, previous: Plan): Finding[] {
+  return stable(plan.tasks) === stable(previous.tasks)
+    ? ["replan_not_noop: the revision has the same tasks as the previous plan; change what failed"]
+    : [];
+}
+
 /** Runs every plan rule and returns all findings together. */
 export function runPlanRules(context: PlanRuleContext): Finding[] {
   const findings = schemaRule(context.envelope);
@@ -331,7 +374,7 @@ export function runPlanRules(context: PlanRuleContext): Finding[] {
     ...taskFieldsRule(plan, context.protectedPaths),
     ...coverageFindings(context.requirements, plan.coverage, plan.tasks),
     ...deferredNoneRule(spec),
-    ...validationTaskRule(plan, context.catalog),
+    ...validationTaskRule(plan, context.catalog, context.completed),
     ...tableMatchesCoverageRule(plan, spec),
     ...commitMessageRule(envelope),
     ...followUpsRule(plan, context.followUpLimit),

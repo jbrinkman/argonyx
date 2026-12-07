@@ -190,6 +190,29 @@ describe("schemas: workflow (R1, D7)", () => {
     expect(parsed.ok).toBe(true);
   });
 
+  it("parses per-agent policies on an execute_plan step (spec 12 D3)", () => {
+    const parsed = parseWorkflow({
+      name: "x",
+      steps: [
+        { id: "p", plan: { planner: "pl", max_rounds: 1, on_exhausted: "fail" } },
+        {
+          id: "e",
+          execute_plan: "p",
+          policies: {
+            builder: { max_attempts: 2, review: { agent: "r" }, diagnostic: { agent: "d" } },
+          },
+        },
+      ],
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.steps[1]).toMatchObject({
+      policies: {
+        builder: { maxAttempts: 2, review: { agent: "r" }, diagnostic: { agent: "d" } },
+      },
+    });
+  });
+
   it("reports unknown top-level keys as warnings", () => {
     const parsed = parseWorkflow({ ...validWorkflow, mystery: 1 });
     expect(parsed.ok).toBe(true);

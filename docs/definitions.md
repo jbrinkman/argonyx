@@ -38,7 +38,7 @@ Top level: `name`, `steps`, optional `on_failure.actions`, `punch_outs`, `polici
 
 - `agent: <name>`, with optional `inputs`, `gates`, `guards` (`pre`, `post`), `timeout_seconds`, `commit`, and `context: fresh`
 - `plan: { planner, reviewers?, max_rounds, on_exhausted }`
-- `execute_plan: <plan step id>`, with optional `policies`, `max_replans`, `on_exhausted`
+- `execute_plan: <plan step id>`, with optional `policies` (a map from agent name to policy, overriding the workflow `policies` for that agent), `max_replans`, `on_exhausted`
 - `loop: <name>`, with `max_iterations`, `until`, `on_exhausted`, `steps`
 - `punch_out: <name>`
 - `check: <name>` (the MVP check is `issue_standard`, whose `status` is `conforming` or `nonconforming`)

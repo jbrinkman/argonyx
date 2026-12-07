@@ -174,7 +174,9 @@ async function runStep(
           return OK;
         }
         case "failed":
-          return fail(out.reason);
+          if (out.originStepId === undefined) return fail(out.reason);
+          finishStep(r, stepId, "failed", { reason: out.reason });
+          return failFlow(r, out.reason, out.originStepId);
         case "cancelled":
           finishStep(r, stepId, "cancelled");
           return stop({ state: "cancelled" });

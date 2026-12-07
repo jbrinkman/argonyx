@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
 import { extractRequirements } from "../../src/plan/coverage.js";
-import { type PlanRuleContext, runPlanRules } from "../../src/plan/rules.js";
+import {
+  completedTasksPreservedRule,
+  type PlanRuleContext,
+  replanNotNoopRule,
+  runPlanRules,
+} from "../../src/plan/rules.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { CATALOG, COVERAGE, envelope, plan, SPEC } from "./fixtures.js";
 
@@ -125,6 +130,44 @@ test("[plan-rules] validation_task: a write-capable last task fails, a read-only
   // No write-capable task, no validation requirement.
   const readOnly = plan({ tasks: [plan().tasks[1]].map((t) => ({ ...t, dependencies: [] })) });
   expect(has(run(envelope({ plan: readOnly })), "validation_task")).toBe(false);
+});
+
+test("[plan-rules] validation_task checks the last task in the order execute_plan really runs", () => {
+  // Execution picks the first ready task in plan order: validate, prepare, build. The last task is
+  // write-capable, even though a depth-first walk would end on the read-only validate.
+  const [build, validate] = plan().tasks as [
+    ReturnType<typeof plan>["tasks"][number],
+    ReturnType<typeof plan>["tasks"][number],
+  ];
+  const tasks = [
+    { ...build, dependencies: ["prepare"] },
+    { ...validate, dependencies: [] },
+    { ...build, id: "prepare", dependencies: [] },
+  ];
+  expect(has(run(envelope({ plan: plan({ tasks }) })), "validation_task")).toBe(true);
+});
+
+test("[replan] validation_task checks the last task that will run, not a completed one", () => {
+  const [build, validate] = plan().tasks as [
+    ReturnType<typeof plan>["tasks"][number],
+    ReturnType<typeof plan>["tasks"][number],
+  ];
+  const z = { ...build, id: "z", dependencies: [] as string[] };
+  const v = { ...validate, id: "v", dependencies: ["z"] };
+  const b = { ...build, id: "b", dependencies: [] as string[] };
+  // z and v are done; the revision leaves only the code-changing b to run, and nothing after it.
+  const done = new Set(["z", "v"]);
+  const rejected = run(envelope({ plan: plan({ tasks: [v, b, z] }) }), { completed: done });
+  expect(has(rejected, "validation_task")).toBe(true);
+  // An unfinished validator that runs last is fine.
+  const v2 = { ...validate, id: "v2", dependencies: ["b"] };
+  const accepted = run(envelope({ plan: plan({ tasks: [z, b, v2] }) }), {
+    completed: new Set(["z"]),
+  });
+  expect(has(accepted, "validation_task")).toBe(false);
+  // Nothing left to run means nothing to validate.
+  const none = run(envelope({ plan: plan({ tasks: [z, v] }) }), { completed: new Set(["z", "v"]) });
+  expect(has(none, "validation_task")).toBe(false);
 });
 
 test("[plan-rules] table_matches_coverage: a row-count mismatch and an unknown task fail", () => {
@@ -276,4 +319,45 @@ test("[plan-rules] task_fields: a bracket class is sampled with a character it c
   // A negated class never samples a character it excludes.
   expect(scoped("src/[^a]/**", ["src/a/**"])).toBe(false);
   expect(scoped("src/[^a]/**", ["src/b/**"])).toBe(true);
+});
+
+const base = plan();
+const task = (id: string) => base.tasks.find((x) => x.id === id) as (typeof base.tasks)[number];
+
+test("[replan] completed_tasks_preserved passes when every completed task is identical in the revision", () => {
+  const revised = plan({ tasks: [task("build"), { ...task("validate"), description: "new" }] });
+  expect(completedTasksPreservedRule(revised, [task("build")])).toEqual([]);
+});
+
+test("[replan] completed_tasks_preserved rejects a revision that drops a completed task", () => {
+  const revised = plan({ tasks: [task("validate")] });
+  expect(completedTasksPreservedRule(revised, [task("build")])).toEqual([
+    expect.stringContaining("completed_tasks_preserved: completed task build"),
+  ]);
+});
+
+test.each([
+  ["agent", { agent: "validator" }],
+  ["description", { description: "something else" }],
+  ["dependencies", { dependencies: ["validate"] }],
+  ["acceptance_criteria", { acceptance_criteria: ["other"] }],
+  ["scope", { scope: ["docs/**"] }],
+])("[replan] completed_tasks_preserved rejects a changed %s", (field, change) => {
+  const revised = plan({ tasks: [{ ...task("build"), ...change }, task("validate")] });
+  const findings = completedTasksPreservedRule(revised, [task("build")]);
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toContain(field);
+});
+
+test("[replan] replan_not_noop rejects a revision whose tasks equal the previous plan's, however keys are ordered", () => {
+  const reordered = {
+    ...base,
+    tasks: base.tasks.map((x) => Object.fromEntries(Object.entries(x).reverse())),
+  } as typeof base;
+  expect(replanNotNoopRule(reordered, base)).toEqual([expect.stringContaining("replan_not_noop")]);
+});
+
+test("[replan] replan_not_noop accepts a revision that differs", () => {
+  const revised = plan({ tasks: [task("build"), { ...task("validate"), description: "new" }] });
+  expect(replanNotNoopRule(revised, base)).toEqual([]);
 });

@@ -2,9 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentRunResult, AgentRunSpec, ThinkingLevel } from "@argonyx/subagents";
+import type { ResolvedLimit } from "../config/limits.js";
 import type { AgentDef } from "../definitions/resolve.js";
 import type { AgentStep } from "../definitions/schemas.js";
-import { applyGuards, type GuardEntry } from "./guards.js";
+import { applyGuards, type GuardEntry, type WorktreeSnapshot } from "./guards.js";
 import { effectiveStepTimeout, lowered } from "./limits.js";
 import { recordingHooks } from "./recording.js";
 import {
@@ -27,10 +28,31 @@ export interface AgentStepEnv {
   parent?: string;
   /** The position is reached again after a budget grant. */
   retrying: boolean;
+  /** The task's scope globs, given to guards as `taskScope` (spec 12). */
+  taskScope?: string[];
+  /** A snapshot taken once for a caller that runs several attempts of one task (spec 12). */
+  snapshot?: WorktreeSnapshot;
 }
 
+/**
+ * Runs exactly one attempt and hands the outcome back instead of looping (spec 12): the caller
+ * owns attempts, acceptance, and what counts against which budget.
+ */
+export interface OnceOptions {
+  feedback?: string;
+  maxAttempts: ResolvedLimit;
+  /** Attempts the caller has counted, this one included, for the timeout notice. */
+  used: number;
+}
+
+export type OnceResult =
+  | { k: "attempted"; stepId: string; resultHash: string; result: Record<string, unknown> }
+  | { k: "retry"; stepId: string; reason: string }
+  /** A guard asked for a punch-out; the caller decides how the run pauses. */
+  | { k: "punch_out"; stepId: string; punchOut: string; reason: string };
+
 type Attempt =
-  | { k: "ok"; resultHash: string; commit?: string }
+  | { k: "ok"; resultHash: string; result: Record<string, unknown>; commit?: string }
   | { k: "retry"; reason: string }
   | { k: "fail"; reason: string }
   | { k: "punch_out"; punchOut: string; reason: string }
@@ -138,6 +160,23 @@ function feedbackOf(result: AgentRunResult): string {
 
 /** Runs one agent step: attempts, guards, retries with feedback, and exhaustion. */
 export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow> {
+  return (await runAgentCore(r, env)) as Flow;
+}
+
+/** One attempt of an agent step, for a caller that owns the attempt loop. */
+export function runAgentOnce(
+  r: RunState,
+  env: AgentStepEnv,
+  once: OnceOptions,
+): Promise<Flow | OnceResult> {
+  return runAgentCore(r, env, once);
+}
+
+async function runAgentCore(
+  r: RunState,
+  env: AgentStepEnv,
+  once?: OnceOptions,
+): Promise<Flow | OnceResult> {
   const { deps, ctx } = r;
   const { step, path } = env;
   const agent = deps.definitions.agents.get(step.agent);
@@ -180,7 +219,7 @@ export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow
     agent,
     `${workflowLocator}: steps.${step.id}.timeout_seconds`,
   );
-  const maxAttempts = lowered(deps.limits.max_attempts, undefined);
+  const maxAttempts = once?.maxAttempts ?? lowered(deps.limits.max_attempts, undefined);
   const base = baselineOf(r, path).attempts;
   const guards = expandGuards(step);
   const skills = await writeSkills(r, agent);
@@ -205,8 +244,9 @@ export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow
     const policy = deps.toolPolicy;
     // One baseline for the whole step: a file a guard flagged on an earlier attempt must not
     // become the baseline of the next one.
-    const snapshot = deps.snapshot ? await deps.snapshot(ctx.worktreePath) : undefined;
-    let feedback: string | undefined;
+    const snapshot =
+      env.snapshot ?? (deps.snapshot ? await deps.snapshot(ctx.worktreePath) : undefined);
+    let feedback: string | undefined = once?.feedback;
     for (;;) {
       attempt += 1;
       r.attempts.set(path, attempt);
@@ -221,6 +261,7 @@ export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow
           worktreePath: ctx.worktreePath,
           attempt,
           ...(snapshot ? { snapshotBefore: snapshot } : {}),
+          ...(env.taskScope !== undefined ? { taskScope: env.taskScope } : {}),
         };
 
         const pre = await applyGuards(deps, ctx, guards.pre, { ...guardBase, phase: "pre" });
@@ -262,7 +303,7 @@ export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow
 
         if (run.status === "aborted" || ctx.signal.aborted) return { k: "cancelled" };
         if (run.status === "timeout") {
-          const remaining = Math.max(0, maxAttempts.value - (attempt - base));
+          const remaining = Math.max(0, maxAttempts.value - (once?.used ?? attempt - base));
           emit(r, {
             key: "step_timeout_seconds",
             scope: stepScope,
@@ -300,12 +341,20 @@ export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow
           if (!committed.ok) return { k: "retry", reason: committed.feedback };
           commit = committed.sha;
         }
-        return { k: "ok", resultHash, ...(commit !== undefined ? { commit } : {}) };
+        return { k: "ok", resultHash, result, ...(commit !== undefined ? { commit } : {}) };
       };
       const outcome = await runAttempt();
 
       switch (outcome.k) {
         case "ok":
+          if (once) {
+            return {
+              k: "attempted",
+              stepId,
+              resultHash: outcome.resultHash,
+              result: outcome.result,
+            };
+          }
           finishStep(r, stepId, "completed", {
             resultHash: outcome.resultHash,
             ...(outcome.commit !== undefined ? { reason: `commit ${outcome.commit}` } : {}),
@@ -318,9 +367,21 @@ export async function runAgentStep(r: RunState, env: AgentStepEnv): Promise<Flow
           return fail(outcome.reason, stepId);
         case "punch_out": {
           finishStep(r, stepId, "punched_out", { reason: outcome.reason });
+          if (once) {
+            return { k: "punch_out", stepId, punchOut: outcome.punchOut, reason: outcome.reason };
+          }
           return pauseAt(r, outcome.punchOut, outcome.reason, stepId, path, path);
         }
         case "retry": {
+          if (once) {
+            deps.store.appendStepEvent({
+              stepId,
+              kind: "retry",
+              outcome: "retry",
+              reason: outcome.reason,
+            });
+            return { k: "retry", stepId, reason: outcome.reason };
+          }
           if (attempt - base >= maxAttempts.value) {
             finishStep(r, stepId, "exhausted", { reason: outcome.reason });
             emit(r, {

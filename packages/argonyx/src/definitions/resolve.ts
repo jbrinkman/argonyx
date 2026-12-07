@@ -224,6 +224,11 @@ function stepAgents(steps: Step[], out: Set<string>): void {
     else if (step.kind === "plan") {
       out.add(step.plan.planner);
       for (const r of step.plan.reviewers) out.add(r);
+    } else if (step.kind === "execute_plan") {
+      for (const policy of Object.values(step.policies ?? {})) {
+        if (policy.review) out.add(policy.review.agent);
+        if (policy.diagnostic) out.add(policy.diagnostic.agent);
+      }
     } else if (step.kind === "loop") stepAgents(step.steps, out);
   }
 }
