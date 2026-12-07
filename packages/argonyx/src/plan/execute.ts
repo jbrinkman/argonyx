@@ -19,14 +19,18 @@ const INLINE_INPUTS = "plan_inputs";
 const FAILING = new Set(["fail", "failed", "blocked", "error"]);
 const REPLAN = "replan";
 
-/** Everything a pause must carry to a resume. Stored on the step as a payload. */
+/**
+ * Everything a pause must carry to a resume. Stored on the step as a payload. Maps are lists of
+ * `[key, value]` pairs, never objects keyed by task id: the store redacts the value of a JSON key
+ * that looks like a credential (a task named `refresh-token`), which would destroy the hash.
+ */
 interface Persisted {
-  completed: Record<string, string>;
-  seq: Record<string, number>;
-  used: Record<string, number>;
-  reviews: Record<string, number>;
+  completed: Array<[string, string]>;
+  seq: Array<[string, number]>;
+  used: Array<[string, number]>;
+  reviews: Array<[string, number]>;
   /** Payload hash of each started task's scope baseline. */
-  snapshots?: Record<string, string>;
+  snapshots: Array<[string, string]>;
   replans: number;
   revisions: number;
   failing?: string;
@@ -59,11 +63,11 @@ const fresh = (): ExecState => ({
 
 function saveState(deps: EngineDeps, view: StepView, s: ExecState): void {
   const body: Persisted = {
-    completed: Object.fromEntries(s.completed),
-    seq: Object.fromEntries(s.seq),
-    used: Object.fromEntries(s.used),
-    reviews: Object.fromEntries(s.reviews),
-    snapshots: Object.fromEntries(s.snapshots),
+    completed: [...s.completed],
+    seq: [...s.seq],
+    used: [...s.used],
+    reviews: [...s.reviews],
+    snapshots: [...s.snapshots],
     replans: s.replans,
     revisions: s.revisions,
     ...(s.failing !== undefined ? { failing: s.failing } : {}),
@@ -95,11 +99,11 @@ function loadState(deps: EngineDeps, ctx: RunContext, view: StepView): ExecState
   const text = latest === undefined ? undefined : deps.store.getPayload(latest);
   if (text === undefined) return s;
   const p = JSON.parse(text) as Persisted;
-  s.completed = new Map(Object.entries(p.completed));
-  s.seq = new Map(Object.entries(p.seq));
-  s.used = new Map(Object.entries(p.used));
-  s.reviews = new Map(Object.entries(p.reviews));
-  s.snapshots = new Map(Object.entries(p.snapshots ?? {}));
+  s.completed = new Map(p.completed);
+  s.seq = new Map(p.seq);
+  s.used = new Map(p.used);
+  s.reviews = new Map(p.reviews);
+  s.snapshots = new Map(p.snapshots);
   s.revisions = p.revisions;
   s.replans = 0;
   if (p.failing !== undefined) {

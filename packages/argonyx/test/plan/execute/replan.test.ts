@@ -265,3 +265,32 @@ test("[bounds-and-resume] after a pause the task's scope baseline is kept, so a 
   expect(committed).not.toContain("feat: keep it");
   expect(existsSync(join(repo.dir, "outside/a.ts"))).toBe(true);
 });
+
+test("[bounds-and-resume] resume state survives task ids the credential redactor would mask", async () => {
+  const doc = "The exact handoff text.";
+  const plan = planOf([
+    { id: "refresh-token" },
+    { id: "next-step", deps: ["refresh-token"] },
+    { id: "check", agent: "validator", deps: ["next-step"], scope: ["src/**"] },
+  ]);
+  const { h } = rig({
+    execute: "    on_exhausted: stuck\n    max_replans: 0\n",
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: plan }],
+      builder: [
+        writes("src/report/token.ts", "feat: add token", { artifact: doc }),
+        FAIL,
+        writes("src/report/next.ts", "feat: add next"),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("paused");
+  expect((await resumeRun(h.deps, h.ctx, { kind: "approved" })).state).toBe("success");
+  const builds = h.scripted.callsFor("builder");
+  // The completed task was skipped, and its artifact is still the exact stored text.
+  expect(builds).toHaveLength(3);
+  expect(builds[2]?.task).toContain("## upstream:refresh-token");
+  expect(builds[2]?.task).toContain(doc);
+});
