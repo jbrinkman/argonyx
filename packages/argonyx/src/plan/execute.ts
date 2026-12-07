@@ -7,7 +7,13 @@ import type { StepHandler } from "../engine/registries.js";
 import { emit, newRunState, type RunState } from "../engine/run-state.js";
 import type { EngineDeps, RunContext, StepResult, StepView } from "../engine/types.js";
 import { makeToolPolicy } from "../guards/tool-policy.js";
-import { changeSummary, checkpoint, diffSinceCheckpoint } from "./checkpoint.js";
+import {
+  changeSummary,
+  checkpoint,
+  diffSinceCheckpoint,
+  sameFingerprint,
+  worktreeFingerprint,
+} from "./checkpoint.js";
 import { innerState, loadPlan, runInner, withInputs } from "./handler.js";
 import { orderTasks } from "./order.js";
 import { type EffectivePolicy, resolvePolicy } from "./policies.js";
@@ -294,6 +300,7 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
       const k = (state.seq.get(`${task.id}:diagnostic`) ?? 0) + 1;
       state.seq.set(`${task.id}:diagnostic`, k);
       const diffBefore = await diffSinceCheckpoint(ctx.worktreePath);
+      const printBefore = await worktreeFingerprint(ctx.worktreePath);
       const out = await runInner(deps, ctx, view, {
         agent: policy.diagnostic.agent,
         key: `${step.id}:${task.id}:diagnostic`,
@@ -306,7 +313,10 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
           ["diff", diffBefore],
         ],
       });
-      if (out.k === "result" && (await diffSinceCheckpoint(ctx.worktreePath)) !== diffBefore) {
+      if (
+        out.k === "result" &&
+        !sameFingerprint(printBefore, await worktreeFingerprint(ctx.worktreePath))
+      ) {
         return {
           k: "stop",
           result: {
@@ -448,6 +458,7 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
       state.seq.set(`${task.id}:review`, k);
       state.reviews.set(task.id, (state.reviews.get(task.id) ?? 0) + 1);
       const diffBefore = await diffSinceCheckpoint(ctx.worktreePath);
+      const printBefore = await worktreeFingerprint(ctx.worktreePath);
       const reviewed = await runInner(deps, ctx, view, {
         agent: policy.review.agent,
         key: `${step.id}:${task.id}:review`,
@@ -461,7 +472,10 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
         ],
       });
       // A reviewer runs after the guards, so a change it makes would reach the commit unchecked.
-      if (reviewed.k === "result" && (await diffSinceCheckpoint(ctx.worktreePath)) !== diffBefore) {
+      if (
+        reviewed.k === "result" &&
+        !sameFingerprint(printBefore, await worktreeFingerprint(ctx.worktreePath))
+      ) {
         deps.store.appendStepEvent({
           stepId,
           kind: "finished",

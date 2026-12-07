@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DEFAULT_GATE_TIMEOUT_SECONDS } from "../config/project-settings.js";
 import { redact } from "../db/redact.js";
 import type { EngineDeps } from "../engine/types.js";
@@ -32,12 +35,13 @@ const DIFF_CAP_CHARS = 200_000;
 async function git(
   worktreePath: string,
   args: readonly string[],
+  env: Record<string, string> = {},
 ): Promise<{ ok: boolean; output: string }> {
   const out = await runProcess({
     file: "git",
     args,
     cwd: worktreePath,
-    env: gateEnv(),
+    env: { ...gateEnv(), ...env },
     timeoutMs: DEFAULT_GATE_TIMEOUT_SECONDS * 1000,
   });
   return {
@@ -83,3 +87,37 @@ export async function discardUncommitted(worktreePath: string): Promise<DiscardR
   if (!clean.ok) return { ok: false, error: `git clean failed: ${clean.output.trim()}` };
   return { ok: true };
 }
+
+export type Fingerprint = { ok: true; tree: string } | { ok: false; error: string };
+
+/**
+ * An exact identity of the worktree's content: the tree git builds from HEAD plus every change and
+ * new file, built in a temporary index so the real index is untouched. Unlike
+ * `diffSinceCheckpoint` it is neither redacted nor capped, so it is what an integrity check
+ * compares. A worktree git cannot read is an error, never "unchanged".
+ */
+export async function worktreeFingerprint(worktreePath: string): Promise<Fingerprint> {
+  const dir = await mkdtemp(join(tmpdir(), "argonyx-index-"));
+  try {
+    const env = { GIT_INDEX_FILE: join(dir, "index") };
+    for (const args of [
+      ["read-tree", "HEAD"],
+      ["add", "-A", "--", "."],
+    ] as const) {
+      const step = await git(worktreePath, args, env);
+      if (!step.ok) return { ok: false, error: `git ${args[0]} failed: ${step.output.trim()}` };
+    }
+    const tree = await git(worktreePath, ["write-tree"], env);
+    const id = tree.output.trim().split(/\s+/).at(-1) ?? "";
+    if (!tree.ok || !/^[0-9a-f]{40,64}$/.test(id)) {
+      return { ok: false, error: `git write-tree failed: ${tree.output.trim()}` };
+    }
+    return { ok: true, tree: id };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** True when the worktree is provably the same before and after; unreadable counts as changed. */
+export const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean =>
+  a.ok && b.ok && a.tree === b.tree;

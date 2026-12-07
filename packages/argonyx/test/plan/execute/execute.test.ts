@@ -464,3 +464,74 @@ test("[diagnostic-and-review] the diagnostic is read-only too: its tools are den
     reason: "diagnostic_modified_worktree:diagnoser",
   });
 });
+
+// The display diff is redacted and capped, so the integrity check must not depend on it.
+const reviewerChanges =
+  (rewrite: (cwd: string) => void): ReplyFn =>
+  (spec) => {
+    rewrite(spec.cwd);
+    return { ok: { status: "pass", summary: "ok" } };
+  };
+const REVIEW_POLICY = "policies:\n  builder:\n    review: { agent: reviewer }\n";
+const writesContent =
+  (file: string, content: string): ReplyFn =>
+  (spec) => {
+    mkdirSync(join(spec.cwd, "src/report"), { recursive: true });
+    writeFileSync(join(spec.cwd, file), content);
+    return { ok: { status: "done", summary: "s", commit_message: "feat: add it" } };
+  };
+
+test("[diagnostic-and-review] a reviewer change that redaction hides from the display diff still fails the run", async () => {
+  const { h } = rig({
+    policies: REVIEW_POLICY,
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writesContent("src/report/a.ts", "api_key=AAAAAAAA\n")],
+      reviewer: [
+        reviewerChanges((cwd) => writeFileSync(join(cwd, "src/report/a.ts"), "api_key=BBBBBBBB\n")),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({
+    state: "failed",
+    reason: "review_modified_worktree:reviewer",
+  });
+});
+
+test("[diagnostic-and-review] a reviewer change past the display diff's size cap still fails the run", async () => {
+  const { h } = rig({
+    policies: REVIEW_POLICY,
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writesContent("src/report/a.ts", `${"x".repeat(250_000)}\n`)],
+      reviewer: [
+        reviewerChanges((cwd) =>
+          writeFileSync(join(cwd, "src/report/z.ts"), "added by the reviewer\n"),
+        ),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({
+    state: "failed",
+    reason: "review_modified_worktree:reviewer",
+  });
+});
+
+test("[diagnostic-and-review] a worktree that cannot be read stops acceptance instead of counting as unchanged", async () => {
+  const { h } = rig({
+    policies: REVIEW_POLICY,
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts")],
+      reviewer: [
+        reviewerChanges((cwd) => rmSync(join(cwd, ".git"), { recursive: true, force: true })),
+      ],
+      validator: [PASS],
+    },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("failed");
+  expect((out as { reason: string }).reason).toMatch(/^review_modified_worktree:reviewer/);
+});
