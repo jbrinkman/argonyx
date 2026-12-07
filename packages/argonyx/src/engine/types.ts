@@ -13,9 +13,11 @@ import type { DefinitionSet, WorkflowDef } from "../definitions/resolve.js";
 import type { GuardRegistry, WorktreeSnapshot } from "./guards.js";
 import type { ActionRegistry, CheckRegistry, StepHandlerRegistry } from "./registries.js";
 
+/** What the engine needs from a commit; `commitAccepted` (spec 10) returns a richer, compatible value. */
+export type CommitResult =
+  | { ok: true; sha?: string; skipped?: boolean }
+  | { ok: false; feedback: string };
 export type { StructuredLogger, ToolCallInfo, ToolDecision };
-
-export type CommitResult = { ok: true; sha: string } | { ok: false; feedback: string };
 
 export interface EngineDeps {
   store: Store;
