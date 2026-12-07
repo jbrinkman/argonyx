@@ -204,9 +204,11 @@ export async function makeRig(options: RigOptions = {}) {
   const warnings: string[] = [];
   /** Every warning and error message the manager logged. */
   const logged: string[] = [];
+  /** Every info message the manager logged. */
+  const infos: string[] = [];
   const logger = {
     debug() {},
-    info() {},
+    info: (_o: object, msg?: string) => void infos.push(msg ?? ""),
     warn: (_o: object, msg?: string) => {
       warnings.push(msg ?? "");
       logged.push(msg ?? "");
@@ -258,6 +260,7 @@ export async function makeRig(options: RigOptions = {}) {
     scripted,
     warnings,
     logged,
+    infos,
     settled,
     admission,
     markers,

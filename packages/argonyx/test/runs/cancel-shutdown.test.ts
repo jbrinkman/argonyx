@@ -126,3 +126,32 @@ test("[cancel-shutdown] shutdown closes runs that do not settle within the grace
   expect(rig.scheduler.running()).toBe(0);
   expect(await rig.markers()).toEqual(["trigger"]);
 });
+
+const SECRET_REASON = "operator asked token=hunter2hunter2";
+
+test("[cancel-shutdown] a cancel reason is redacted in the log and the audit trail (active run)", async () => {
+  const rig = await makeRig({ script: HANG });
+  const runId = await start(rig);
+  await waitFor(() => rig.scripted.calls.length > 0, "the agent call");
+  await rig.manager.cancel(runId, SECRET_REASON);
+  await rig.manager.whenIdle();
+  expect(rig.infos.some((m) => m.includes("operator asked"))).toBe(true);
+  expect([...rig.infos, ...rig.logged].join("\n")).not.toContain("hunter2hunter2");
+  expect(JSON.stringify(rig.store.exportRun(runId)?.events)).not.toContain("hunter2hunter2");
+});
+
+test("[cancel-shutdown] a cancel reason is redacted in the log and the audit trail (paused run)", async () => {
+  const rig = await makeRig({
+    workflow: PAUSING,
+    script: { worker: [{ ok: { status: "pass" } }] },
+  });
+  const r = await rig.manager.start(rig.project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await rig.manager.whenIdle();
+  await rig.manager.cancel(r.runId, SECRET_REASON);
+  expect(rig.store.getRunState(r.runId)).toBe("cancelled");
+  expect([...rig.infos, ...rig.logged].join("\n")).not.toContain("hunter2hunter2");
+  const end = rig.store.exportRun(r.runId)?.events.find((e) => e.kind === "finished");
+  expect(end?.reason).toContain("operator asked");
+  expect(JSON.stringify(rig.store.exportRun(r.runId)?.events)).not.toContain("hunter2hunter2");
+});

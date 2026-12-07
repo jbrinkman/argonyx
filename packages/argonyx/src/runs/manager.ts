@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import type { ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
 import { nodeExec } from "../config/exec.js";
 import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config/profiles.js";
+import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
 import type { RunRow } from "../db/types.js";
 import type { DefinitionSet, DefinitionSource } from "../definitions/index.js";
@@ -938,7 +939,9 @@ export class RunManager {
 
   // ---- cancel, shutdown, sweep ---------------------------------------------------------------
 
-  async cancel(runId: string, reason: string): Promise<void> {
+  async cancel(runId: string, rawReason: string): Promise<void> {
+    // The reason is operator text: redact it once, before it is logged, thrown or stored.
+    const reason = redact(rawReason);
     const active = this.active.get(runId);
     if (active) {
       this.deps.logger.info({ run_id: runId }, `cancelling run ${runId}: ${reason}`);
