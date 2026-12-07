@@ -11,7 +11,7 @@ import { buildCatalog, catalogAgents } from "./catalog.js";
 import { extractRequirements, renderRequirements } from "./coverage.js";
 import { runPlanRules } from "./rules.js";
 import type { ArchitectEnvelope, Plan } from "./schemas.js";
-import { discardSpecFile, writeSpecFile } from "./spec-file.js";
+import { type DiscardOptions, discardSpecFile, writeSpecFile } from "./spec-file.js";
 
 const INLINE_INPUTS = "plan_inputs";
 
@@ -320,6 +320,9 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
     if (rejection === undefined && envelope.status === "ok") {
       const accepted = await accept(deps, ctx, view, envelope, "initial");
       if (accepted.ok) return accepted.result;
+      if (accepted.cleanupFailed !== undefined) {
+        return { kind: "failed", reason: `spec_cleanup_failed:${accepted.cleanupFailed}` };
+      }
       rejection = `The commit of the spec file was rejected:\n${accepted.feedback}`;
     }
 
@@ -359,7 +362,11 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
   };
 };
 
-type Accepted = { ok: true; result: StepResult } | { ok: false; feedback: string };
+type Accepted =
+  | { ok: true; result: StepResult }
+  | { ok: false; feedback: string; cleanupFailed?: undefined }
+  /** The commit was rejected and the spec file could not be put back. */
+  | { ok: false; cleanupFailed: string; feedback?: undefined };
 
 /** Writes and commits the spec, then stores the plan and records the revision. */
 export async function accept(
@@ -368,12 +375,19 @@ export async function accept(
   view: StepView,
   envelope: Extract<ArchitectEnvelope, { status: "ok" }>,
   reason: string,
+  cleanup: DiscardOptions = {},
 ): Promise<Accepted> {
-  await writeSpecFile(ctx.worktreePath, ctx.specFileName, envelope.artifact);
+  const { previous } = await writeSpecFile(ctx.worktreePath, ctx.specFileName, envelope.artifact);
   if (deps.commitAccepted) {
     const committed = await deps.commitAccepted(ctx.worktreePath, envelope.commit_message);
     if (!committed.ok) {
-      await discardSpecFile(ctx.worktreePath, ctx.specFileName);
+      const discarded = await discardSpecFile(
+        ctx.worktreePath,
+        ctx.specFileName,
+        previous,
+        cleanup,
+      );
+      if (!discarded.ok) return { ok: false, cleanupFailed: discarded.error };
       return { ok: false, feedback: committed.feedback };
     }
   }
