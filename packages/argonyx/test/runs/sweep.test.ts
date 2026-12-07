@@ -1,13 +1,16 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { nodeExec } from "../../src/config/exec.js";
 import type { Marker } from "../../src/providers/types.js";
 import { pruneRuns } from "../../src/runs/sweep.js";
 import { createWorktree, planWorktree, worktreesDir } from "../../src/runs/worktrees.js";
 import { git } from "../support/providers/file-support.js";
 import { makeRig, type Rig } from "./rig.js";
+
+// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
+vi.setConfig({ testTimeout: 60_000 });
 
 /** A run as a crashed process leaves it: a row, an `active_runs` claim, a worktree, a marker. */
 async function leftover(rig: Rig, title: string, markers: Marker[] = ["running"]) {

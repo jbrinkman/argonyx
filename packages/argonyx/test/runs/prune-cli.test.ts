@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { nodeExec } from "../../src/config/exec.js";
 import { appendProjectRecord, writeProjectPaths } from "../../src/config/registry.js";
 import { openStore } from "../../src/db/open.js";
@@ -7,6 +7,9 @@ import { pathsFile } from "../../src/paths.js";
 import { createWorktree, planWorktree } from "../../src/runs/worktrees.js";
 import { makeRepo, run, type Sandbox, sandbox } from "../config/cli-helpers.js";
 import { removeDir } from "../support/providers/file-support.js";
+
+// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
+vi.setConfig({ testTimeout: 60_000 });
 
 const roots: string[] = [];
 afterEach(async () => {

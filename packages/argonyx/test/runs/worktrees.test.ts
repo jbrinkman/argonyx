@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { nodeExec } from "../../src/config/exec.js";
 import {
   createWorktree,
@@ -10,6 +10,9 @@ import {
   worktreesDir,
 } from "../../src/runs/worktrees.js";
 import { git, makeTempDir, removeDir } from "../support/providers/file-support.js";
+
+// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
+vi.setConfig({ testTimeout: 60_000 });
 
 let root: string;
 let repo: string;
