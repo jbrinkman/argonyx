@@ -70,6 +70,20 @@ export function runsRepo(ctx: Ctx) {
     return latest.kind === "paused" ? "paused" : "running";
   }
 
+  function countRunEvents(runId: string, kinds: readonly RunEventKind[]): number {
+    if (kinds.length === 0) return 0;
+    const params: Record<string, string> = { runId };
+    const marks = kinds.map((kind, i) => {
+      params[`k${i}`] = kind;
+      return `:k${i}`;
+    });
+    const row = db.get<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM run_events WHERE run_id = :runId AND kind IN (${marks.join(", ")})`,
+      params,
+    );
+    return row?.n ?? 0;
+  }
+
   function lastRunForIssue(projectId: string, issueRef: string): RunRow | undefined {
     return db.get<RunRow>(
       "SELECT * FROM runs WHERE project_id = :projectId AND issue_ref = :issueRef ORDER BY run_seq DESC LIMIT 1",
@@ -96,6 +110,7 @@ export function runsRepo(ctx: Ctx) {
   return {
     getRun,
     getRunState,
+    countRunEvents,
     lastRunForIssue,
 
     /** Inserts the run, its `started` event, and the `active_runs` row. */
@@ -166,6 +181,29 @@ export function runsRepo(ctx: Ctx) {
           db.run("DELETE FROM active_runs WHERE run_id = :runId", { runId: input.runId });
         }
       });
+    },
+
+    findRunByWorktreePath(projectId: string, worktreePath: string): RunRow | undefined {
+      return db.get<RunRow>(
+        "SELECT * FROM runs WHERE project_id = :projectId AND worktree_path = :worktreePath ORDER BY rowid DESC LIMIT 1",
+        { projectId, worktreePath },
+      );
+    },
+
+    /**
+     * Deletes `active_runs` rows whose run already finished. A `finished` event releases its own
+     * row, so this only repairs a row left behind by a crash; the startup sweep calls it.
+     */
+    releaseStaleActiveRuns(): number {
+      return db.run(
+        `DELETE FROM active_runs WHERE run_id IN (
+           SELECT r.run_id FROM runs r
+           JOIN run_events e ON e.rowid = (
+             SELECT MAX(rowid) FROM run_events WHERE run_id = r.run_id AND kind IN ${STATE_KINDS}
+           )
+           WHERE e.kind = 'finished'
+         )`,
+      ).changes;
     },
 
     findActiveRun(projectId: string, issueRef: string): RunRow | undefined {

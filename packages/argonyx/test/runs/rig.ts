@@ -1,0 +1,289 @@
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { AgentRunResult } from "@argonyx/subagents";
+import { afterEach } from "vitest";
+import { parse as parseYaml } from "yaml";
+import { nodeExec } from "../../src/config/exec.js";
+import { parseProjectSettings } from "../../src/config/project-settings.js";
+import { DEFAULT_USER_SETTINGS, type UserSettings } from "../../src/config/user-settings.js";
+import { FsSource } from "../../src/definitions/sources.js";
+import type { ActionRegistry, EngineAction } from "../../src/engine/registries.js";
+import { LocalCodeHost } from "../../src/providers/local/host.js";
+import type { Marker } from "../../src/providers/types.js";
+import { type ManagerDeps, RunManager } from "../../src/runs/manager.js";
+import { postCommentIntent, setMarkerIntent } from "../../src/runs/projection.js";
+import { RunScheduler } from "../../src/runs/scheduler.js";
+import type { Admission, ProjectRuntime } from "../../src/runs/types.js";
+import { tempStore } from "../db/helpers.js";
+import { agentMd, libraryYaml } from "../definitions/fixtures.js";
+import type { Reply } from "../support/engine/scripted-agents.js";
+import { type Scripted, scriptedAgents } from "../support/engine/scripted-agents.js";
+import { createFileIssueSourceFixture } from "../support/providers/file-fixture.js";
+import { git, makeTempDir, realExec, removeDir } from "../support/providers/file-support.js";
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  while (cleanups.length) await cleanups.pop()?.();
+});
+
+/** `node scripts/setup.mjs <arg>`: appends the arg to the ignored setup.log; `fail` exits 3. */
+const SETUP_SCRIPT = `import { appendFileSync } from "node:fs";
+const arg = process.argv[2] ?? "";
+appendFileSync("setup.log", \`\${arg}\\n\`);
+if (arg.startsWith("fail")) {
+  console.log("setup exploded: " + arg);
+  process.exit(3);
+}
+`;
+
+export const FLOW = `name: flow
+punch_outs:
+  approve: { message: "Approve the work?" }
+steps:
+  - id: work
+    agent: worker
+  - id: finish
+    actions:
+      - set_marker: { marker: done }
+`;
+
+export const PAUSING = `name: flow
+punch_outs:
+  approve: { message: "Approve the work?" }
+steps:
+  - id: work
+    agent: worker
+  - id: gate
+    punch_out: approve
+  - id: after
+    agent: worker
+  - id: finish
+    actions:
+      - set_marker: { marker: done }
+`;
+
+export interface RigOptions {
+  workflow?: string;
+  /** Extra files committed to the project's default branch. */
+  files?: Record<string, string>;
+  settingsYaml?: string;
+  script?: Record<string, Reply[]>;
+  globalCap?: number;
+  perProjectCap?: number;
+  /** Replaces the scripted agent runner. */
+  runAgent?: Scripted["run"];
+  /**
+   * The manager's `modelRuntime` option. Default `null`: scripted agents, and no read of the
+   * machine's Pi configuration. `"default"` leaves the option unset, as production code would.
+   */
+  modelRuntime?: ManagerDeps["modelRuntime"] | "default";
+  userSettings?: Partial<UserSettings>;
+  /** A git config repo path; when `dirty`, an uncommitted file is left in it. */
+  configRepo?: "clean" | "dirty";
+  actions?: Record<string, EngineAction["run"]>;
+}
+
+export async function makeRig(options: RigOptions = {}) {
+  const root = await makeTempDir("argonyx-runs-");
+  cleanups.push(() => removeDir(root));
+  const origin = join(root, "origin.git");
+  const repo = join(root, "repo");
+  await mkdir(repo);
+  await git(root, "init", "--bare", "-b", "main", origin);
+  await git(repo, "init", "-b", "main");
+  const files: Record<string, string> = {
+    ".gitignore": "setup.log\nnode_modules/\n",
+    "README.md": "hello\n",
+    "scripts/setup.mjs": SETUP_SCRIPT,
+    ".argonyx/workflows/flow/workflow.yaml": options.workflow ?? FLOW,
+    ".argonyx/agents/worker/agent.md": agentMd("worker"),
+    ...(options.settingsYaml ? { ".argonyx/settings.yaml": options.settingsYaml } : {}),
+    ...options.files,
+  };
+  for (const [rel, content] of Object.entries(files)) {
+    await mkdir(join(repo, rel, ".."), { recursive: true });
+    await writeFile(join(repo, rel), content);
+  }
+  await git(repo, "add", "-A");
+  await git(repo, "commit", "-m", "init");
+  await git(repo, "remote", "add", "origin", origin);
+  await git(repo, "push", "-u", "origin", "main");
+  const commitSha = await git(repo, "rev-parse", "HEAD");
+
+  const builtIn = join(root, "builtin");
+  await mkdir(builtIn);
+  await writeFile(join(builtIn, "library.yaml"), libraryYaml());
+
+  const configRepo = join(root, "config");
+  if (options.configRepo !== undefined) {
+    await mkdir(configRepo);
+    await git(configRepo, "init", "-b", "main");
+    await writeFile(join(configRepo, "settings.yaml"), "active_profile: default\n");
+    await git(configRepo, "add", "-A");
+    await git(configRepo, "commit", "-m", "init");
+    if (options.configRepo === "dirty") await writeFile(join(configRepo, "scratch.txt"), "x\n");
+  }
+
+  const { store, path: dbPath } = tempStore();
+  store.registerProject({ projectId: "p1", alias: "arg", name: "Argonyx" });
+  const fx = await createFileIssueSourceFixture();
+  cleanups.push(() => fx.teardown());
+  const dir = join(root, "provider");
+  await mkdir(dir);
+
+  const parsed = parseProjectSettings(
+    options.settingsYaml ? parseYaml(options.settingsYaml) : undefined,
+  );
+  const userSettings: UserSettings = {
+    ...DEFAULT_USER_SETTINGS,
+    profiles: { default: { tiers: { mid: "fake/mid-model" } } },
+    ...options.userSettings,
+  };
+  const project: ProjectRuntime = {
+    record: {
+      project_id: "p1",
+      name: "Argonyx",
+      alias: "arg",
+      issue_source: { kind: "file" },
+      code_host: { kind: "local" },
+    },
+    repoPath: repo,
+    defaultBranch: "main",
+    issueSource: fx.source,
+    codeHost: new LocalCodeHost({ repoPath: repo, dir, exec: realExec }),
+    userSettings,
+    projectSettings: { settings: parsed.settings, commitSha },
+    configRepoPath: configRepo,
+  };
+
+  const scripted = scriptedAgents(options.script ?? { worker: [{ ok: { status: "pass" } }] });
+  const scheduler = new RunScheduler({
+    globalCap: options.globalCap ?? 4,
+    perProjectCap: () => options.perProjectCap ?? 4,
+  });
+  const actions: ActionRegistry = {
+    resolve(name): EngineAction | undefined {
+      const custom = options.actions?.[name];
+      if (custom) return { name, run: custom };
+      if (name === "set_marker") {
+        return {
+          name,
+          async run(ctx, _deps, args) {
+            await setMarkerIntent({
+              store,
+              runId: ctx.runId,
+              source: fx.source,
+              issueKey: ctx.input.issueKey.replace(/^arg-/, ""),
+              marker: args.marker as Marker,
+            });
+            return { ok: true };
+          },
+        };
+      }
+      if (name === "post_comment") {
+        return {
+          name,
+          async run(ctx, _deps, args) {
+            if (args.kind === "explode") throw new Error("kaboom token=hunter2hunter2");
+            await postCommentIntent({
+              store,
+              runId: ctx.runId,
+              source: fx.source,
+              issueKey: ctx.input.issueKey.replace(/^arg-/, ""),
+              actionKey: `comment:text:${String(args.kind)}`,
+              body: String(args.text ?? ""),
+            });
+            return { ok: true };
+          },
+        };
+      }
+      return undefined;
+    },
+  };
+  const warnings: string[] = [];
+  /** Every warning and error message the manager logged. */
+  const logged: string[] = [];
+  /** Every info message the manager logged. */
+  const infos: string[] = [];
+  const logger = {
+    debug() {},
+    info: (_o: object, msg?: string) => void infos.push(msg ?? ""),
+    warn: (_o: object, msg?: string) => {
+      warnings.push(msg ?? "");
+      logged.push(msg ?? "");
+    },
+    error: (_o: object, msg?: string) => void logged.push(msg ?? ""),
+  };
+  let n = 0;
+  const manager = new RunManager({
+    store,
+    logger,
+    scheduler,
+    runAgent: (options.runAgent ?? scripted.run) as never,
+    builtIn: new FsSource(builtIn),
+    exec: nodeExec,
+    actions,
+    ...(options.modelRuntime === "default" ? {} : { modelRuntime: options.modelRuntime ?? null }),
+    newId: () => `id-${++n}`,
+  });
+  const settled: Array<{ runId: string; outcome: string }> = [];
+  manager.onSettled((runId, outcome) => void settled.push({ runId, outcome }));
+
+  const key = await fx.human.createIssue({
+    title: "Add export",
+    body: "Please.",
+    markers: ["trigger"],
+  });
+  const admission = async (issueKey = key, extra: Partial<Admission> = {}): Promise<Admission> => {
+    const issue = await fx.source.getIssue(issueKey);
+    if (!issue) throw new Error("no issue");
+    return { issue, workflowName: "flow", routeRule: "default", resolvedBy: "poll", ...extra };
+  };
+  const markers = async (issueKey = key) =>
+    [...((await fx.source.getIssue(issueKey))?.markers ?? [])].sort();
+  const comments = async (issueKey = key) =>
+    (await fx.source.getIssue(issueKey))?.comments.map((c) => c.body) ?? [];
+  const setupLog = async (worktree: string) => {
+    const path = join(worktree, "setup.log");
+    return existsSync(path) ? (await readFile(path, "utf8")).split("\n").filter(Boolean) : [];
+  };
+  return {
+    root,
+    repo,
+    store,
+    fx,
+    key,
+    project,
+    manager,
+    scheduler,
+    scripted,
+    warnings,
+    logged,
+    infos,
+    settled,
+    admission,
+    markers,
+    comments,
+    setupLog,
+    configRepo,
+    dbPath,
+  };
+}
+
+export type Rig = Awaited<ReturnType<typeof makeRig>>;
+
+/** An agent runner that never returns, whatever the signal says. */
+export const ignoresAbort: Scripted["run"] = () => new Promise<AgentRunResult>(() => {});
+
+export async function waitFor(
+  check: () => boolean | Promise<boolean>,
+  what: string,
+): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}

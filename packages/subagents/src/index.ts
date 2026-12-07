@@ -1,3 +1,4 @@
+export { createStandardModelRuntime } from "./model-runtime.js";
 export { runAgent } from "./runner.js";
 export type {
   AgentRunResult,

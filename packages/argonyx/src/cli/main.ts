@@ -6,6 +6,7 @@ import type { ExecFn } from "../providers/registry.js";
 import { registerExport } from "./export.js";
 import { registerInit } from "./init.js";
 import { registerProject } from "./project.js";
+import { registerPrune } from "./prune.js";
 import { registerValidate } from "./validate.js";
 
 export function packageVersion(): string {
@@ -47,6 +48,10 @@ export function buildProgram(
   };
   registerInit(program, shared);
   registerProject(program, {
+    ...shared,
+    ...(options.openStore ? { openStore: options.openStore } : {}),
+  });
+  registerPrune(program, {
     ...shared,
     ...(options.openStore ? { openStore: options.openStore } : {}),
   });

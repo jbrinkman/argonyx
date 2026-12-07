@@ -49,7 +49,15 @@ export interface RunInput {
   title: string;
   body: string;
   comments: string[];
-  previous?: { runId: string; outcome: string; summary?: string };
+  previous?: {
+    runId: string;
+    outcome: string;
+    summary?: string;
+    /** Why the previous run ended (`rejected`, `step_cap_exceeded`, ...). */
+    reason?: string;
+    /** The step the previous run ended at, when it failed or was exhausted there. */
+    originStep?: string;
+  };
 }
 
 export interface RunContext {
