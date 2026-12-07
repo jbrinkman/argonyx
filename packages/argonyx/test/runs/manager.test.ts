@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { makeRig, PAUSING, waitFor } from "./rig.js";
@@ -365,4 +365,34 @@ test("[run-start] a later run of the same issue gets the -r2 branch, a fresh wor
   expect(run?.worktree_path).toBe(join(rig.repo, ".argonyx", "worktrees", `arg-${rig.key}-r2`));
   // The stale `failed` marker from the first run is cleared when the second starts.
   expect(await rig.markers()).toEqual(["done", "trigger"]);
+});
+
+test("[run-end] an exception while a started run is being prepared settles the run failed, frees the issue and the slot, and does not hang", async () => {
+  const rig = await makeRig();
+  // An exclude file that is a directory makes worktree creation throw an unexpected I/O error.
+  const exclude = join(rig.repo, ".git", "info", "exclude");
+  await rm(exclude, { force: true });
+  await mkdir(exclude, { recursive: true });
+  await expect(rig.manager.start(rig.project, await rig.admission())).rejects.toThrow();
+  await rig.manager.whenIdle();
+  const run = rig.store.lastRunForIssue("p1", rig.key);
+  if (!run) throw new Error("no run row");
+  expect(finished(rig, run.run_id)).toMatchObject({ outcome: "failed", reason: "engine_error" });
+  expect(rig.store.findActiveRun("p1", rig.key)).toBeUndefined();
+  expect(rig.scheduler.running()).toBe(0);
+  expect(rig.settled).toEqual([{ runId: run.run_id, outcome: "failed" }]);
+});
+
+test("[run-end] an exception while a resume is being prepared leaves the run paused, releases the slot, and does not hang", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  const worktree = rig.store.getRun(runId)?.worktree_path ?? "";
+  // A file where the agents directory should be makes loading the definitions throw.
+  await rm(join(worktree, ".argonyx", "agents"), { recursive: true, force: true });
+  await writeFile(join(worktree, ".argonyx", "agents"), "not a directory");
+  await expect(rig.manager.resume(rig.project, runId, { kind: "approved" })).rejects.toThrow();
+  await rig.manager.whenIdle();
+  expect(state(rig, runId)).toBe("paused");
+  expect(rig.scheduler.running()).toBe(0);
 });

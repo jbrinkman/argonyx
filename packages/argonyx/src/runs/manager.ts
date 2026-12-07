@@ -236,66 +236,72 @@ export class RunManager {
       release,
     });
 
-    const made = await createWorktree(plan, { exec: this.exec });
-    if (!made.ok) {
-      const detail = `${made.reason}: ${made.detail}`;
-      await this.endFailed(active, "worktree_failed", {
-        body: `The run could not create its worktree (${detail}).`,
-        detail,
-      });
-      return { ok: false, reason: "worktree_failed", detail };
-    }
-
     try {
-      await this.mark(active, "set", "running", 0, true);
-      for (const stale of ["failed", "done", "needs-human"] as const) {
-        await this.mark(active, "clear", stale, 0, true);
+      const made = await createWorktree(plan, { exec: this.exec });
+      if (!made.ok) {
+        const detail = `${made.reason}: ${made.detail}`;
+        await this.endFailed(active, "worktree_failed", {
+          body: `The run could not create its worktree (${detail}).`,
+          detail,
+        });
+        return { ok: false, reason: "worktree_failed", detail };
       }
+
+      try {
+        await this.mark(active, "set", "running", 0, true);
+        for (const stale of ["failed", "done", "needs-human"] as const) {
+          await this.mark(active, "clear", stale, 0, true);
+        }
+      } catch (error) {
+        const detail = errorText(error);
+        await this.endFailed(active, "provider_unavailable", {
+          body: `The run could not update the issue's markers (${detail}).`,
+          detail,
+          discard: true,
+        });
+        return { ok: false, reason: "provider_unavailable", detail };
+      }
+
+      const loaded = await loadRunDefinitions({
+        project,
+        worktreePath: plan.path,
+        builtIn: deps.builtIn,
+        profile: profile.profile,
+        exec: this.exec,
+      });
+      this.recordDefinitions(runId, loaded.set);
+      if (lib.dirty) this.recordDirtyConfig(runId, project, lib.sha);
+      const workflow = loaded.set.workflows.get(admission.workflowName);
+      const errors = [
+        ...loaded.errors,
+        ...(workflow ? [] : [`workflow "${admission.workflowName}" was not found in any layer`]),
+      ];
+      if (errors.length > 0 || !workflow) {
+        await this.endFailed(active, "definitions_invalid", {
+          body: `The run did not start: the definitions are invalid.\n\n${errors.map((e) => `- ${e}`).join("\n")}`,
+          detail: errors.join("\n"),
+        });
+        return { ok: false, reason: "definitions_invalid", detail: errors.join("; ") };
+      }
+
+      const input = buildRunInput(store, project, issue, admission.previousRunId);
+      const background = async (): Promise<void> => {
+        const setup = await this.runSetup(active, plan.baseSha);
+        if (setup !== "ok") return;
+        const prepared = await this.prepare(active, loaded.set, workflow, profile.profile, {
+          baseSha: plan.baseSha,
+          specFileName: `issue-${project.record.alias}-${issue.key}-${slugify(issue.title)}.md`,
+          input,
+        });
+        await this.drive(active, () => executeRun(prepared.deps, prepared.ctx));
+      };
+      void background().catch((error) => this.crashed(active, error));
+      return { ok: true, runId };
     } catch (error) {
-      const detail = errorText(error);
-      await this.endFailed(active, "provider_unavailable", {
-        body: `The run could not update the issue's markers (${detail}).`,
-        detail,
-        discard: true,
-      });
-      return { ok: false, reason: "provider_unavailable", detail };
+      // An unexpected failure after the run is claimed: settle it so the issue and slot are freed.
+      await this.crashed(active, error);
+      throw error;
     }
-
-    const loaded = await loadRunDefinitions({
-      project,
-      worktreePath: plan.path,
-      builtIn: deps.builtIn,
-      profile: profile.profile,
-      exec: this.exec,
-    });
-    this.recordDefinitions(runId, loaded.set);
-    if (lib.dirty) this.recordDirtyConfig(runId, project, lib.sha);
-    const workflow = loaded.set.workflows.get(admission.workflowName);
-    const errors = [
-      ...loaded.errors,
-      ...(workflow ? [] : [`workflow "${admission.workflowName}" was not found in any layer`]),
-    ];
-    if (errors.length > 0 || !workflow) {
-      await this.endFailed(active, "definitions_invalid", {
-        body: `The run did not start: the definitions are invalid.\n\n${errors.map((e) => `- ${e}`).join("\n")}`,
-        detail: errors.join("\n"),
-      });
-      return { ok: false, reason: "definitions_invalid", detail: errors.join("; ") };
-    }
-
-    const input = buildRunInput(store, project, issue, admission.previousRunId);
-    const background = async (): Promise<void> => {
-      const setup = await this.runSetup(active, plan.baseSha);
-      if (setup !== "ok") return;
-      const prepared = await this.prepare(active, loaded.set, workflow, profile.profile, {
-        baseSha: plan.baseSha,
-        specFileName: `issue-${project.record.alias}-${issue.key}-${slugify(issue.title)}.md`,
-        input,
-      });
-      await this.drive(active, () => executeRun(prepared.deps, prepared.ctx));
-    };
-    void background().catch((error) => this.crashed(active, error));
-    return { ok: true, runId };
   }
 
   /** Registers the in-flight run and returns it. `release` frees its scheduler slot once. */
@@ -834,6 +840,12 @@ export class RunManager {
       void background().catch((error) => this.crashed(active, error));
       return { ok: true, runId };
     } catch (error) {
+      // Nothing was started: the run stays paused, so only the ownership and the slot are dropped.
+      const owned = this.active.get(runId);
+      if (owned && !owned.finalized) {
+        owned.finalized = true;
+        this.active.delete(runId);
+      }
       release();
       throw error;
     }
