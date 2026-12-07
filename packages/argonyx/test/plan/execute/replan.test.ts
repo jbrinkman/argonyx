@@ -409,3 +409,35 @@ test("[bounds-and-resume] a planner failure that is not an exhausted budget stil
     reason: expect.stringContaining("unknown_agent:architect"),
   });
 });
+
+test("[bounds-and-resume] a pause after a replan discarded the work does not keep a stale scope baseline", async () => {
+  const { h } = rig({
+    execute: "    on_exhausted: stuck\n",
+    policies: "policies:\n  builder:\n    guards:\n      post: [schema, scope]\n",
+    limits: { max_attempts: lim(1) },
+    script: {
+      // The planner cannot produce a revision, so the replan pauses at `stuck`.
+      architect: [{ ok: THREE }, { invalid: ["not a plan"] }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        FAIL,
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      validator: [PASS],
+    },
+  });
+  // A tracked file was dirty when task `two` started (say, after a step that does not commit).
+  const real = h.deps.snapshot as NonNullable<typeof h.deps.snapshot>;
+  h.deps.snapshot = async (worktreePath) => {
+    const snap = await real(worktreePath);
+    const atStartOfTwo =
+      h.scripted.callsFor("builder").length === 1 && h.scripted.callsFor("architect").length === 1;
+    return atStartOfTwo
+      ? { ...snap, files: { ...snap.files, "a.txt": "dirty-before-the-task" } }
+      : snap;
+  };
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("paused");
+  // The replan discarded every uncommitted change, so a.txt is clean now. The resumed attempt
+  // changes only in-scope files and must not be blamed for the old baseline's a.txt.
+  expect((await resumeRun(h.deps, h.ctx, { kind: "approved" })).state).toBe("success");
+});

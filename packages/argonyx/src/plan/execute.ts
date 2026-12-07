@@ -695,6 +695,9 @@ export const executePlanHandler: StepHandler = async (deps, ctx, rawStep, view) 
         evidence,
         failingTaskId: task.id,
       });
+      // The replan discarded the uncommitted changes (unless it was cancelled first), so every
+      // saved baseline is stale, including the one a pause below would store.
+      if (result.k !== "cancelled") state.snapshots.clear();
       if (result.k === "cancelled") return { kind: "cancelled" };
       if (result.k === "failed") return { kind: "failed", reason: result.reason };
       if (result.k === "planner_exhausted") {
@@ -730,8 +733,6 @@ export const executePlanHandler: StepHandler = async (deps, ctx, rawStep, view) 
       // A revised plan starts every remaining task with fresh counters.
       state.used.clear();
       state.reviews.clear();
-      // The replan discarded the uncommitted changes, so every baseline is stale.
-      state.snapshots.clear();
       again = true;
       break;
     }
