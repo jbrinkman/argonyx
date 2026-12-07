@@ -489,3 +489,29 @@ test("[run-end] a resume that cannot start abandons its tracking: a cancel racin
   expect(rig.scheduler.running()).toBe(0);
   expect(rig.settled.length).toBe(settledBefore);
 });
+
+test("[run-end] when the engine error cannot be recorded, the run is abandoned: no unhandled rejection, no hang, slot freed, no listener told", async () => {
+  const boom = `name: flow
+steps:
+  - id: explode
+    actions:
+      - post_comment: { kind: explode }
+`;
+  const rig = await makeRig({ workflow: boom });
+  const append = rig.store.appendRunEvent.bind(rig.store);
+  const spy = vi.spyOn(rig.store, "appendRunEvent").mockImplementation((input) => {
+    if (input.kind === "finished") throw new Error("disk full");
+    return append(input);
+  });
+  const runId = await started(rig);
+  const idle = await Promise.race([
+    rig.manager.whenIdle().then(() => "idle"),
+    new Promise((resolve) => setTimeout(() => resolve("hung"), 5000)),
+  ]);
+  spy.mockRestore();
+  expect(idle).toBe("idle");
+  expect(rig.scheduler.running()).toBe(0);
+  expect(rig.settled.some((s) => s.runId === runId)).toBe(false);
+  expect(finished(rig, runId)).toBeUndefined();
+  expect(rig.logged.some((m) => m.includes("disk full"))).toBe(true);
+});

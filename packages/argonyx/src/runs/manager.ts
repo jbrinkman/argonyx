@@ -518,7 +518,17 @@ export class RunManager {
   private async crashed(active: ActiveRun, error: unknown): Promise<void> {
     if (active.finalized) return;
     this.deps.logger.error({ run_id: active.runId }, `engine error: ${errorText(error)}`);
-    await this.engineError(active, errorText(error));
+    try {
+      await this.engineError(active, errorText(error));
+    } catch (recordError) {
+      // The terminal event may not be in SQLite, so no outcome is reported: only the in-memory
+      // ownership is dropped. A run left open is closed as interrupted by the next startup sweep.
+      this.deps.logger.error(
+        { run_id: active.runId },
+        `could not record the engine error: ${errorText(recordError)}`,
+      );
+      active.abandon();
+    }
   }
 
   private async engineError(active: ActiveRun, message: string): Promise<void> {
