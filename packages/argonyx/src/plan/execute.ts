@@ -1,6 +1,7 @@
 import type { ResolvedLimit } from "../config/limits.js";
 import type { AgentStep, ExecutePlanStep, PlanStep, Step } from "../definitions/schemas.js";
 import { runAgentOnce } from "../engine/agent-step.js";
+import type { WorktreeSnapshot } from "../engine/guards.js";
 import { lowered } from "../engine/limits.js";
 import type { StepHandler } from "../engine/registries.js";
 import { emit, newRunState, type RunState } from "../engine/run-state.js";
@@ -24,6 +25,8 @@ interface Persisted {
   seq: Record<string, number>;
   used: Record<string, number>;
   reviews: Record<string, number>;
+  /** Payload hash of each started task's scope baseline. */
+  snapshots?: Record<string, string>;
   replans: number;
   revisions: number;
   failing?: string;
@@ -37,6 +40,8 @@ interface ExecState {
   used: Map<string, number>;
   /** Review runs counted against `review.max_iterations` in the current budget. */
   reviews: Map<string, number>;
+  /** The worktree snapshot taken when a task first started, kept across pauses (hash). */
+  snapshots: Map<string, string>;
   replans: number;
   revisions: number;
   failing?: string;
@@ -47,6 +52,7 @@ const fresh = (): ExecState => ({
   seq: new Map(),
   used: new Map(),
   reviews: new Map(),
+  snapshots: new Map(),
   replans: 0,
   revisions: 0,
 });
@@ -57,6 +63,7 @@ function saveState(deps: EngineDeps, view: StepView, s: ExecState): void {
     seq: Object.fromEntries(s.seq),
     used: Object.fromEntries(s.used),
     reviews: Object.fromEntries(s.reviews),
+    snapshots: Object.fromEntries(s.snapshots),
     replans: s.replans,
     revisions: s.revisions,
     ...(s.failing !== undefined ? { failing: s.failing } : {}),
@@ -92,6 +99,7 @@ function loadState(deps: EngineDeps, ctx: RunContext, view: StepView): ExecState
   s.seq = new Map(Object.entries(p.seq));
   s.used = new Map(Object.entries(p.used));
   s.reviews = new Map(Object.entries(p.reviews));
+  s.snapshots = new Map(Object.entries(p.snapshots ?? {}));
   s.revisions = p.revisions;
   s.replans = 0;
   if (p.failing !== undefined) {
@@ -223,8 +231,17 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
       })(call),
   };
   // One baseline for every attempt of the task, so a file an earlier attempt left outside the
-  // scope is reported once and not blamed on the attempt that reverts it.
-  const snapshot = deps.snapshot ? await deps.snapshot(ctx.worktreePath) : undefined;
+  // scope is reported once and not blamed on the attempt that reverts it. It is stored and reused
+  // after a pause: a fresh one would absorb the rejected file and let the checkpoint commit it.
+  let snapshot: WorktreeSnapshot | undefined;
+  const storedSnapshot = state.snapshots.get(task.id);
+  const storedText =
+    storedSnapshot === undefined ? undefined : deps.store.getPayload(storedSnapshot);
+  if (storedText !== undefined) snapshot = JSON.parse(storedText) as WorktreeSnapshot;
+  else if (deps.snapshot) {
+    snapshot = await deps.snapshot(ctx.worktreePath);
+    state.snapshots.set(task.id, deps.store.putPayload(JSON.stringify(snapshot), "task_snapshot"));
+  }
 
   const exhausted = (
     why: "attempts" | "reviews",
@@ -481,6 +498,7 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
         : {}),
     });
     state.completed.set(task.id, flow.resultHash);
+    state.snapshots.delete(task.id);
     state.used.set(task.id, 0);
     state.reviews.set(task.id, 0);
     return { k: "accepted" };
@@ -630,6 +648,8 @@ export const executePlanHandler: StepHandler = async (deps, ctx, rawStep, view) 
       // A revised plan starts every remaining task with fresh counters.
       state.used.clear();
       state.reviews.clear();
+      // The replan discarded the uncommitted changes, so every baseline is stale.
+      state.snapshots.clear();
       again = true;
       break;
     }

@@ -242,3 +242,26 @@ test("[bounds-and-resume] a resume resets the replan counter", async () => {
   // Without the reset the second run would not replan again; with it, it did once more.
   expect(h.scripted.callsFor("architect")).toHaveLength(3);
 });
+
+test("[bounds-and-resume] after a pause the task's scope baseline is kept, so a rejected out-of-scope file is never committed", async () => {
+  const { h, repo } = rig({
+    execute: "    on_exhausted: stuck\n    max_replans: 0\n",
+    policies: "policies:\n  builder:\n    guards:\n      post: [schema, scope]\n",
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: THREE }],
+      // The first attempt writes outside the scope; later attempts leave the file as it is.
+      builder: [
+        writes("outside/a.ts", "feat: add outside"),
+        { ok: { status: "done", summary: "unchanged", commit_message: "feat: keep it" } },
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("paused");
+  expect((await resumeRun(h.deps, h.ctx, { kind: "approved" })).state).toBe("paused");
+  const committed = git(repo.dir, "log", "--name-only", "--format=%s").split("\n");
+  expect(committed).not.toContain("outside/a.ts");
+  expect(committed).not.toContain("feat: keep it");
+  expect(existsSync(join(repo.dir, "outside/a.ts"))).toBe(true);
+});
