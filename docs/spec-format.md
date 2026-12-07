@@ -90,4 +90,4 @@ A line that starts with `Dependencies:` (case-insensitive, leading whitespace al
 | two `Dependencies:` lines | `multiple_lines` |
 | `Dependencies: 88`, `- #88`, or prose | `bad_reference` |
 | `Dependencies: #{key}` | `unresolved_placeholder` |
-| `Depends on Issue #7` with no `Dependencies:` line | not parsed; a `dependency_hint` warning, nothing blocked |
+| `Depends on Issue #7` with no `Dependencies:` line | not parsed and blocks nothing; `legacyDependencyHint` returns the phrase so a caller (spec 14) can raise a `dependency_hint` warning |
