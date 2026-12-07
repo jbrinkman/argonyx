@@ -617,3 +617,55 @@ test("[run-end] resume treats a run owned by another project as unknown and chan
   expect(rig.scheduler.running()).toBe(0);
   expect(await rig.markers()).toEqual(markersBefore);
 });
+
+type MarkerCall = "setMarker" | "clearMarker";
+
+/** Makes the next `setMarker` or `clearMarker` of `marker` throw once, then behave normally. */
+function failOnce(rig: Awaited<ReturnType<typeof makeRig>>, call: MarkerCall, marker: string) {
+  const source = rig.fx.source;
+  const real = source[call].bind(source);
+  let armed = true;
+  source[call] = async (issueKey, m) => {
+    if (armed && m === marker) {
+      armed = false;
+      throw new Error("tracker unavailable");
+    }
+    return real(issueKey, m);
+  };
+}
+
+test("[run-end] an approval whose running marker cannot be set leaves the paused run visible, and a retry resumes it", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  failOnce(rig, "setMarker", "running");
+  expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
+    ok: false,
+    reason: "provider_unavailable",
+  });
+  expect(state(rig, runId)).toBe("paused");
+  expect(await rig.markers()).toEqual(["needs-human", "trigger"]);
+  expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
+    ok: true,
+  });
+  await rig.manager.whenIdle();
+  expect(await rig.markers()).not.toContain("needs-human");
+});
+
+test("[run-end] an approval whose needs-human marker cannot be cleared keeps the paused run visible, and a retry converges", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  failOnce(rig, "clearMarker", "needs-human");
+  expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
+    ok: false,
+    reason: "provider_unavailable",
+  });
+  expect(state(rig, runId)).toBe("paused");
+  expect(await rig.markers()).toContain("needs-human");
+  expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
+    ok: true,
+  });
+  await rig.manager.whenIdle();
+  expect(await rig.markers()).not.toContain("needs-human");
+});

@@ -888,8 +888,11 @@ export class RunManager {
       if (resolution.kind === "approved") {
         const epoch = this.phase(runId);
         try {
-          await this.mark(active, "clear", "needs-human", epoch, true);
+          // `running` goes first: if either write fails the paused run keeps a visible marker
+          // (`needs-human`, or both), and a retry in the same epoch skips the intent that is
+          // already done and performs the other one.
           await this.mark(active, "set", "running", epoch, true);
+          await this.mark(active, "clear", "needs-human", epoch, true);
         } catch (error) {
           return failed({
             ok: false,
