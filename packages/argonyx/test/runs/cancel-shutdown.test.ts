@@ -59,6 +59,27 @@ test("[cancel-shutdown] shutdown closes a run that settles in the grace period a
   expect(rig.store.findActiveRun("p1", rig.key)).toBeUndefined();
 });
 
+test("[cancel-shutdown] shutdown during setup closes the run interrupted with reason shutdown, not cancelled", async () => {
+  const rig = await makeRig({
+    settingsYaml: `setup:
+  - name: slow
+    run: node -e "setTimeout(() => {}, 30000)"
+`,
+  });
+  const runId = await start(rig);
+  await waitFor(
+    () => (rig.store.exportRun(runId)?.steps ?? []).some((s) => s.kind === "setup"),
+    "the setup step",
+  );
+  const run = rig.store.getRun(runId);
+  await rig.manager.shutdown(5000);
+  const end = rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
+  expect(end).toMatchObject({ outcome: "interrupted", reason: "shutdown" });
+  expect(existsSync(run?.worktree_path ?? "")).toBe(false);
+  expect(rig.scheduler.running()).toBe(0);
+  expect(await rig.markers()).toEqual(["trigger"]);
+});
+
 test("[cancel-shutdown] shutdown closes runs that do not settle within the grace period as interrupted with reason shutdown and removes their unpushed worktrees", async () => {
   const rig = await makeRig({ runAgent: ignoresAbort });
   const runId = await start(rig);

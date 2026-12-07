@@ -412,7 +412,22 @@ export class RunManager {
       reason: failed.reason ?? `exit code ${failed.exitCode}`,
     });
     if (failed.reason === "cancelled") {
-      await this.concludeCancelled(active);
+      if (active.shutdown) {
+        // Same translation as the engine path: a shutdown is `interrupted`, never `cancelled`.
+        if (store.getRunState(active.runId) === "running") {
+          store.appendRunEvent({
+            runId: active.runId,
+            kind: "finished",
+            outcome: "interrupted",
+            reason: "shutdown",
+          });
+        }
+        active.releaseSlot();
+        await this.interruptedPath(active);
+        active.finish("interrupted");
+      } else {
+        await this.concludeCancelled(active);
+      }
       return "ended";
     }
     const why =
