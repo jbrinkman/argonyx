@@ -1,18 +1,22 @@
 import type { CheckRegistry, StepHandlerRegistry } from "../engine/registries.js";
+import { executePlanHandler } from "./execute.js";
 import { planHandler } from "./handler.js";
 import { issueBodyGuard, issueStandardCheck } from "./intake.js";
 
 export * from "./catalog.js";
 export * from "./coverage.js";
+export { executePlanHandler } from "./execute.js";
 export { accept, loadPlan, type PlanRoundArgs, planHandler, runPlanRound } from "./handler.js";
 export { issueBodyGuard, issueStandardCheck } from "./intake.js";
+export * from "./order.js";
+export * from "./policies.js";
 export * from "./rules.js";
 export * from "./schemas.js";
 export * from "./spec-file.js";
 
-/** The `plan` handler for the engine. Spec 12 supplies `execute_plan`; pass it as `executePlan`. */
+/** The `plan` and `execute_plan` handlers for the engine. */
 export function planHandlers(
-  executePlan?: ReturnType<StepHandlerRegistry["resolve"]>,
+  executePlan: ReturnType<StepHandlerRegistry["resolve"]> = executePlanHandler,
 ): StepHandlerRegistry {
   return {
     resolve: (kind) =>

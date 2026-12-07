@@ -34,7 +34,7 @@ export type PlanRoundResult =
   | { k: "cancelled" };
 
 /** An isolated engine state for the agent steps one plan step runs. Notices are shared. */
-function innerState(deps: EngineDeps, ctx: RunContext, view: StepView): RunState {
+export function innerState(deps: EngineDeps, ctx: RunContext, view: StepView): RunState {
   const r = newRunState(deps, ctx);
   if (view.notices) r.notices = view.notices;
   const exported = deps.store.exportRun(ctx.runId);
@@ -70,7 +70,7 @@ function wrapUntrusted(name: string, content: string): string {
  * content that looks like `${{ ... }}` is passed verbatim and never expanded. Issue-derived and
  * agent-produced inputs are wrapped as untrusted data so they cannot close a block.
  */
-function withInputs(deps: EngineDeps, inputs: Array<[string, string]>): EngineDeps {
+export function withInputs(deps: EngineDeps, inputs: Array<[string, string]>): EngineDeps {
   const guard: Guard = {
     name: INLINE_INPUTS,
     async evaluate() {
@@ -89,7 +89,7 @@ function withInputs(deps: EngineDeps, inputs: Array<[string, string]>): EngineDe
   };
 }
 
-async function runInner(
+export async function runInner(
   base: EngineDeps,
   ctx: RunContext,
   view: StepView,

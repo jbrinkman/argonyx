@@ -1,0 +1,366 @@
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { executeRun } from "../../../src/engine/interpreter.js";
+import { git } from "../../gates/git-fixture.js";
+import { exported, startedKeys } from "../../support/engine/harness.js";
+import { envelope } from "../fixtures.js";
+import { hook, lim, PASS, planOf, type ReplyFn, rig, TWO, writes } from "./rig.js";
+
+const attemptRows = (h: ReturnType<typeof rig>["h"], task: string) =>
+  exported(h.store, h.runId).steps.filter((s) => s.path.includes(`/${task}/attempt`));
+
+// ---- task-runner ----
+
+test("[task-runner] a task receives its description, criteria, scope, the spec, and each dependency's exact stored artifact", async () => {
+  const doc = "# Design notes\n\nThe exact | artifact text.\n";
+  const { h } = rig({
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts", "feat: add a", { artifact: doc })],
+      validator: [PASS],
+    },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("success");
+  const [build] = h.scripted.callsFor("builder");
+  expect(build?.task).toContain("build: do build");
+  expect(build?.task).toContain("1. build works\n2. build is tested");
+  expect(build?.task).toContain("src/report/**");
+  expect(build?.task).toContain("## spec");
+  expect(build?.task).toContain("# Spec");
+  const [validate] = h.scripted.callsFor("validator");
+  expect(validate?.task).toContain("## upstream:build");
+  expect(validate?.task).toContain(doc);
+});
+
+test("[task-runner] a dependency without an artifact hands over its result summary", async () => {
+  const { h } = rig({
+    script: { architect: [{ ok: TWO }], builder: [writes("src/report/a.ts")], validator: [PASS] },
+  });
+  await executeRun(h.deps, h.ctx);
+  expect(h.scripted.callsFor("validator")[0]?.task).toContain("wrote src/report/a.ts");
+});
+
+test("[task-runner] a failing status or a guard retry produces another attempt with the reasons as feedback until max_attempts", async () => {
+  const { h } = rig({
+    execute: "    on_exhausted: fail\n    max_replans: 0\n",
+    limits: { max_attempts: lim(3) },
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [
+        { ok: { status: "blocked", summary: "the schema is missing" } },
+        { invalid: ["bad shape"] },
+        { ok: { status: "failed", summary: "still broken" } },
+      ],
+      validator: [PASS],
+    },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("failed");
+  const calls = h.scripted.callsFor("builder");
+  expect(calls).toHaveLength(3);
+  expect(calls[0]?.task).not.toContain("## feedback");
+  expect(calls[1]?.task).toContain("## feedback");
+  expect(calls[1]?.task).toContain("the schema is missing");
+  expect(calls[2]?.task).toContain("bad shape");
+});
+
+test("[task-runner] a task whose attempts are exhausted is reported as exhausted with its history", async () => {
+  const { h } = rig({
+    execute: "    max_replans: 0\n",
+    limits: { max_attempts: lim(2) },
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [
+        { ok: { status: "failed", summary: "one" } },
+        { ok: { status: "failed", summary: "two" } },
+      ],
+    },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out).toMatchObject({ state: "failed" });
+  const rows = attemptRows(h, "build");
+  expect(rows.map((r) => r.path.split("/").at(-1))).toEqual(["attempt1", "attempt2"]);
+  expect(
+    rows.every((r) => r.events.some((e) => e.kind === "finished" && e.outcome === "failed")),
+  ).toBe(true);
+  const limit = exported(h.store, h.runId).limit_events.find((e) => e.limit_key === "max_attempts");
+  expect(limit).toMatchObject({ value: "2" });
+});
+
+test("[task-runner] each task runs in a fresh agent session with only its own inputs", async () => {
+  const { h } = rig({
+    script: { architect: [{ ok: TWO }], builder: [writes("src/report/a.ts")], validator: [PASS] },
+  });
+  await executeRun(h.deps, h.ctx);
+  const [build] = h.scripted.callsFor("builder");
+  const [validate] = h.scripted.callsFor("validator");
+  expect(h.scripted.calls.filter((c) => c.name !== "architect")).toHaveLength(2);
+  expect(validate?.task).not.toContain("do build");
+  expect(build?.task).not.toContain("do validate");
+});
+
+test("[task-runner] a task result with status replan triggers a replan with its artifact as evidence and uses no attempt", async () => {
+  const revised = planOf(
+    [
+      { id: "build", description: "same" },
+      { id: "extra", deps: ["build"] },
+      { id: "validate", agent: "validator", deps: ["extra"], scope: ["src/**"] },
+    ],
+    "revised",
+  );
+  const { h } = rig({
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: TWO }, { ok: revised }],
+      builder: [
+        {
+          ok: {
+            status: "replan",
+            summary: "design is wrong",
+            artifact: "The export needs a second module.",
+          },
+        },
+        writes("src/report/a.ts"),
+      ],
+      validator: [PASS],
+    },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("success");
+  const replanCall = h.scripted.callsFor("architect")[1];
+  expect(replanCall?.task).toContain("The export needs a second module.");
+  // max_attempts is 1 and the replan result consumed none, so the task still ran after the replan.
+  expect(h.scripted.callsFor("builder").length).toBeGreaterThanOrEqual(2);
+});
+
+// ---- scope guard and tool policy ----
+
+test("[task-runner] the task's scope reaches the scope guard, and files outside it are retried with feedback", async () => {
+  const { h } = rig({
+    policies: "policies:\n  builder:\n    guards:\n      post: [schema, scope]\n",
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [
+        writes("outside/a.ts"),
+        (spec, call, hooks) => {
+          // The agent reverts the file it was told about, then does the task in scope.
+          rmSync(join(spec.cwd, "outside"), { recursive: true, force: true });
+          return writes("src/report/a.ts")(spec, call, hooks);
+        },
+      ],
+      validator: [PASS],
+    },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("success");
+  expect(h.scripted.callsFor("builder")[1]?.task).toContain("outside/a.ts");
+});
+
+// ---- diagnostic and review ----
+
+test("[diagnostic-and-review] the diagnostic runs only before the final attempt and reaches it as the diagnosis input", async () => {
+  const { h } = rig({
+    execute: "    max_replans: 0\n",
+    policies: "policies:\n  builder:\n    max_attempts: 3\n    diagnostic: { agent: diagnoser }\n",
+    limits: { max_attempts: lim(5) },
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [
+        { ok: { status: "failed", summary: "first" } },
+        { ok: { status: "failed", summary: "second" } },
+        writes("src/report/a.ts"),
+      ],
+      diagnoser: [
+        { ok: { status: "ok", summary: "s", artifact: "Root cause: the writer is not imported." } },
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  expect(h.scripted.callsFor("diagnoser")).toHaveLength(1);
+  const builds = h.scripted.callsFor("builder");
+  expect(builds[0]?.task).not.toContain("## diagnosis");
+  expect(builds[1]?.task).not.toContain("## diagnosis");
+  expect(builds[2]?.task).toContain("## diagnosis");
+  expect(builds[2]?.task).toContain("Root cause: the writer is not imported.");
+  expect(h.scripted.callsFor("diagnoser")[0]?.task).toContain("second");
+});
+
+test("[diagnostic-and-review] a review fail returns the findings to the builder and counts against the review budget, not max_attempts", async () => {
+  const { h } = rig({
+    execute: "    max_replans: 0\n",
+    policies:
+      "policies:\n  builder:\n    max_attempts: 1\n    review: { agent: reviewer, max_iterations: 3 }\n",
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts")],
+      reviewer: [
+        { ok: { status: "fail", summary: "s", artifact: "Handle the empty report." } },
+        { ok: { status: "pass", summary: "good" } },
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const builds = h.scripted.callsFor("builder");
+  expect(builds).toHaveLength(2);
+  expect(builds[1]?.task).toContain("Handle the empty report.");
+  expect(h.scripted.callsFor("reviewer")[0]?.task).toContain("## diff");
+  expect(h.scripted.callsFor("reviewer")[0]?.task).toContain("src/report/a.ts");
+});
+
+test("[diagnostic-and-review] exhausting the review iterations is an exhausted task", async () => {
+  const { h } = rig({
+    execute: "    max_replans: 0\n",
+    policies: "policies:\n  builder:\n    review: { agent: reviewer, max_iterations: 2 }\n",
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts")],
+      reviewer: [{ ok: { status: "fail", summary: "s", artifact: "nope" } }],
+    },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("failed");
+  expect(h.scripted.callsFor("reviewer")).toHaveLength(2);
+  const notices = exported(h.store, h.runId).limit_events.map((e) => e.limit_key);
+  expect(notices).toContain("review_max_iterations");
+});
+
+test("[diagnostic-and-review] a review replan triggers a replan with the findings as evidence", async () => {
+  const revised = planOf(
+    [
+      { id: "build", description: "redone" },
+      { id: "validate", agent: "validator", deps: ["build"], scope: ["src/**"] },
+    ],
+    "revised",
+  );
+  const { h } = rig({
+    policies: "policies:\n  builder:\n    review: { agent: reviewer }\n",
+    script: {
+      architect: [{ ok: TWO }, { ok: revised }],
+      builder: [writes("src/report/a.ts")],
+      reviewer: [
+        { ok: { status: "replan", summary: "s", artifact: "The module boundary is wrong." } },
+        { ok: { status: "pass", summary: "ok" } },
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  expect(h.scripted.callsFor("architect")[1]?.task).toContain("The module boundary is wrong.");
+});
+
+// ---- checkpoints ----
+
+test("[checkpoints] an accepted task with changes creates one commit using the agent's commit_message and records its SHA", async () => {
+  const { h, repo } = rig({
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts", "feat: add the report writer")],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const subjects = git(repo.dir, "log", "--format=%s").trim().split("\n");
+  expect(subjects[0]).toBe("feat: add the report writer");
+  expect(subjects.filter((s) => s === "feat: add the report writer")).toHaveLength(1);
+  const sha = git(repo.dir, "rev-parse", "HEAD").trim();
+  const finished = attemptRows(h, "build")
+    .flatMap((r) => r.events)
+    .find((e) => e.kind === "finished" && e.outcome === "completed");
+  expect(finished?.reason).toBe(`commit ${sha}`);
+});
+
+test("[checkpoints] a task with no changes creates no commit", async () => {
+  const { h, repo } = rig({
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [{ ok: { status: "done", summary: "nothing to do" } }],
+      validator: [PASS],
+    },
+  });
+  const before = git(repo.dir, "rev-list", "--count", "HEAD").trim();
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  // Only the plan step's spec commit was added.
+  expect(Number(git(repo.dir, "rev-list", "--count", "HEAD").trim())).toBe(Number(before) + 1);
+});
+
+test("[checkpoints] a result with changes but no commit_message fails the attempt with feedback to supply one", async () => {
+  const noMessage: ReplyFn = (spec, call, hooks) => {
+    writes("src/report/a.ts")(spec, call, hooks);
+    return { ok: { status: "done", summary: "no message" } };
+  };
+  const { h } = rig({
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [noMessage, writes("src/report/a.ts", "feat: add a")],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  expect(h.scripted.callsFor("builder")[1]?.task).toContain("set commit_message in your result");
+});
+
+test("[checkpoints] a failing hook fails the attempt, its output reaches the next attempt as feedback, and the changes remain; commits never skip hooks", async () => {
+  const { h, repo } = rig({
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [
+        writes("src/report/a.ts"),
+        (spec) => {
+          // The changes from the rejected attempt are still in the worktree.
+          expect(existsSync(join(spec.cwd, "src/report/a.ts"))).toBe(true);
+          return { ok: { status: "done", summary: "fixed", commit_message: "feat: add a" } };
+        },
+      ],
+      validator: [PASS],
+    },
+  });
+  // The hook rejects the first commit that touches the file, then lets later ones through.
+  hook(
+    repo.dir,
+    "pre-commit",
+    `const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { encoding: "utf8" });
+const marker = ".git/hook-ran";
+if (!staged.includes("src/report/a.ts") || fs.existsSync(marker)) process.exit(0);
+fs.writeFileSync(marker, "1");
+console.log("lint: bad style in a.ts");
+process.exit(1);`,
+  );
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  expect(h.scripted.callsFor("builder")[1]?.task).toContain("lint: bad style in a.ts");
+  expect(readFileSync(join(repo.dir, ".git", "hook-ran"), "utf8")).toBe("1");
+  expect(git(repo.dir, "log", "-1", "--format=%s").trim()).toBe("feat: add a");
+});
+
+test("[task-runner] tasks run in dependency order with one step row per attempt under the execute step", async () => {
+  const { h } = rig({
+    script: { architect: [{ ok: TWO }], builder: [writes("src/report/a.ts")], validator: [PASS] },
+  });
+  await executeRun(h.deps, h.ctx);
+  const keys = startedKeys(h.store, h.runId);
+  expect(keys.indexOf("build:build")).toBeLessThan(keys.indexOf("build:validate"));
+  const paths = exported(h.store, h.runId).steps.map((s) => s.path);
+  expect(paths).toContain("1/build/attempt1");
+  expect(paths).toContain("1/validate/attempt1");
+});
+
+test("[task-runner] the step result lists the completed tasks, the replans, and the revisions", async () => {
+  const { h } = rig({
+    script: { architect: [{ ok: TWO }], builder: [writes("src/report/a.ts")], validator: [PASS] },
+  });
+  await executeRun(h.deps, h.ctx);
+  expect(h.store.stepResults(h.runId).has("build")).toBe(true);
+  const hash = h.store.stepResults(h.runId).get("build") as string;
+  expect(JSON.parse(h.store.getPayload(hash) as string)).toEqual({
+    status: "ok",
+    completed: ["build", "validate"],
+    replans: 0,
+    revisions: 0,
+  });
+  void envelope;
+});

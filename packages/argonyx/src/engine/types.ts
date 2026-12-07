@@ -76,7 +76,12 @@ export interface ResumeResolution {
 /** What a registered step handler returns. Expected outcomes are values, never throws. */
 export type StepResult =
   | { kind: "completed"; result: Record<string, unknown>; artifact?: string }
-  | { kind: "failed"; reason: string }
+  | {
+      kind: "failed";
+      reason: string;
+      /** The step the run reports as the origin; the handler's own step when absent. */
+      originStepId?: string;
+    }
   | {
       kind: "punch_out";
       punchOut: string;

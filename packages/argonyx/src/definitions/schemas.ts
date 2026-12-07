@@ -104,7 +104,8 @@ export interface ExecutePlanStep extends StepBase {
   kind: "execute_plan";
   id: string;
   executePlan: string;
-  policies?: string[];
+  /** Per-agent policies that override the workflow's `policies` for the same agent. */
+  policies?: Record<string, Policy>;
   maxReplans?: number;
   onExhausted?: OnExhausted;
 }
@@ -216,9 +217,15 @@ const PlanStepSchema = Type.Object({
     on_exhausted: Str,
   }),
 });
+const PolicySchema = Type.Object({
+  max_attempts: Type.Optional(PositiveInt),
+  guards: Type.Optional(Type.Object({ post: Type.Optional(Type.Array(GuardSchema)) })),
+  review: Type.Optional(Type.Object({ agent: Str, max_iterations: Type.Optional(PositiveInt) })),
+  diagnostic: Type.Optional(Type.Object({ agent: Str })),
+});
 const ExecutePlanStepSchema = Type.Object({
   execute_plan: Str,
-  policies: Type.Optional(StrList),
+  policies: Type.Optional(Type.Record(Type.String(), PolicySchema)),
   max_replans: Type.Optional(Type.Integer({ minimum: 0 })),
   on_exhausted: Type.Optional(Str),
 });
@@ -228,12 +235,6 @@ const LoopStepSchema = Type.Object({
   until: Str,
   on_exhausted: Str,
   steps: Type.Array(Type.Unknown()),
-});
-const PolicySchema = Type.Object({
-  max_attempts: Type.Optional(PositiveInt),
-  guards: Type.Optional(Type.Object({ post: Type.Optional(Type.Array(GuardSchema)) })),
-  review: Type.Optional(Type.Object({ agent: Str, max_iterations: Type.Optional(PositiveInt) })),
-  diagnostic: Type.Optional(Type.Object({ agent: Str })),
 });
 const LimitsSchema = Type.Object({
   max_step_executions: Type.Optional(PositiveInt),
@@ -582,7 +583,13 @@ function parseStep(
         id,
         executePlan: v.execute_plan,
         ...ifPart,
-        ...(v.policies ? { policies: v.policies } : {}),
+        ...(v.policies
+          ? {
+              policies: Object.fromEntries(
+                Object.entries(v.policies).map(([k, p]) => [k, policy(p)]),
+              ),
+            }
+          : {}),
         ...(v.max_replans !== undefined ? { maxReplans: v.max_replans } : {}),
         ...(v.on_exhausted !== undefined ? { onExhausted: v.on_exhausted } : {}),
       };

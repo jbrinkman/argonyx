@@ -1,0 +1,241 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { executeRun, resumeRun } from "../../../src/engine/interpreter.js";
+import { loadPlan } from "../../../src/plan/index.js";
+import { git } from "../../gates/git-fixture.js";
+import { exported } from "../../support/engine/harness.js";
+import { lim, PASS, planOf, rig, writes } from "./rig.js";
+
+const THREE = planOf([
+  { id: "one" },
+  { id: "two", deps: ["one"], description: "second" },
+  { id: "check", agent: "validator", deps: ["two"], scope: ["src/**"] },
+]);
+const REVISED = planOf(
+  [
+    { id: "one" },
+    { id: "two", deps: ["one"], description: "second, done differently" },
+    { id: "check", agent: "validator", deps: ["two"], scope: ["src/**"] },
+  ],
+  "revised plan",
+);
+
+const FAIL = { ok: { status: "failed", summary: "cannot do it" } };
+
+/** `one` succeeds, then `two` leaves a partial file and fails; after the replan `two` succeeds. */
+function replanRig(extra: Parameters<typeof rig>[0] extends infer T ? Partial<T> : never = {}) {
+  return rig({
+    limits: { max_attempts: lim(2) },
+    script: {
+      architect: [{ ok: THREE }, { ok: REVISED }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        writes("src/report/partial.ts", "feat: partial", {
+          status: "failed",
+          summary: "half done",
+        }),
+        writes("src/report/partial.ts", "feat: partial", {
+          status: "failed",
+          summary: "half done",
+        }),
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      validator: [PASS],
+    },
+    ...extra,
+  });
+}
+
+test("[replan] exhausting a task triggers runPlanRound with the evidence passed by reference", async () => {
+  const { h } = replanRig();
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const architect = h.scripted.callsFor("architect");
+  expect(architect).toHaveLength(2);
+  const task = architect[1]?.task ?? "";
+  expect(task).toContain("## previous_spec");
+  expect(task).toContain("## completed_tasks");
+  expect(task).toContain("## evidence");
+  for (const expected of ["two", "attempts_exhausted", "half done", "src/report/partial.ts"]) {
+    expect(task).toContain(expected);
+  }
+  // The stored payload is the same text the architect received.
+  const stored = Object.values(exported(h.store, h.runId).payloads ?? {});
+  expect(stored.some((p) => p.includes('"reason":"attempts_exhausted"'))).toBe(true);
+});
+
+test("[replan] the failed task's uncommitted changes are discarded before the replan and committed work is kept", async () => {
+  const { h, repo } = replanRig();
+  await executeRun(h.deps, h.ctx);
+  const subjects = git(repo.dir, "log", "--format=%s").trim().split("\n");
+  expect(subjects).toContain("feat: add one");
+  expect(subjects).toContain("feat: add two");
+  expect(existsSync(join(repo.dir, "src/report/one.ts"))).toBe(true);
+  // The partial file was never committed and was removed at the replan.
+  expect(existsSync(join(repo.dir, "src/report/partial.ts"))).toBe(false);
+  expect(git(repo.dir, "status", "--porcelain").trim()).toBe("");
+});
+
+test("[replan] an accepted revision is recorded, the spec file is rewritten, and only the remaining tasks run", async () => {
+  const { h, repo } = replanRig();
+  await executeRun(h.deps, h.ctx);
+  const revisions = exported(h.store, h.runId).plan_revisions;
+  expect(revisions.map((r) => r.revision)).toEqual([1, 2]);
+  expect(
+    loadPlan(
+      h.store,
+      h.runId,
+      exported(h.store, h.runId).steps.find((s) => s.step_key === "plan")?.step_id as string,
+    )?.revision,
+  ).toBe(2);
+  const spec = readFileSync(join(repo.dir, ".argonyx", "spec", h.ctx.specFileName), "utf8");
+  expect(spec).toContain("revised plan");
+  // `one` completed before the replan and is not run again: one build for it, two failed attempts
+  // and one success for `two`.
+  expect(h.scripted.callsFor("builder")).toHaveLength(4);
+  const result = JSON.parse(
+    h.store.getPayload(h.store.stepResults(h.runId).get("build") as string) as string,
+  );
+  expect(result).toEqual({
+    status: "ok",
+    completed: ["one", "two", "check"],
+    replans: 1,
+    revisions: 1,
+  });
+});
+
+test("[replan] a revision that alters a completed task or equals the previous plan is rejected by the rules and returned to the planner", async () => {
+  const altered = planOf(
+    [
+      { id: "one", description: "changed after completion" },
+      { id: "two", deps: ["one"], description: "second, again" },
+      { id: "check", agent: "validator", deps: ["two"], scope: ["src/**"] },
+    ],
+    "altered",
+  );
+  const { h } = replanRig({
+    script: {
+      architect: [{ ok: THREE }, { ok: altered }, { ok: THREE }, { ok: REVISED }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        FAIL,
+        FAIL,
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const architect = h.scripted.callsFor("architect");
+  expect(architect).toHaveLength(4);
+  expect(architect[2]?.task).toContain(
+    "completed_tasks_preserved: completed task one changed its description",
+  );
+  expect(architect[3]?.task).toContain("replan_not_noop");
+});
+
+// ---- bounds ----
+
+const ALWAYS_FAIL = {
+  limits: { max_attempts: lim(1) },
+  script: {
+    architect: [
+      { ok: THREE },
+      { ok: REVISED },
+      {
+        ok: planOf(
+          [
+            { id: "one" },
+            { id: "two", deps: ["one"], description: "a third try" },
+            { id: "check", agent: "validator", deps: ["two"], scope: ["src/**"] },
+          ],
+          "third",
+        ),
+      },
+    ],
+    builder: [writes("src/report/one.ts", "feat: add one"), FAIL],
+    validator: [PASS],
+  },
+};
+
+test("[bounds-and-resume] reaching max_replans applies on_exhausted; fail ends the run with the failing task as origin and every exhausted budget emits a notice", async () => {
+  const { h } = rig({ ...ALWAYS_FAIL, execute: "    on_exhausted: fail\n    max_replans: 2\n" });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out).toMatchObject({ state: "failed", reason: "replans_exhausted:two" });
+  const rows = exported(h.store, h.runId).steps;
+  const origin = rows.find((s) => s.step_id === (out as { originStepId?: string }).originStepId);
+  expect(origin?.path).toMatch(/\/two\/attempt\d+$/);
+  const events = exported(h.store, h.runId).limit_events;
+  expect(events.filter((e) => e.limit_key === "max_attempts")).toHaveLength(3);
+  const replans = events.find((e) => e.limit_key === "max_replans");
+  expect(replans).toMatchObject({ value: "2" });
+  expect(replans?.locator).toBeTruthy();
+  expect(replans?.source).toBeTruthy();
+  expect((out as { notices?: string[] }).notices?.join("\n")).toContain("max_replans");
+  expect(h.scripted.callsFor("architect")).toHaveLength(3);
+});
+
+test("[bounds-and-resume] the step's max_replans lowers the limit", async () => {
+  const { h } = rig({ ...ALWAYS_FAIL, execute: "    max_replans: 1\n" });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("failed");
+  expect(h.scripted.callsFor("architect")).toHaveLength(2);
+  const limit = exported(h.store, h.runId).limit_events.find((e) => e.limit_key === "max_replans");
+  expect(limit).toMatchObject({ value: "1", source: "step" });
+  expect(limit?.locator).toContain("steps.build.max_replans");
+});
+
+test("[bounds-and-resume] a punch-out resume gives the failing task a fresh attempt budget and resets the replan counter, and counters survive the pause", async () => {
+  const { h } = rig({
+    execute: "    on_exhausted: stuck\n    max_replans: 0\n",
+    limits: { max_attempts: lim(2) },
+    script: {
+      architect: [{ ok: THREE }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        FAIL,
+        FAIL,
+        FAIL,
+        FAIL,
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      validator: [PASS],
+    },
+  });
+  const first = await executeRun(h.deps, h.ctx);
+  expect(first).toMatchObject({ state: "paused", punchOut: "stuck" });
+  expect(h.scripted.callsFor("builder")).toHaveLength(3);
+
+  // Approval grants one fresh budget of exactly max_attempts (2), numbered after the old attempts.
+  const second = await resumeRun(h.deps, h.ctx, { kind: "approved", actor: "ana" });
+  expect(second).toMatchObject({ state: "paused", punchOut: "stuck" });
+  expect(h.scripted.callsFor("builder")).toHaveLength(5);
+  const grants = exported(h.store, h.runId).events.filter((e) => e.kind === "budget_granted");
+  expect(grants).toHaveLength(1);
+  const paths = exported(h.store, h.runId).steps.map((s) => s.path);
+  expect(paths).toContain("1/two/attempt3");
+  expect(paths).toContain("1/two/attempt4");
+  expect(paths).not.toContain("1/one/attempt2");
+
+  const third = await resumeRun(h.deps, h.ctx, { kind: "approved", actor: "ana" });
+  expect(third.state).toBe("success");
+  expect(exported(h.store, h.runId).steps.map((s) => s.path)).toContain("1/two/attempt5");
+  // `one` was completed before the first pause and never ran again.
+  expect(h.scripted.callsFor("builder").filter((c) => c.task.includes("one: do one"))).toHaveLength(
+    1,
+  );
+});
+
+test("[bounds-and-resume] a resume resets the replan counter", async () => {
+  const { h } = rig({
+    ...ALWAYS_FAIL,
+    execute: "    on_exhausted: stuck\n    max_replans: 1\n",
+  });
+  const first = await executeRun(h.deps, h.ctx);
+  expect(first.state).toBe("paused");
+  expect(h.scripted.callsFor("architect")).toHaveLength(2);
+  const second = await resumeRun(h.deps, h.ctx, { kind: "approved" });
+  expect(second.state).toBe("paused");
+  // Without the reset the second run would not replan again; with it, it did once more.
+  expect(h.scripted.callsFor("architect")).toHaveLength(3);
+});

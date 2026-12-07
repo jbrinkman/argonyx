@@ -8,6 +8,7 @@ import {
   ArchitectEnvelopeSchema,
   type Plan,
   PlanSchema,
+  type PlanTask,
   schemaErrors,
 } from "./schemas.js";
 
@@ -314,6 +315,56 @@ export function followUpsRule(plan: Plan, limit: number): Finding[] {
     seen.add(f.key);
   });
   return findings;
+}
+
+/** JSON with object keys sorted, so two equal values compare equal however they were written. */
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stable(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const TASK_FIELDS = [
+  "id",
+  "agent",
+  "description",
+  "dependencies",
+  "acceptance_criteria",
+  "scope",
+] as const;
+
+/** Replan rule: every completed task appears in the revision, unchanged in every field. */
+export function completedTasksPreservedRule(plan: Plan, completed: readonly PlanTask[]): Finding[] {
+  const findings: Finding[] = [];
+  for (const done of completed) {
+    const now = plan.tasks.find((t) => t.id === done.id);
+    if (!now) {
+      findings.push(
+        `completed_tasks_preserved: completed task ${done.id} is missing from the revision`,
+      );
+      continue;
+    }
+    for (const field of TASK_FIELDS) {
+      if (stable(now[field]) !== stable(done[field])) {
+        findings.push(
+          `completed_tasks_preserved: completed task ${done.id} changed its ${field}; a completed task must stay exactly as it was`,
+        );
+      }
+    }
+  }
+  return findings;
+}
+
+/** Replan rule: the revision's tasks must differ from the previous plan's. */
+export function replanNotNoopRule(plan: Plan, previous: Plan): Finding[] {
+  return stable(plan.tasks) === stable(previous.tasks)
+    ? ["replan_not_noop: the revision has the same tasks as the previous plan; change what failed"]
+    : [];
 }
 
 /** Runs every plan rule and returns all findings together. */

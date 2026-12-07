@@ -1,7 +1,7 @@
 import { type Condition, parseCondition } from "./conditions.js";
 import { CHECK_STATUS_VALUES, KNOWN_GUARD_PREFIXES } from "./known-names.js";
 import type { AgentDef, DefinitionSet, LoadReport, WorkflowDef } from "./resolve.js";
-import type { GuardRef, Issue, Step } from "./schemas.js";
+import type { GuardRef, Issue, Policy, Step } from "./schemas.js";
 
 export interface ValidationContext {
   knownTools: Set<string>;
@@ -269,6 +269,15 @@ function checkCondition(text: string, locator: string, w: Walk, markStatus: bool
   if (markStatus) w.needsStatus.set(agent.name, `its result is used in the until of "${locator}"`);
 }
 
+function checkPolicy(name: string, policy: Policy, at: string, w: Walk): void {
+  checkGuards(policy.guards?.post, `${at}.guards.post`, w);
+  if (policy.review) {
+    checkAgent(policy.review.agent, `${at}.review.agent`, w);
+    w.needsStatus.set(policy.review.agent, `it is the review agent of policy "${name}"`);
+  }
+  if (policy.diagnostic) checkAgent(policy.diagnostic.agent, `${at}.diagnostic.agent`, w);
+}
+
 function walkSteps(steps: Step[], base: string, w: Walk): void {
   steps.forEach((step, index) => {
     const at = `${w.workflow.provenance.locator}#${base}[${index}]`;
@@ -327,6 +336,8 @@ function walkSteps(steps: Step[], base: string, w: Walk): void {
           );
         }
         checkOutcomeTarget(step.onExhausted, `${at}.on_exhausted`, w);
+        for (const [name, p] of Object.entries(step.policies ?? {}))
+          checkPolicy(name, p, `${at}.policies.${name}`, w);
         break;
       }
       case "loop": {
@@ -394,13 +405,7 @@ function validateWorkflow(
       out.error("unknown_action", `unknown action "${action.name}"`, `${base}#on_failure.actions`);
   }
   for (const [name, policy] of Object.entries(workflow.policies ?? {})) {
-    const at = `${base}#policies.${name}`;
-    checkGuards(policy.guards?.post, `${at}.guards.post`, w);
-    if (policy.review) {
-      checkAgent(policy.review.agent, `${at}.review.agent`, w);
-      w.needsStatus.set(policy.review.agent, `it is the review agent of policy "${name}"`);
-    }
-    if (policy.diagnostic) checkAgent(policy.diagnostic.agent, `${at}.diagnostic.agent`, w);
+    checkPolicy(name, policy, `${base}#policies.${name}`, w);
   }
   for (const [name, why] of w.needsStatus) {
     const agent = set.agents.get(name);

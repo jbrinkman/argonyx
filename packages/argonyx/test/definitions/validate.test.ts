@@ -232,6 +232,28 @@ describe("rule 4: result schemas", () => {
       result.errors.filter((e) => e.code === "missing_status_enum").length,
     ).toBeGreaterThanOrEqual(2);
   });
+  it("checks the agents named by an execute_plan step's policies", async () => {
+    const result = await validate({
+      agents: { planner: agentMd("planner"), nostatus: noStatus },
+      workflows: {
+        w: lines(
+          "name: w",
+          "steps:",
+          "  - id: p",
+          "    plan: { planner: planner, max_rounds: 1, on_exhausted: fail }",
+          "  - id: e",
+          "    execute_plan: p",
+          "    policies:",
+          "      builder:",
+          "        review: { agent: nostatus }",
+          "        diagnostic: { agent: missing }",
+        ),
+      },
+    });
+    expect(result.errors.map((e) => e.code)).toEqual(
+      expect.arrayContaining(["missing_status_enum", "unknown_agent"]),
+    );
+  });
   it("does not require status for an agent whose result is only used by an if", async () => {
     const result = await validate({
       agents: { nostatus: noStatus, a: agentMd("a") },

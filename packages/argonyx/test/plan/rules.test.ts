@@ -1,6 +1,11 @@
 import { expect, test } from "vitest";
 import { extractRequirements } from "../../src/plan/coverage.js";
-import { type PlanRuleContext, runPlanRules } from "../../src/plan/rules.js";
+import {
+  completedTasksPreservedRule,
+  type PlanRuleContext,
+  replanNotNoopRule,
+  runPlanRules,
+} from "../../src/plan/rules.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { CATALOG, COVERAGE, envelope, plan, SPEC } from "./fixtures.js";
 
@@ -276,4 +281,45 @@ test("[plan-rules] task_fields: a bracket class is sampled with a character it c
   // A negated class never samples a character it excludes.
   expect(scoped("src/[^a]/**", ["src/a/**"])).toBe(false);
   expect(scoped("src/[^a]/**", ["src/b/**"])).toBe(true);
+});
+
+const base = plan();
+const task = (id: string) => base.tasks.find((x) => x.id === id) as (typeof base.tasks)[number];
+
+test("[replan] completed_tasks_preserved passes when every completed task is identical in the revision", () => {
+  const revised = plan({ tasks: [task("build"), { ...task("validate"), description: "new" }] });
+  expect(completedTasksPreservedRule(revised, [task("build")])).toEqual([]);
+});
+
+test("[replan] completed_tasks_preserved rejects a revision that drops a completed task", () => {
+  const revised = plan({ tasks: [task("validate")] });
+  expect(completedTasksPreservedRule(revised, [task("build")])).toEqual([
+    expect.stringContaining("completed_tasks_preserved: completed task build"),
+  ]);
+});
+
+test.each([
+  ["agent", { agent: "validator" }],
+  ["description", { description: "something else" }],
+  ["dependencies", { dependencies: ["validate"] }],
+  ["acceptance_criteria", { acceptance_criteria: ["other"] }],
+  ["scope", { scope: ["docs/**"] }],
+])("[replan] completed_tasks_preserved rejects a changed %s", (field, change) => {
+  const revised = plan({ tasks: [{ ...task("build"), ...change }, task("validate")] });
+  const findings = completedTasksPreservedRule(revised, [task("build")]);
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toContain(field);
+});
+
+test("[replan] replan_not_noop rejects a revision whose tasks equal the previous plan's, however keys are ordered", () => {
+  const reordered = {
+    ...base,
+    tasks: base.tasks.map((x) => Object.fromEntries(Object.entries(x).reverse())),
+  } as typeof base;
+  expect(replanNotNoopRule(reordered, base)).toEqual([expect.stringContaining("replan_not_noop")]);
+});
+
+test("[replan] replan_not_noop accepts a revision that differs", () => {
+  const revised = plan({ tasks: [task("build"), { ...task("validate"), description: "new" }] });
+  expect(replanNotNoopRule(revised, base)).toEqual([]);
 });
