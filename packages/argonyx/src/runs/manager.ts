@@ -175,6 +175,21 @@ export class RunManager {
     return detail;
   }
 
+  /**
+   * The database frees an issue's claim when a run records `finished`, before that run has cleared
+   * its tracker markers. A new run for the same issue waits for that cleanup, so the old run's
+   * late `clear running` cannot remove the new run's marker. Other issues are not delayed.
+   */
+  private async afterTerminalCleanup(projectId: string, issueRef: string): Promise<void> {
+    for (const a of [...this.active.values()]) {
+      if (a.project.record.project_id !== projectId || a.issueRef !== issueRef) continue;
+      const state = this.store.getRunState(a.runId);
+      // A running or paused run still holds the claim: the claim check refuses the new run.
+      if (state === "running" || state === "paused") continue;
+      await a.done;
+    }
+  }
+
   private async startHeld(
     project: ProjectRuntime,
     admission: Admission,
@@ -183,6 +198,7 @@ export class RunManager {
     const { store, deps } = this;
     const projectId = project.record.project_id;
     const { issue } = admission;
+    await this.afterTerminalCleanup(projectId, issue.key);
     if (store.findActiveRun(projectId, issue.key)) {
       return { ok: false, reason: "active_run_exists" };
     }

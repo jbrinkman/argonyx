@@ -567,3 +567,38 @@ test("[run-end] a run that shutdown closed while its model runtime was pending n
   expect(state(rig, runId)).toBe("interrupted");
   expect(rig.store.exportRun(runId)?.events.length).toBe(eventsAtClose);
 });
+
+test("[run-end] a new run for an issue waits for the previous run's terminal cleanup, and other issues do not", async () => {
+  const rig = await makeRig({ script: { worker: [OK, HANG.worker[0] as never] } });
+  let open: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  const source = rig.fx.source;
+  const clear = source.clearMarker.bind(source);
+  // A's cleanup is slow: clearing `running` on the first issue waits for the gate.
+  source.clearMarker = async (issueKey, marker) => {
+    if (issueKey === rig.key && marker === "running") await gate;
+    return clear(issueKey, marker);
+  };
+  const first = await started(rig);
+  await waitFor(async () => finished(rig, first) !== undefined, "the first run's finished event");
+  const pending = <T>(p: Promise<T>) =>
+    Promise.race([p, new Promise((resolve) => setTimeout(() => resolve("pending"), 300))]);
+
+  const again = rig.manager.start(rig.project, await rig.admission());
+  expect(await pending(again)).toBe("pending");
+
+  const otherKey = await rig.fx.human.createIssue({
+    title: "Other",
+    body: "b",
+    markers: ["trigger"],
+  });
+  const other = await pending(rig.manager.start(rig.project, await rig.admission(otherKey)));
+  expect(other).toMatchObject({ ok: true });
+
+  open();
+  expect(await again).toMatchObject({ ok: true });
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(await rig.markers()).toContain("running");
+});
