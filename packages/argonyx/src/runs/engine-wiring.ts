@@ -53,8 +53,9 @@ export async function loadRunDefinitions(input: {
 }): Promise<LoadedDefinitions> {
   const { project, worktreePath } = input;
   const projectDir = join(worktreePath, ".argonyx");
+  const libraryMissing = input.librarySha !== undefined && !existsSync(project.configRepoPath);
   const user =
-    input.librarySha !== undefined && existsSync(project.configRepoPath)
+    input.librarySha !== undefined && !libraryMissing
       ? new GitRefSource({ repoPath: project.configRepoPath, ref: input.librarySha })
       : undefined;
   const { set, report } = await loadDefinitions({
@@ -75,7 +76,15 @@ export async function loadRunDefinitions(input: {
     },
     report,
   );
-  return { set, errors: result.errors.map(format), warnings: result.warnings.map(format) };
+  const errors = result.errors.map(format);
+  if (libraryMissing) {
+    // The run recorded a user layer. Running without it would silently swap in lower-layer
+    // definitions that the audit trail does not show, so the load fails instead.
+    errors.unshift(
+      `the user library recorded at commit ${input.librarySha} cannot be loaded: ${project.configRepoPath} does not exist`,
+    );
+  }
+  return { set, errors, warnings: result.warnings.map(format) };
 }
 
 /** The user library's commit and whether its config repo has uncommitted changes. */

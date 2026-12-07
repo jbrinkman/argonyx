@@ -669,3 +669,29 @@ test("[run-end] an approval whose needs-human marker cannot be cleared keeps the
   await rig.manager.whenIdle();
   expect(await rig.markers()).not.toContain("needs-human");
 });
+
+test("[run-end] a resume fails with definitions_invalid when the recorded user library can no longer be loaded", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] }, configRepo: "clean" });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  const recorded = rig.store.getRun(runId)?.library_commit_sha ?? "";
+  expect(recorded).not.toBe("");
+  await rm(rig.configRepo, { recursive: true, force: true });
+  const markersBefore = await rig.markers();
+  const result = await rig.manager.resume(rig.project, runId, { kind: "approved" });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  expect(result.ok ? "" : (result.detail ?? "")).toContain(recorded);
+  expect(state(rig, runId)).toBe("paused");
+  expect(rig.scheduler.running()).toBe(0);
+  expect(await rig.markers()).toEqual(markersBefore);
+});
+
+test("[run-end] a run that started without a user library resumes without one", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  expect(rig.store.getRun(runId)?.library_commit_sha ?? null).toBeNull();
+  expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
+    ok: true,
+  });
+});
