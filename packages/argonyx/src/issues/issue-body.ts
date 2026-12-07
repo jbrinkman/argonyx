@@ -216,8 +216,11 @@ export function validateIssueBody(
           item.line,
         );
       }
-      // The list marker's own number is not a quantified bound.
-      const content = [item.text, ...item.block.slice(1)].join("\n");
+      // Neither the list marker's number nor a digit in the Verify line is a quantified bound.
+      const content = [
+        item.text,
+        ...item.block.slice(1).filter((l) => !/^[ \t]+verify:/i.test(l)),
+      ].join("\n");
       const vague = vagueTerm(content);
       if (vague !== undefined && !/\d/.test(content)) {
         add(

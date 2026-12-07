@@ -159,3 +159,16 @@ test("[issue-body] rule 2: In Scope and Out of Scope under Context instead of Sc
   const moved = GOOD_ISSUE.replace("## Scope\n\n", "## Scope\n\nSee below.\n\n## Context 2\n\n");
   expect(codes(moved)).toEqual(["section_order", "section_order"]);
 });
+
+test("[issue-body] rule 6: a digit in the Verify line is not a quantified bound for the criterion", () => {
+  const vague = GOOD_ISSUE.replace(
+    "The file has one row per record and a header row\n   Verify: open the file and count rows",
+    "The export works properly\n   Verify: run test 2",
+  );
+  expect(codes(vague)).toEqual(["vague_term"]);
+  const bounded = GOOD_ISSUE.replace(
+    "The file has one row per record and a header row",
+    "The export is fast, under 2 seconds",
+  );
+  expect(codes(bounded)).toEqual([]);
+});
