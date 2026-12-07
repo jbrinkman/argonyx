@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { nodeExec } from "../../src/config/exec.js";
@@ -184,3 +185,26 @@ test("[gate-runner] shell: cmd runs a script with a quoted path on Windows and f
     expect(r).toMatchObject({ passed: false, reason: "spawn_failed" });
   }
 });
+
+test("[gate-runner] a descendant that ignores SIGTERM is killed when the gate times out", async () => {
+  const { run } = setup();
+  const pidFile = join(tmpdir(), `argonyx-stubborn-${process.pid}-${Date.now()}.pid`);
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const [r] = await run([
+    { name: "stubborn", run: node("stubborn", `"${pidFile}"`), timeout_seconds: 1 },
+  ]);
+  expect(r).toMatchObject({ passed: false, timedOut: true });
+  const pid = Number(readFileSync(pidFile, "utf8"));
+  const deadline = Date.now() + 3000;
+  while (alive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+  const survived = alive(pid);
+  if (survived) process.kill(pid, "SIGKILL");
+  expect(survived).toBe(false);
+}, 20_000);

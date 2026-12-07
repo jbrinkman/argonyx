@@ -104,11 +104,17 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
     child.stdin?.on("error", () => {});
     child.stdin?.end(spec.input);
     let done = false;
+    let drained = false;
     let drain: NodeJS.Timeout | undefined;
     let exitCode: number | null = null;
     const finish = (spawnError?: string) => {
       if (done) return;
       done = true;
+      // Once the gate is being finalized nothing may outlive it, so a pending SIGKILL escalation
+      // must not be dropped: descendants that ignored SIGTERM get SIGKILL now.
+      if ((timedOut || aborted || drained) && child.pid !== undefined) {
+        killTree(child.pid, "SIGKILL");
+      }
       clearTimeout(timer);
       if (drain) clearTimeout(drain);
       if (escalate) clearTimeout(escalate);
@@ -129,7 +135,7 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
       exitCode = code;
       drain = setTimeout(() => {
         // Output still open after the drain window belongs to a leftover process: stop it.
-        if (child.pid !== undefined) killTree(child.pid, "SIGTERM");
+        drained = true;
         child.stdout?.destroy();
         child.stderr?.destroy();
         finish();

@@ -38,6 +38,17 @@ switch (mode) {
     }).unref();
     console.log("started");
     break;
+  case "stubborn": {
+    // A descendant in the gate's own process group that ignores SIGTERM, then the gate hangs.
+    const child = spawn(
+      process.execPath,
+      ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"],
+      { stdio: "inherit" },
+    );
+    writeFileSync(arg, String(child.pid));
+    setInterval(() => {}, 1000);
+    break;
+  }
   case "append":
     writeFileSync(arg, "x\n", { flag: "a" });
     break;
