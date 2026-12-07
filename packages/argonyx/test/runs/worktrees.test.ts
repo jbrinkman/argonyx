@@ -68,6 +68,23 @@ test("[worktrees] creates the worktree at the specified path on the specified br
   expect(upstream.code).not.toBe(0);
 });
 
+test("[worktrees] the base is the freshly fetched default branch even when the fetch refspec is restricted", async () => {
+  // A single-branch clone of another branch: a bare `fetch origin main` would only set FETCH_HEAD.
+  await git(repo, "config", "remote.origin.fetch", "+refs/heads/other:refs/remotes/origin/other");
+  const other = join(root, "other");
+  await git(root, "clone", origin, other);
+  await writeFile(join(other, "newer.txt"), "n\n");
+  await git(other, "add", "-A");
+  await git(other, "commit", "-m", "newer");
+  await git(other, "push", "origin", "main");
+  const newest = await git(other, "rev-parse", "HEAD");
+
+  const plan = await planWorktree({ ...base(), defaultBranch: "main", exec: nodeExec });
+  expect(plan.baseRef).toBe("origin/main");
+  expect(plan.baseSha).toBe(newest);
+  expect(plan.warnings).toEqual([]);
+});
+
 test("[worktrees] the worktree starts at the planned base SHA even when the base ref moves before it is created", async () => {
   const planned = await planWorktree({ ...base(), defaultBranch: "main", exec: nodeExec });
   // The remote default branch advances between planning and creation.

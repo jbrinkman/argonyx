@@ -65,7 +65,12 @@ export async function planWorktree(input: PlanWorktreeInput): Promise<WorktreePl
   const remote = `origin/${defaultBranch}`;
   let baseRef = defaultBranch;
   if (await hasOrigin(exec, repoPath)) {
-    const fetched = await git(exec, repoPath, ["fetch", "origin", defaultBranch]);
+    // An explicit refspec updates the tracking ref whatever `remote.origin.fetch` is set to.
+    const fetched = await git(exec, repoPath, [
+      "fetch",
+      "origin",
+      `+refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`,
+    ]);
     if (fetched.code === 0) baseRef = remote;
     else {
       warnings.push(
