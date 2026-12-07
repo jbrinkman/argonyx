@@ -121,7 +121,8 @@ export type CreateWorktreeResult =
   | { ok: false; reason: "path_exists" | "branch_exists" | "git_failed"; detail: string };
 
 /**
- * `git worktree add --no-track -b <branch> <path> <baseRef>`. Refuses when the path or branch
+ * `git worktree add --no-track -b <branch> <path> <baseSha>`: the commit the plan recorded, so a base ref that moves in between
+ * cannot change what the run starts from. Refuses when the path or branch
  * already exists, unless `reclaim` says it belongs to a finished run (then it is removed first).
  */
 export async function createWorktree(
@@ -153,7 +154,7 @@ export async function createWorktree(
     "-b",
     plan.branch,
     plan.path,
-    plan.baseRef,
+    plan.baseSha,
   ]);
   if (added.code !== 0) {
     return { ok: false, reason: "git_failed", detail: added.stderr.trim() };

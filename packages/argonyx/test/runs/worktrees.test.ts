@@ -68,6 +68,25 @@ test("[worktrees] creates the worktree at the specified path on the specified br
   expect(upstream.code).not.toBe(0);
 });
 
+test("[worktrees] the worktree starts at the planned base SHA even when the base ref moves before it is created", async () => {
+  const planned = await planWorktree({ ...base(), defaultBranch: "main", exec: nodeExec });
+  // The remote default branch advances between planning and creation.
+  const other = join(root, "other");
+  await git(root, "clone", origin, other);
+  await writeFile(join(other, "later.txt"), "l\n");
+  await git(other, "add", "-A");
+  await git(other, "commit", "-m", "later");
+  await git(other, "push", "origin", "main");
+  await git(repo, "fetch", "origin");
+  const moved = await git(repo, "rev-parse", planned.baseRef);
+  expect(moved).not.toBe(planned.baseSha);
+
+  const created = await createWorktree(planned, { exec: nodeExec });
+  if (!created.ok) throw new Error(created.reason);
+  expect(await git(planned.path, "rev-parse", "HEAD")).toBe(planned.baseSha);
+  expect(existsSync(join(planned.path, "later.txt"))).toBe(false);
+});
+
 test("[worktrees] a rerun gets the -r<seq> branch suffix and a fresh worktree", async () => {
   const first = await make(1);
   const second = await make(2);
