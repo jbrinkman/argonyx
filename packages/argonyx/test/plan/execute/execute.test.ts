@@ -134,8 +134,20 @@ test("[task-runner] a task result with status replan triggers a replan with its 
   expect(out.state).toBe("success");
   const replanCall = h.scripted.callsFor("architect")[1];
   expect(replanCall?.task).toContain("The export needs a second module.");
-  // max_attempts is 1 and the replan result consumed none, so the task still ran after the replan.
-  expect(h.scripted.callsFor("builder").length).toBeGreaterThanOrEqual(2);
+  // max_attempts is 1. Had the design request counted as a failed attempt, the task would have
+  // been exhausted: a max_attempts notice, evidence saying so, and an attempt row marked failed.
+  const exp = exported(h.store, h.runId);
+  expect(exp.limit_events.map((e) => e.limit_key)).not.toContain("max_attempts");
+  const evidenceHash = exp.steps
+    .flatMap((s) => s.events)
+    .find((e) => e.kind === "retry" && e.outcome === "replan")?.result_hash;
+  const evidence = JSON.parse(h.store.getPayload(evidenceHash as string) as string);
+  expect(evidence).toMatchObject({ task: "build", reason: "agent_requested_replan" });
+  const firstAttempt = exp.steps.find((s) => s.path === "1/build/attempt1");
+  expect(firstAttempt?.events.find((e) => e.kind === "finished")).toMatchObject({
+    outcome: "completed",
+    reason: "replan",
+  });
 });
 
 // ---- scope guard and tool policy ----
