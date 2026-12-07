@@ -572,3 +572,43 @@ process.exit(1);`,
   expect(builds[1]?.task).toContain("lint: rejected once");
   expect(builds[2]?.task).toContain("Handle the empty report.");
 });
+
+const builderRow = (h: ReturnType<typeof rig>["h"]) =>
+  exported(h.store, h.runId).steps.find((s) => s.path === "1/build/attempt1");
+const finishedOf = (row: ReturnType<typeof builderRow>) =>
+  row?.events.filter((e) => e.kind === "finished").map((e) => e.outcome);
+
+test("[diagnostic-and-review] the builder attempt is finished when its reviewer fails", async () => {
+  const { h } = rig({
+    policies: REVIEW_POLICY,
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts")],
+      reviewer: [{ invalid: ["no verdict"] }],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("failed");
+  expect(finishedOf(builderRow(h))).toEqual(["failed"]);
+});
+
+test("[diagnostic-and-review] the builder attempt is finished when its reviewer is cancelled", async () => {
+  let abort = () => {};
+  const { h } = rig({
+    policies: REVIEW_POLICY,
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts")],
+      reviewer: [
+        () => {
+          setTimeout(() => abort(), 20);
+          return { hang: true };
+        },
+      ],
+      validator: [PASS],
+    },
+  });
+  abort = () => h.controller.abort();
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("cancelled");
+  expect(finishedOf(builderRow(h))).toEqual(["cancelled"]);
+});

@@ -490,8 +490,18 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
           },
         };
       }
-      if (reviewed.k === "cancelled") return { k: "stop", result: { kind: "cancelled" } };
+      // The builder's attempt row is still open here; every way out must finish it.
+      if (reviewed.k === "cancelled") {
+        deps.store.appendStepEvent({ stepId, kind: "finished", outcome: "cancelled" });
+        return { k: "stop", result: { kind: "cancelled" } };
+      }
       if (reviewed.k === "failed") {
+        deps.store.appendStepEvent({
+          stepId,
+          kind: "finished",
+          outcome: "failed",
+          reason: reviewed.reason,
+        });
         return { k: "stop", result: { kind: "failed", reason: reviewed.reason } };
       }
       const verdict = reviewed.result.status;
