@@ -456,7 +456,6 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
     if (policy.review) {
       const k = (state.seq.get(`${task.id}:review`) ?? 0) + 1;
       state.seq.set(`${task.id}:review`, k);
-      state.reviews.set(task.id, (state.reviews.get(task.id) ?? 0) + 1);
       const diffBefore = await diffSinceCheckpoint(ctx.worktreePath);
       const printBefore = await worktreeFingerprint(ctx.worktreePath);
       const reviewed = await runInner(deps, ctx, view, {
@@ -518,11 +517,14 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
         };
       }
       if (verdict !== "pass") {
-        // Review failures count against the review budget, not against `max_attempts`.
+        // Only a rejected review counts against the review budget, and it does not count
+        // against `max_attempts`. A passing review is free.
         history.reviews.push(findings);
         finishFailed(`review failed: ${findings}`);
         state.used.set(task.id, used);
-        if ((state.reviews.get(task.id) ?? 0) >= maxReviews.value) {
+        const rejected = (state.reviews.get(task.id) ?? 0) + 1;
+        state.reviews.set(task.id, rejected);
+        if (rejected >= maxReviews.value) {
           return exhausted("reviews", maxReviews, "review_max_iterations", stepId);
         }
         feedback = findings;

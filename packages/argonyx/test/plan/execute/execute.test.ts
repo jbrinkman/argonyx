@@ -535,3 +535,40 @@ test("[diagnostic-and-review] a worktree that cannot be read stops acceptance in
   expect(out.state).toBe("failed");
   expect((out as { reason: string }).reason).toMatch(/^review_modified_worktree:reviewer/);
 });
+
+test("[diagnostic-and-review] a passing review does not use the review-failure budget; a checkpoint failure uses an attempt", async () => {
+  const { h, repo } = rig({
+    policies:
+      "policies:\n  builder:\n    max_attempts: 3\n    review: { agent: reviewer, max_iterations: 2 }\n",
+    script: {
+      architect: [{ ok: TWO }],
+      builder: [writes("src/report/a.ts")],
+      // pass (then the hook rejects the commit), fail, pass.
+      reviewer: [
+        { ok: { status: "pass", summary: "fine" } },
+        { ok: { status: "fail", summary: "s", artifact: "Handle the empty report." } },
+        { ok: { status: "pass", summary: "fine" } },
+      ],
+      validator: [PASS],
+    },
+  });
+  hook(
+    repo.dir,
+    "pre-commit",
+    `const fs = require("node:fs");
+const { execFileSync } = require("node:child_process");
+const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { encoding: "utf8" });
+const marker = ".git/hook-ran";
+if (!staged.includes("src/report/a.ts") || fs.existsSync(marker)) process.exit(0);
+fs.writeFileSync(marker, "1");
+console.log("lint: rejected once");
+process.exit(1);`,
+  );
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  // No replan: the failed review still got a builder attempt that saw its findings.
+  expect(h.scripted.callsFor("architect")).toHaveLength(1);
+  const builds = h.scripted.callsFor("builder");
+  expect(builds).toHaveLength(3);
+  expect(builds[1]?.task).toContain("lint: rejected once");
+  expect(builds[2]?.task).toContain("Handle the empty report.");
+});
