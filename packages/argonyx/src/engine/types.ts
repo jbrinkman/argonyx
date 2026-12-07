@@ -93,6 +93,8 @@ export interface StepView {
   path: string;
   results: ReadonlyMap<string, Record<string, unknown>>;
   artifacts: ReadonlyMap<string, string>;
+  /** The run's live limit-notice list. A handler that runs agent steps itself shares it. */
+  notices?: string[];
   /** Counters consumed before the last budget grant for `key` (a step path). */
   baseline(key: string): { attempts: number; iterations: number };
 }

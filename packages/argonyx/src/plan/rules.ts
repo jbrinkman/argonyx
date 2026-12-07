@@ -1,0 +1,259 @@
+import { validateCommitMessage } from "../gates/commit-message.js";
+import { matchesAny } from "../gates/globs.js";
+import { validateIssueBody } from "../issues/issue-body.js";
+import { coverageFindings, type Requirement } from "./coverage.js";
+import {
+  type ArchitectEnvelope,
+  ArchitectEnvelopeSchema,
+  type Plan,
+  PlanSchema,
+  schemaErrors,
+} from "./schemas.js";
+
+export interface CatalogAgent {
+  name: string;
+  description: string;
+  tools: readonly string[];
+  tier?: string;
+}
+
+export interface PlanRuleContext {
+  envelope: unknown;
+  catalog: readonly CatalogAgent[];
+  requirements: readonly Requirement[];
+  protectedPaths: readonly string[];
+  followUpLimit: number;
+}
+
+export type Finding = string;
+
+const WRITE_TOOLS = ["write", "edit", "bash"];
+
+function sectionText(spec: string, heading: string): string | undefined {
+  const lines = spec.replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((l) => new RegExp(`^## +${heading}\\s*$`, "i").test(l));
+  if (start < 0) return undefined;
+  const out: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^## /.test(line)) break;
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+/** Rows of the first Markdown table in `text` (header and separator excluded). */
+function tableRows(text: string): string[][] {
+  const rows: string[][] = [];
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("|")) continue;
+    const cells = t
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((c) => c.trim());
+    if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+    rows.push(cells);
+  }
+  return rows.slice(1);
+}
+
+export function schemaRule(envelope: unknown): Finding[] {
+  return schemaErrors(ArchitectEnvelopeSchema, envelope).map((e) => `schema: ${e}`);
+}
+
+export function agentsExistRule(plan: Plan, catalog: readonly CatalogAgent[]): Finding[] {
+  const names = new Set(catalog.map((a) => a.name));
+  return plan.tasks
+    .filter((t) => !names.has(t.agent))
+    .map(
+      (t) =>
+        `agents_exist: task ${t.id} names agent "${t.agent}", which is not in the agent catalog`,
+    );
+}
+
+export function dependenciesRule(plan: Plan): Finding[] {
+  const findings: Finding[] = [];
+  const ids = new Map<string, number>();
+  for (const t of plan.tasks) ids.set(t.id, (ids.get(t.id) ?? 0) + 1);
+  for (const [id, n] of ids)
+    if (n > 1) findings.push(`dependencies: task id ${id} is used ${n} times`);
+  for (const t of plan.tasks) {
+    for (const d of t.dependencies) {
+      if (!ids.has(d)) findings.push(`dependencies: task ${t.id} depends on unknown task ${d}`);
+    }
+  }
+  // Cycle detection over the known edges.
+  const deps = new Map(plan.tasks.map((t) => [t.id, t.dependencies.filter((d) => ids.has(d))]));
+  const state = new Map<string, 1 | 2>();
+  const visit = (id: string, stack: string[]): void => {
+    if (state.get(id) === 2) return;
+    if (state.get(id) === 1) {
+      findings.push(`dependencies: cycle ${[...stack.slice(stack.indexOf(id)), id].join(" -> ")}`);
+      return;
+    }
+    state.set(id, 1);
+    for (const d of deps.get(id) ?? []) visit(d, [...stack, id]);
+    state.set(id, 2);
+  };
+  for (const id of deps.keys()) visit(id, []);
+  return findings;
+}
+
+function scopeProblem(entry: string): string | undefined {
+  if (entry.trim() === "") return "is empty";
+  if (entry.startsWith("/") || entry.startsWith("\\")) return "must not start with a slash";
+  if (/^[A-Za-z]:/.test(entry)) return "must not start with a drive letter";
+  if (entry.split(/[\\/]/).includes("..")) return "must not contain `..`";
+  return undefined;
+}
+
+function touchesProtected(entry: string, protectedPaths: readonly string[]): boolean {
+  if (protectedPaths.length === 0) return false;
+  if (matchesAny(entry, protectedPaths)) return true;
+  const base = entry.replaceAll("\\", "/").split(/[*?[{]/)[0] ?? "";
+  const dir = base.replace(/\/+$/, "");
+  if (dir === "" && /[*?[{]/.test(entry)) return true;
+  return dir !== "" && matchesAny(`${dir}/x`, protectedPaths);
+}
+
+export function taskFieldsRule(plan: Plan, protectedPaths: readonly string[]): Finding[] {
+  const findings: Finding[] = [];
+  for (const t of plan.tasks) {
+    if (t.acceptance_criteria.length === 0)
+      findings.push(`task_fields: task ${t.id} has no acceptance criteria`);
+    if (t.scope.length === 0) findings.push(`task_fields: task ${t.id} has no scope entry`);
+    for (const entry of t.scope) {
+      const problem = scopeProblem(entry);
+      if (problem) findings.push(`task_fields: task ${t.id} scope "${entry}" ${problem}`);
+      else if (touchesProtected(entry, protectedPaths)) {
+        findings.push(`task_fields: task ${t.id} scope "${entry}" matches a protected path`);
+      }
+    }
+  }
+  return findings;
+}
+
+export function deferredNoneRule(spec: string): Finding[] {
+  const text = sectionText(spec, "Deferred work");
+  if (text === undefined) return ["deferred_none: the spec has no `## Deferred work` section"];
+  const value = text.trim().toLowerCase().replace(/\.$/, "");
+  return value === "none"
+    ? []
+    : ["deferred_none: the `## Deferred work` section must be exactly `none`"];
+}
+
+/** Task ids in dependency order (ties keep plan order). Unknown or cyclic edges are ignored. */
+function topological(plan: Plan): string[] {
+  const ids = new Set(plan.tasks.map((t) => t.id));
+  const done = new Set<string>();
+  const order: string[] = [];
+  const visiting = new Set<string>();
+  const visit = (id: string): void => {
+    if (done.has(id) || visiting.has(id)) return;
+    visiting.add(id);
+    const t = plan.tasks.find((x) => x.id === id);
+    for (const d of t?.dependencies ?? []) if (ids.has(d)) visit(d);
+    visiting.delete(id);
+    done.add(id);
+    order.push(id);
+  };
+  for (const t of plan.tasks) visit(t.id);
+  return order;
+}
+
+export function validationTaskRule(plan: Plan, catalog: readonly CatalogAgent[]): Finding[] {
+  const tools = new Map(catalog.map((a) => [a.name, a.tools]));
+  const writes = (agent: string) => (tools.get(agent) ?? []).some((t) => WRITE_TOOLS.includes(t));
+  if (!plan.tasks.some((t) => writes(t.agent))) return [];
+  const lastId = topological(plan).at(-1);
+  const last = plan.tasks.find((t) => t.id === lastId);
+  if (last && !writes(last.agent)) return [];
+  return [
+    `validation_task: the last task (${lastId ?? "none"}) must be assigned to an agent with none of the tools write, edit, or bash, because the plan changes code`,
+  ];
+}
+
+export function tableMatchesCoverageRule(plan: Plan, spec: string): Finding[] {
+  const text = sectionText(spec, "Scope Coverage");
+  if (text === undefined)
+    return ["table_matches_coverage: the spec has no `## Scope Coverage` section"];
+  const rows = tableRows(text);
+  const findings: Finding[] = [];
+  if (rows.length !== plan.coverage.length) {
+    findings.push(
+      `table_matches_coverage: the Scope Coverage table has ${rows.length} rows but coverage has ${plan.coverage.length} entries`,
+    );
+  }
+  const ids = new Set(plan.tasks.map((t) => t.id));
+  for (const row of rows) {
+    for (const raw of (row[2] ?? "").split(/[\s,;]+/)) {
+      const token = raw.replaceAll("`", "");
+      if (token !== "" && !ids.has(token)) {
+        findings.push(`table_matches_coverage: the table cites unknown task ${token}`);
+      }
+    }
+  }
+  return [...new Set(findings)];
+}
+
+export function commitMessageRule(envelope: ArchitectEnvelope): Finding[] {
+  if (envelope.status !== "ok") return [];
+  if (envelope.commit_message === undefined || envelope.commit_message.trim() === "") {
+    return [
+      "commit_message: set commit_message to a Conventional Commit message for adding the spec file",
+    ];
+  }
+  return validateCommitMessage(envelope.commit_message).findings.map((f) => `commit_message: ${f}`);
+}
+
+export function followUpsRule(plan: Plan, limit: number): Finding[] {
+  const list = plan.follow_ups ?? [];
+  const findings: Finding[] = [];
+  if (list.length > limit) {
+    findings.push(`follow_ups: ${list.length} follow-ups is over the limit of ${limit}`);
+  }
+  const seen = new Set<string>();
+  list.forEach((f, i) => {
+    if (seen.has(f.key)) findings.push(`follow_ups: key ${f.key} is used more than once`);
+    if (f.epic.trim() === "") findings.push(`follow_ups: ${f.key} has an empty epic`);
+    const checked = validateIssueBody(f.body, { mode: "followup" });
+    for (const finding of checked.findings) {
+      findings.push(`follow_ups: ${f.key}: ${finding.code}: ${finding.message}`);
+    }
+    const value = /^[ \t]*dependencies:(.*)$/im.exec(f.body)?.[1] ?? "";
+    const earlier = new Set(list.slice(0, i).map((x) => x.key));
+    for (const m of value.matchAll(/#\{([^}]*)\}/g)) {
+      const key = m[1] as string;
+      if (!earlier.has(key)) {
+        findings.push(
+          `follow_ups: ${f.key} depends on #{${key}}, which is not an earlier follow-up key`,
+        );
+      }
+    }
+    seen.add(f.key);
+  });
+  return findings;
+}
+
+/** Runs every plan rule and returns all findings together. */
+export function runPlanRules(context: PlanRuleContext): Finding[] {
+  const findings = schemaRule(context.envelope);
+  const envelope = context.envelope as ArchitectEnvelope;
+  if (findings.length > 0 || envelope.status !== "ok") return findings;
+  const plan = envelope.plan;
+  const planErrors = schemaErrors(PlanSchema, plan);
+  if (planErrors.length > 0) return planErrors.map((e) => `schema: ${e}`);
+  const spec = envelope.artifact;
+  return [
+    ...agentsExistRule(plan, context.catalog),
+    ...dependenciesRule(plan),
+    ...taskFieldsRule(plan, context.protectedPaths),
+    ...coverageFindings(context.requirements, plan.coverage, plan.tasks),
+    ...deferredNoneRule(spec),
+    ...validationTaskRule(plan, context.catalog),
+    ...tableMatchesCoverageRule(plan, spec),
+    ...commitMessageRule(envelope),
+    ...followUpsRule(plan, context.followUpLimit),
+  ];
+}

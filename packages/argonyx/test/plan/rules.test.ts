@@ -1,0 +1,192 @@
+import { expect, test } from "vitest";
+import { extractRequirements } from "../../src/plan/coverage.js";
+import { type PlanRuleContext, runPlanRules } from "../../src/plan/rules.js";
+import { GOOD_ISSUE } from "../issues/fixtures.js";
+import { CATALOG, COVERAGE, envelope, plan, SPEC } from "./fixtures.js";
+
+const requirements = extractRequirements(GOOD_ISSUE);
+const run = (env: unknown, extra: Partial<PlanRuleContext> = {}) =>
+  runPlanRules({
+    envelope: env,
+    catalog: CATALOG,
+    requirements,
+    protectedPaths: [".github/**"],
+    followUpLimit: 2,
+    ...extra,
+  });
+const has = (findings: string[], rule: string) => findings.some((f) => f.startsWith(`${rule}:`));
+
+test("[plan-rules] a valid plan passes every rule", () => {
+  expect(run(envelope())).toEqual([]);
+});
+
+test("[plan-rules] schema: an invalid envelope fails", () => {
+  expect(has(run({ status: "ok" }), "schema")).toBe(true);
+});
+
+test("[plan-rules] agents_exist: an agent outside the catalog fails", () => {
+  const p = plan();
+  p.tasks[0] = { ...p.tasks[0], agent: "ghost" } as never;
+  expect(has(run(envelope({ plan: p })), "agents_exist")).toBe(true);
+});
+
+test("[plan-rules] dependencies: unknown dependency, duplicate id, and a cycle fail", () => {
+  const unknown = plan();
+  (unknown.tasks[1] as { dependencies: string[] }).dependencies = ["nope"];
+  expect(has(run(envelope({ plan: unknown })), "dependencies")).toBe(true);
+
+  const dup = plan();
+  (dup.tasks[1] as { id: string }).id = "build";
+  expect(run(envelope({ plan: dup })).join("\n")).toContain("used 2 times");
+
+  const cycle = plan();
+  (cycle.tasks[0] as { dependencies: string[] }).dependencies = ["validate"];
+  expect(run(envelope({ plan: cycle })).join("\n")).toContain("cycle");
+});
+
+test("[plan-rules] task_fields: a protected path, an absolute path, a drive letter, and .. fail", () => {
+  for (const scope of [
+    ".github/workflows/ci.yml",
+    "/etc/passwd",
+    "C:\\x",
+    "../outside",
+    ".github/**",
+  ]) {
+    const p = plan();
+    (p.tasks[0] as { scope: string[] }).scope = [scope];
+    expect(has(run(envelope({ plan: p })), "task_fields"), scope).toBe(true);
+  }
+  const ok = plan();
+  (ok.tasks[0] as { scope: string[] }).scope = ["src/**", "docs/a.md"];
+  expect(has(run(envelope({ plan: ok })), "task_fields")).toBe(false);
+});
+
+test("[plan-rules] task_fields: a task without criteria or scope fails the schema", () => {
+  const p = plan();
+  (p.tasks[0] as { scope: string[] }).scope = [];
+  expect(run(envelope({ plan: p })).length).toBeGreaterThan(0);
+});
+
+test("[plan-rules] scope_coverage: missing, duplicated, unknown ids, and empty or unknown tasks fail naming the id", () => {
+  const missing = plan({ coverage: COVERAGE.filter((c) => c.requirement_id !== "AC2") });
+  expect(run(envelope({ plan: missing })).join("\n")).toContain("AC2 is not covered");
+
+  const dup = plan({ coverage: [...COVERAGE, COVERAGE[0]] });
+  expect(run(envelope({ plan: dup })).join("\n")).toContain("AC1 appears in 2");
+
+  const unknown = plan({ coverage: [...COVERAGE, { ...COVERAGE[0], requirement_id: "AC9" }] });
+  expect(run(envelope({ plan: unknown })).join("\n")).toContain("AC9 is not a requirement id");
+
+  const badTask = plan({
+    coverage: COVERAGE.map((c) => (c.requirement_id === "SC1" ? { ...c, tasks: ["ghost"] } : c)),
+  });
+  expect(run(envelope({ plan: badTask })).join("\n")).toContain("SC1 names no task");
+
+  const noTasks = plan({
+    coverage: COVERAGE.map((c) => (c.requirement_id === "SC2" ? { ...c, tasks: [] } : c)),
+  });
+  expect(run(envelope({ plan: noTasks })).length).toBeGreaterThan(0);
+});
+
+test("[plan-rules] scope_coverage: a wrong or paraphrased requirement text does not fail it", () => {
+  const p = plan({
+    coverage: COVERAGE.map((c) => ({ ...c, requirement: "something entirely different" })),
+  });
+  expect(has(run(envelope({ plan: p })), "scope_coverage")).toBe(false);
+});
+
+test("[plan-rules] extractRequirements assigns AC, SC, and CN ids in document order", () => {
+  expect(requirements).toEqual([
+    { id: "AC1", text: "Clicking Export downloads a file named report.csv" },
+    { id: "AC2", text: "The file has one row per record and a header row" },
+    { id: "SC1", text: "Export button on the report page" },
+    { id: "SC2", text: "CSV writer in `src/report/csv.ts` (new)" },
+    { id: "CN1", text: "Use the existing `csv-writer` dependency" },
+  ]);
+});
+
+test("[plan-rules] deferred_none: anything but none fails; a trailing period and case are allowed", () => {
+  expect(
+    has(run(envelope({ artifact: SPEC.replace("none\n", "later: caching\n") })), "deferred_none"),
+  ).toBe(true);
+  expect(has(run(envelope({ artifact: SPEC.replace("none\n", "None.\n") })), "deferred_none")).toBe(
+    false,
+  );
+  expect(
+    has(run(envelope({ artifact: SPEC.replace("## Deferred work", "## Other") })), "deferred_none"),
+  ).toBe(true);
+});
+
+test("[plan-rules] validation_task: a write-capable last task fails, a read-only one passes", () => {
+  const p = plan();
+  (p.tasks[1] as { agent: string }).agent = "builder";
+  expect(has(run(envelope({ plan: p })), "validation_task")).toBe(true);
+  expect(has(run(envelope()), "validation_task")).toBe(false);
+  // No write-capable task, no validation requirement.
+  const readOnly = plan({ tasks: [plan().tasks[1]].map((t) => ({ ...t, dependencies: [] })) });
+  expect(has(run(envelope({ plan: readOnly })), "validation_task")).toBe(false);
+});
+
+test("[plan-rules] table_matches_coverage: a row-count mismatch and an unknown task fail", () => {
+  const fewer = SPEC.replace("| CN1 | Use csv-writer | build |\n", "");
+  expect(has(run(envelope({ artifact: fewer })), "table_matches_coverage")).toBe(true);
+  const ghost = SPEC.replace(
+    "| CN1 | Use csv-writer | build |",
+    "| CN1 | Use csv-writer | ghost |",
+  );
+  expect(run(envelope({ artifact: ghost })).join("\n")).toContain("unknown task ghost");
+});
+
+test("[plan-rules] commit_message: missing or non-conventional fails", () => {
+  expect(has(run(envelope({ commit_message: undefined })), "commit_message")).toBe(true);
+  expect(has(run(envelope({ commit_message: "Added a spec" })), "commit_message")).toBe(true);
+});
+
+const followUp = (key: string, deps = "none") => ({
+  key,
+  title: `Follow up ${key}`,
+  epic: "mvp",
+  body: GOOD_ISSUE.replace("Dependencies: none", `Dependencies: ${deps}`),
+});
+
+test("[plan-rules] follow_ups: over the limit, duplicate keys, and a later-key placeholder fail", () => {
+  const over = plan({ follow_ups: [followUp("a"), followUp("b"), followUp("c")] });
+  expect(run(envelope({ plan: over })).join("\n")).toContain("over the limit of 2");
+
+  const dup = plan({ follow_ups: [followUp("a"), followUp("a")] });
+  expect(run(envelope({ plan: dup })).join("\n")).toContain("key a is used more than once");
+
+  const later = plan({ follow_ups: [followUp("a", "#{b}"), followUp("b")] });
+  expect(run(envelope({ plan: later })).join("\n")).toContain("not an earlier follow-up key");
+
+  const good = plan({ follow_ups: [followUp("a"), followUp("b", "#{a}")] });
+  expect(has(run(envelope({ plan: good })), "follow_ups")).toBe(false);
+});
+
+test("[plan-rules] follow_ups: an invalid body and an empty epic fail", () => {
+  const bad = plan({ follow_ups: [{ ...followUp("a"), body: "# t\n" }] });
+  expect(run(envelope({ plan: bad })).join("\n")).toContain("follow_ups: a:");
+  const noEpic = plan({ follow_ups: [{ ...followUp("a"), epic: " " }] });
+  expect(run(envelope({ plan: noEpic })).join("\n")).toContain("empty epic");
+});
+
+test("[plan-rules] all findings from one plan are reported together", () => {
+  const p = plan({ coverage: [] });
+  (p.tasks[0] as { agent: string }).agent = "ghost";
+  const found = run(
+    envelope({ plan: p, artifact: SPEC.replace("none\n", "x\n"), commit_message: "bad" }),
+  );
+  for (const rule of [
+    "agents_exist",
+    "scope_coverage",
+    "deferred_none",
+    "commit_message",
+    "table_matches_coverage",
+  ]) {
+    expect(has(found, rule), rule).toBe(true);
+  }
+});
+
+test("[plan-rules] a blocked envelope skips the plan rules", () => {
+  expect(run({ status: "blocked", risk: "low", summary: "s", questions: ["q"] })).toEqual([]);
+});

@@ -65,6 +65,7 @@ export function view(
     path,
     results: r.results,
     artifacts: r.artifacts,
+    notices: r.notices,
     baseline: (key) => baselineOf(r, key),
   };
 }
