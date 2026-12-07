@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { agentMd } from "../definitions/fixtures.js";
+import { git } from "../support/providers/file-support.js";
 import { makeRig, PAUSING, waitFor } from "./rig.js";
 
 // Every test runs real git commands in a temporary repository; Windows runners are slow at that.
@@ -267,6 +269,39 @@ test("[run-end] overlapping approvals resume the run once; the second is refused
   await rig.manager.whenIdle();
   expect(state(rig, runId)).toBe("success");
   expect(rig.scheduler.running()).toBe(0);
+});
+
+test("[run-end] a resume loads the user library from the commit recorded at start, not the latest one", async () => {
+  const flow = PAUSING.replace(
+    "  - id: after\n    agent: worker",
+    "  - id: after\n    agent: helper",
+  );
+  const rig = await makeRig({
+    workflow: flow,
+    script: { worker: [OK], helper: [OK] },
+    configRepo: "clean",
+  });
+  const commitHelper = async (prompt: string) => {
+    await mkdir(join(rig.configRepo, "agents", "helper"), { recursive: true });
+    await writeFile(
+      join(rig.configRepo, "agents", "helper", "agent.md"),
+      agentMd("helper", { prompt }),
+    );
+    await git(rig.configRepo, "add", "-A");
+    await git(rig.configRepo, "commit", "-m", prompt);
+  };
+  await commitHelper("You are helper, version one.");
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  const recorded = rig.store.getRun(runId)?.library_commit_sha;
+  await commitHelper("You are helper, version two.");
+  expect(await git(rig.configRepo, "rev-parse", "HEAD")).not.toBe(recorded);
+  expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
+    ok: true,
+  });
+  await rig.manager.whenIdle();
+  expect(state(rig, runId)).toBe("success");
+  expect(rig.scripted.callsFor("helper")[0]?.promptAppend).toContain("version one");
 });
 
 test("[run-end] a rejected resume ends the run failed with reason rejected and projects failed", async () => {

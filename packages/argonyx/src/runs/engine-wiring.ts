@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionRef, ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
-import { configRepoIsDirty, libraryCommitSha, userLibrarySource } from "../config/library.js";
+import { configRepoIsDirty, libraryCommitSha } from "../config/library.js";
 import { resolveLimits } from "../config/limits.js";
 import type { ResolvedProfile } from "../config/profiles.js";
 import type { Store } from "../db/store.js";
@@ -10,6 +10,7 @@ import {
   type DefinitionSource,
   EXPECTED_LIBRARY_SCHEMA_VERSION,
   FsSource,
+  GitRefSource,
   type Issue,
   KNOWN_ACTIONS,
   KNOWN_CHECKS,
@@ -39,21 +40,23 @@ function format(issue: Issue): string {
 
 /**
  * Loads the project layer from the run's own worktree (frozen at creation, so auditable), the
- * user library from the config repo's default branch through git, and the built-in library in
- * place, then validates them together against the real name sets and the active profile.
+ * user library at `librarySha` (the commit recorded on the run, read through git; no user layer
+ * when there is none), and the built-in library in place, then validates them together against
+ * the real name sets and the active profile.
  */
 export async function loadRunDefinitions(input: {
   project: ProjectRuntime;
   worktreePath: string;
+  librarySha: string | undefined;
   builtIn: DefinitionSource;
   profile: ResolvedProfile;
-  exec: ExecFn;
 }): Promise<LoadedDefinitions> {
-  const { project, worktreePath, exec } = input;
+  const { project, worktreePath } = input;
   const projectDir = join(worktreePath, ".argonyx");
-  const user = existsSync(project.configRepoPath)
-    ? await userLibrarySource(project.configRepoPath, exec)
-    : undefined;
+  const user =
+    input.librarySha !== undefined && existsSync(project.configRepoPath)
+      ? new GitRefSource({ repoPath: project.configRepoPath, ref: input.librarySha })
+      : undefined;
   const { set, report } = await loadDefinitions({
     ...(existsSync(projectDir) ? { project: new FsSource(projectDir) } : {}),
     ...(user ? { user } : {}),

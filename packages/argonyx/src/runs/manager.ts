@@ -265,9 +265,9 @@ export class RunManager {
       const loaded = await loadRunDefinitions({
         project,
         worktreePath: plan.path,
+        librarySha: lib.sha,
         builtIn: deps.builtIn,
         profile: profile.profile,
-        exec: this.exec,
       });
       this.recordDefinitions(runId, loaded.set);
       if (lib.dirty) this.recordDirtyConfig(runId, project, lib.sha);
@@ -814,9 +814,9 @@ export class RunManager {
       const loaded = await loadRunDefinitions({
         project,
         worktreePath,
+        librarySha: run.library_commit_sha ?? undefined,
         builtIn: deps.builtIn,
         profile: profile.profile,
-        exec: this.exec,
       });
       const workflow = loaded.set.workflows.get(run.workflow);
       if (loaded.errors.length > 0 || !workflow) {
