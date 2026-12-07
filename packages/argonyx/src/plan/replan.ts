@@ -37,6 +37,8 @@ export interface ReplanArgs {
 export type ReplanResult =
   | { k: "revised" }
   | { k: "rounds_exhausted"; maxRounds: ResolvedLimit }
+  /** The planner ran out of attempts without a usable result: a budget, so `on_exhausted` applies. */
+  | { k: "planner_exhausted"; reason: string }
   | { k: "failed"; reason: string }
   | { k: "cancelled" };
 
@@ -77,7 +79,13 @@ export async function replan(args: ReplanArgs): Promise<ReplanResult> {
       ...(findings !== undefined ? { findings } : {}),
     });
     if (out.k === "cancelled") return { k: "cancelled" };
-    if (out.k === "failed") return { k: "failed", reason: out.reason };
+    if (out.k === "failed") {
+      // Only an exhausted attempt budget is recoverable by a human; a missing planner, a failed
+      // guard, or the step cap is not.
+      return out.reason.startsWith("attempts_exhausted:")
+        ? { k: "planner_exhausted", reason: out.reason }
+        : { k: "failed", reason: out.reason };
+    }
 
     const result = out.result;
     const envelope = result as unknown as ArchitectEnvelope;

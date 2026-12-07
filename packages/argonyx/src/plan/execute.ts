@@ -594,20 +594,24 @@ export const executePlanHandler: StepHandler = async (deps, ctx, rawStep, view) 
     limit: ResolvedLimit,
     failing: string,
     origin: string | undefined,
+    /** False when another limit notice already names the budget that ran out. */
+    notice = true,
   ): StepResult => {
     const paused = onExhausted !== "fail";
-    emit(notices, {
-      key: "max_replans",
-      scope,
-      value: limit.value,
-      source: limit.source,
-      locator: limit.locator,
-      ...(limit.ceiling !== undefined ? { ceiling: limit.ceiling } : {}),
-      effect: paused
-        ? `${why}; the run paused at punch-out ${onExhausted}, and approval gives task ${failing} a fresh attempt budget and resets the replan counter.`
-        : `${why}; the run failed.`,
-      adjust: [],
-    });
+    if (notice) {
+      emit(notices, {
+        key: "max_replans",
+        scope,
+        value: limit.value,
+        source: limit.source,
+        locator: limit.locator,
+        ...(limit.ceiling !== undefined ? { ceiling: limit.ceiling } : {}),
+        effect: paused
+          ? `${why}; the run paused at punch-out ${onExhausted}, and approval gives task ${failing} a fresh attempt budget and resets the replan counter.`
+          : `${why}; the run failed.`,
+        adjust: [],
+      });
+    }
     if (!paused) {
       return {
         kind: "failed",
@@ -693,6 +697,16 @@ export const executePlanHandler: StepHandler = async (deps, ctx, rawStep, view) 
       });
       if (result.k === "cancelled") return { kind: "cancelled" };
       if (result.k === "failed") return { kind: "failed", reason: result.reason };
+      if (result.k === "planner_exhausted") {
+        // The agent step already emitted the max_attempts notice for the planner.
+        return stopAt(
+          `the planner could not produce a revision after task ${task.id} failed (${result.reason})`,
+          maxReplans,
+          task.id,
+          out.originStepId,
+          false,
+        );
+      }
       if (result.k === "rounds_exhausted") {
         const limit = result.maxRounds;
         emit(notices, {

@@ -350,3 +350,48 @@ test("[replan] a run cancelled before the replan keeps the failed task's uncommi
   expect(existsSync(join(repo.dir, "partial.ts"))).toBe(true);
   expect(h.scripted.callsFor("architect")).toHaveLength(0);
 });
+
+// A replan whose planner never produces a valid result in its attempts.
+const plannerStuck = (execute: string) =>
+  rig({
+    execute,
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: THREE }, { invalid: ["not a plan"] }],
+      builder: [writes("src/report/one.ts", "feat: add one"), FAIL],
+      validator: [PASS],
+    },
+  });
+
+test("[bounds-and-resume] a planner that exhausts its attempts in a replan applies on_exhausted", async () => {
+  const stuck = plannerStuck("    on_exhausted: stuck\n");
+  expect(await executeRun(stuck.h.deps, stuck.h.ctx)).toMatchObject({
+    state: "paused",
+    punchOut: "stuck",
+  });
+  const failing = plannerStuck("    on_exhausted: fail\n");
+  expect(await executeRun(failing.h.deps, failing.h.ctx)).toMatchObject({ state: "failed" });
+});
+
+test("[bounds-and-resume] a planner failure that is not an exhausted budget still fails the run", async () => {
+  const { h } = rig({
+    execute: "    on_exhausted: stuck\n",
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: THREE }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        // The planner disappears before the replan, which no human approval can repair.
+        () => {
+          h.deps.definitions.agents.delete("architect");
+          return FAIL;
+        },
+      ],
+      validator: [PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({
+    state: "failed",
+    reason: expect.stringContaining("unknown_agent:architect"),
+  });
+});
