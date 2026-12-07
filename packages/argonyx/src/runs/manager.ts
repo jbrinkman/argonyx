@@ -680,8 +680,7 @@ export class RunManager {
 
   /** Pauses and resumes so far: the epoch that keeps repeated marker toggles distinct intents. */
   private phase(runId: string): number {
-    const events = this.store.exportRun(runId)?.events ?? [];
-    return events.filter((e) => e.kind === "paused" || e.kind === "resumed").length;
+    return this.store.countRunEvents(runId, ["paused", "resumed"]);
   }
 
   /** A marker write. With `strict` a provider failure throws; otherwise it is logged. */

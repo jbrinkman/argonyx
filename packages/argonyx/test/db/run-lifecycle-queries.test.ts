@@ -42,3 +42,22 @@ test("[store] releaseStaleActiveRuns deletes only active_runs rows whose run is 
   expect(store.findActiveRun("p1", "2")?.run_id).toBe(live.runId);
   expect(store.releaseStaleActiveRuns()).toBe(0);
 });
+
+test("[store] countRunEvents counts only the requested kinds of one run", () => {
+  const { store, runId } = seeded("1");
+  const other = store.createRun({
+    projectId: "p1",
+    issueProvider: "file",
+    issueRef: "2",
+    workflow: "default",
+  });
+  if (!other.ok) throw new Error("no run");
+  store.appendRunEvent({ runId, kind: "paused" });
+  store.appendRunEvent({ runId, kind: "resumed" });
+  store.appendRunEvent({ runId, kind: "paused" });
+  store.appendRunEvent({ runId: other.runId, kind: "paused" });
+  expect(store.countRunEvents(runId, ["paused", "resumed"])).toBe(3);
+  expect(store.countRunEvents(runId, ["resumed"])).toBe(1);
+  expect(store.countRunEvents(runId, [])).toBe(0);
+  expect(store.countRunEvents("no-such-run", ["paused", "resumed"])).toBe(0);
+});

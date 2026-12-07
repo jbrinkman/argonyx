@@ -49,6 +49,7 @@ export type ReadOnlyStore = Pick<
   | "projectUnavailableReason"
   | "getRun"
   | "getRunState"
+  | "countRunEvents"
   | "findActiveRun"
   | "findRunByWorktreePath"
   | "listRunsByState"
