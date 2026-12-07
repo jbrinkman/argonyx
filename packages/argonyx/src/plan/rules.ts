@@ -26,6 +26,8 @@ export interface PlanRuleContext {
   requirements: readonly Requirement[];
   protectedPaths: readonly string[];
   followUpLimit: number;
+  /** Ids of tasks already done. Set by a replan: they will not run again (spec 12). */
+  completed?: ReadonlySet<string>;
 }
 
 export type Finding = string;
@@ -199,12 +201,19 @@ export function deferredNoneRule(spec: string): Finding[] {
     : ["deferred_none: the `## Deferred work` section must be exactly `none`"];
 }
 
-export function validationTaskRule(plan: Plan, catalog: readonly CatalogAgent[]): Finding[] {
+export function validationTaskRule(
+  plan: Plan,
+  catalog: readonly CatalogAgent[],
+  completed: ReadonlySet<string> = new Set(),
+): Finding[] {
   const tools = new Map(catalog.map((a) => [a.name, a.tools]));
   const writes = (agent: string) => (tools.get(agent) ?? []).some((t) => WRITE_TOOLS.includes(t));
   if (!plan.tasks.some((t) => writes(t.agent))) return [];
-  // The order execute_plan runs the tasks in, so the rule checks what actually runs last.
-  const last = orderTasks(plan.tasks).at(-1);
+  // The order execute_plan runs the tasks in, completed ones skipped, so the rule checks what
+  // actually runs last. With nothing left to run there is nothing to validate.
+  const remaining = orderTasks(plan.tasks, completed);
+  if (remaining.length === 0) return [];
+  const last = remaining.at(-1);
   const lastId = last?.id;
   if (last && !writes(last.agent)) return [];
   return [
@@ -365,7 +374,7 @@ export function runPlanRules(context: PlanRuleContext): Finding[] {
     ...taskFieldsRule(plan, context.protectedPaths),
     ...coverageFindings(context.requirements, plan.coverage, plan.tasks),
     ...deferredNoneRule(spec),
-    ...validationTaskRule(plan, context.catalog),
+    ...validationTaskRule(plan, context.catalog, context.completed),
     ...tableMatchesCoverageRule(plan, spec),
     ...commitMessageRule(envelope),
     ...followUpsRule(plan, context.followUpLimit),

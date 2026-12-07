@@ -147,6 +147,29 @@ test("[plan-rules] validation_task checks the last task in the order execute_pla
   expect(has(run(envelope({ plan: plan({ tasks }) })), "validation_task")).toBe(true);
 });
 
+test("[replan] validation_task checks the last task that will run, not a completed one", () => {
+  const [build, validate] = plan().tasks as [
+    ReturnType<typeof plan>["tasks"][number],
+    ReturnType<typeof plan>["tasks"][number],
+  ];
+  const z = { ...build, id: "z", dependencies: [] as string[] };
+  const v = { ...validate, id: "v", dependencies: ["z"] };
+  const b = { ...build, id: "b", dependencies: [] as string[] };
+  // z and v are done; the revision leaves only the code-changing b to run, and nothing after it.
+  const done = new Set(["z", "v"]);
+  const rejected = run(envelope({ plan: plan({ tasks: [v, b, z] }) }), { completed: done });
+  expect(has(rejected, "validation_task")).toBe(true);
+  // An unfinished validator that runs last is fine.
+  const v2 = { ...validate, id: "v2", dependencies: ["b"] };
+  const accepted = run(envelope({ plan: plan({ tasks: [z, b, v2] }) }), {
+    completed: new Set(["z"]),
+  });
+  expect(has(accepted, "validation_task")).toBe(false);
+  // Nothing left to run means nothing to validate.
+  const none = run(envelope({ plan: plan({ tasks: [z, v] }) }), { completed: new Set(["z", "v"]) });
+  expect(has(none, "validation_task")).toBe(false);
+});
+
 test("[plan-rules] table_matches_coverage: a row-count mismatch and an unknown task fail", () => {
   const fewer = SPEC.replace("| CN1 | Use csv-writer | build |\n", "");
   expect(has(run(envelope({ artifact: fewer })), "table_matches_coverage")).toBe(true);

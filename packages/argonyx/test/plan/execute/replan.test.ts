@@ -441,3 +441,35 @@ test("[bounds-and-resume] a pause after a replan discarded the work does not kee
   // changes only in-scope files and must not be blamed for the old baseline's a.txt.
   expect((await resumeRun(h.deps, h.ctx, { kind: "approved" })).state).toBe("success");
 });
+
+test("[replan] a revision whose last unfinished task changes code is rejected by validation_task", async () => {
+  const z = { id: "z" };
+  const v = { id: "v", agent: "validator", deps: ["z"], scope: ["src/**"] };
+  const withValidator = (description: string) => [
+    z,
+    v,
+    { id: "b", deps: ["v"], description },
+    { id: "r", agent: "validator", deps: ["b"], scope: ["src/**"] },
+  ];
+  const { h } = rig({
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [
+        { ok: planOf(withValidator("first try"), "v1") },
+        // z and v are done. In the full order this ends on the validator v, but only b would run.
+        { ok: planOf([z, { id: "b", description: "second try" }, v], "no validator after b") },
+        { ok: planOf(withValidator("third try"), "with a validator") },
+      ],
+      builder: [
+        writes("src/report/z.ts", "feat: add z"),
+        FAIL,
+        writes("src/report/b.ts", "feat: add b"),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const architect = h.scripted.callsFor("architect");
+  expect(architect).toHaveLength(3);
+  expect(architect[2]?.task).toContain("validation_task");
+});

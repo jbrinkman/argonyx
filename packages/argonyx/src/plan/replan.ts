@@ -95,6 +95,7 @@ export async function replan(args: ReplanArgs): Promise<ReplanResult> {
       requirements,
       protectedPaths: deps.projectSettings.protected_paths,
       followUpLimit: deps.limits.follow_up_limit.value,
+      completed: new Set(args.completed.map((t) => t.id)),
     });
     const wellFormed = rejected.every((f) => !f.startsWith("schema:"));
     if (envelope.status !== "ok") {
