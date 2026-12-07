@@ -594,7 +594,9 @@ test("[run-end] a new run for an issue waits for the previous run's terminal cle
     body: "b",
     markers: ["trigger"],
   });
-  const other = await pending(rig.manager.start(rig.project, await rig.admission(otherKey)));
+  // Awaited without a time limit: real git is slow on some runners, and only a start that wrongly
+  // waits on the blocked cleanup would never return (the test timeout then fails it).
+  const other = await rig.manager.start(rig.project, await rig.admission(otherKey));
   expect(other).toMatchObject({ ok: true });
 
   open();
