@@ -1,7 +1,6 @@
 import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { Guard } from "../engine/guards.js";
-import type { ExecFn } from "../providers/registry.js";
 import { changedByStep } from "./changes.js";
 
 const SNIFF_BYTES = 8000;
@@ -21,11 +20,11 @@ async function isBinary(root: string, rel: string): Promise<boolean> {
 }
 
 /** Post guard: a NUL byte in the first 8000 bytes of an added or modified file marks it binary. */
-export function noBinariesGuard(exec: ExecFn): Guard {
+export function noBinariesGuard(): Guard {
   return {
     name: "no_binaries",
     async evaluate(input) {
-      const changed = await changedByStep(input, exec);
+      const changed = await changedByStep(input);
       if (!changed.ok) return { outcome: "fail", reason: changed.reason };
       const binaries: string[] = [];
       for (const path of changed.paths) {

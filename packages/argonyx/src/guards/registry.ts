@@ -29,9 +29,9 @@ export function createGuardRegistry(options: GuardRegistryOptions = {}): GuardRe
         case "schema":
           return schemaGuard;
         case "scope":
-          return scopeGuard(exec);
+          return scopeGuard();
         case "no_binaries":
-          return noBinariesGuard(exec);
+          return noBinariesGuard();
         case "gates.after_each_task":
           return gateListGuard("after_each_task", exec);
         case "gates.final":

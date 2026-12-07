@@ -1,14 +1,13 @@
 import type { Guard } from "../engine/guards.js";
 import { matchesAny } from "../gates/globs.js";
-import type { ExecFn } from "../providers/registry.js";
 import { changedByStep, outsideScope } from "./changes.js";
 
 /** Post guard: protected paths are a boundary (fail); paths outside the task scope are retried. */
-export function scopeGuard(exec: ExecFn): Guard {
+export function scopeGuard(): Guard {
   return {
     name: "scope",
     async evaluate(input) {
-      const changed = await changedByStep(input, exec);
+      const changed = await changedByStep(input);
       if (!changed.ok) return { outcome: "fail", reason: changed.reason };
       if (changed.paths.length === 0) return { outcome: "pass", reason: "no files changed" };
       const protectedGlobs = input.deps.projectSettings.protected_paths;

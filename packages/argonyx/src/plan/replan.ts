@@ -3,7 +3,6 @@ import type { ExecutePlanStep, PlanStep } from "../definitions/schemas.js";
 import { lowered } from "../engine/limits.js";
 import type { EngineDeps, RunContext, StepView } from "../engine/types.js";
 import { catalogAgents } from "./catalog.js";
-import { discardUncommitted } from "./checkpoint.js";
 import { extractRequirements } from "./coverage.js";
 import { accept, runPlanRound } from "./handler.js";
 import {
@@ -53,7 +52,7 @@ export async function replan(args: ReplanArgs): Promise<ReplanResult> {
   const { deps, ctx, view, planStep } = args;
   // The discard is the one place uncommitted work is deleted; a cancelled run must not do it.
   if (ctx.signal.aborted) return { k: "cancelled" };
-  const discarded = await discardUncommitted(ctx.worktreePath);
+  const discarded = await deps.worktree.discardUncommitted(ctx.worktreePath);
   if (!discarded.ok) return { k: "failed", reason: `discard_failed:${discarded.error}` };
 
   const maxRounds = lowered(deps.limits.max_rounds, {

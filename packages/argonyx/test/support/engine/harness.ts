@@ -16,6 +16,7 @@ import type { EngineDeps, RunContext } from "../../../src/engine/types.js";
 import { tempDir, tempStore } from "../../db/helpers.js";
 import { fakeActions, fakeChecks, fakeHandlers } from "./fake-actions.js";
 import { fakeGuards } from "./fake-guards.js";
+import { fakeWorktree } from "./fake-worktree.js";
 import { type Scripted, scriptedAgents } from "./scripted-agents.js";
 
 const code = (value: number, ceiling?: number): ResolvedLimit => ({
@@ -147,6 +148,7 @@ export function harness(options: HarnessOptions): Harness {
     actions: fakeActions(options.actions ?? {}) as ActionRegistry,
     checks: fakeChecks(options.checks ?? {}) as CheckRegistry,
     projectSettings: DEFAULT_PROJECT_SETTINGS,
+    worktree: fakeWorktree().deps.worktree,
     logger: {
       debug() {},
       info() {},

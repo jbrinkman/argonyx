@@ -1,14 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { executeRun } from "../../../src/engine/interpreter.js";
-import { git } from "../../gates/git-fixture.js";
 import { exported, startedKeys } from "../../support/engine/harness.js";
 import { envelope } from "../fixtures.js";
-import { hook, lim, PASS, planOf, type ReplyFn, rig, TWO, writes } from "./rig.js";
-
-// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
-vi.setConfig({ testTimeout: 60_000 });
+import { lim, PASS, planOf, type ReplyFn, rig, TWO, writes } from "./rig.js";
 
 const attemptRows = (h: ReturnType<typeof rig>["h"], task: string) =>
   exported(h.store, h.runId).steps.filter((s) => s.path.includes(`/${task}/attempt`));
@@ -270,7 +266,7 @@ test("[diagnostic-and-review] a review replan triggers a replan with the finding
 // ---- checkpoints ----
 
 test("[checkpoints] an accepted task with changes creates one commit using the agent's commit_message and records its SHA", async () => {
-  const { h, repo } = rig({
+  const { h, repo, wt } = rig({
     script: {
       architect: [{ ok: TWO }],
       builder: [writes("src/report/a.ts", "feat: add the report writer")],
@@ -278,10 +274,10 @@ test("[checkpoints] an accepted task with changes creates one commit using the a
     },
   });
   expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
-  const subjects = git(repo.dir, "log", "--format=%s").trim().split("\n");
-  expect(subjects[0]).toBe("feat: add the report writer");
+  const subjects = wt.commits(repo.dir);
+  expect(subjects.at(-1)).toBe("feat: add the report writer");
   expect(subjects.filter((s) => s === "feat: add the report writer")).toHaveLength(1);
-  const sha = git(repo.dir, "rev-parse", "HEAD").trim();
+  const sha = `c${subjects.length}`;
   const finished = attemptRows(h, "build")
     .flatMap((r) => r.events)
     .find((e) => e.kind === "finished" && e.outcome === "completed");
@@ -289,17 +285,16 @@ test("[checkpoints] an accepted task with changes creates one commit using the a
 });
 
 test("[checkpoints] a task with no changes creates no commit", async () => {
-  const { h, repo } = rig({
+  const { h, repo, wt } = rig({
     script: {
       architect: [{ ok: TWO }],
       builder: [{ ok: { status: "done", summary: "nothing to do" } }],
       validator: [PASS],
     },
   });
-  const before = git(repo.dir, "rev-list", "--count", "HEAD").trim();
   expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
-  // Only the plan step's spec commit was added.
-  expect(Number(git(repo.dir, "rev-list", "--count", "HEAD").trim())).toBe(Number(before) + 1);
+  // Only the plan step's spec commit was made.
+  expect(wt.commits(repo.dir)).toHaveLength(1);
 });
 
 test("[checkpoints] a result with changes but no commit_message fails the attempt with feedback to supply one", async () => {
@@ -319,7 +314,7 @@ test("[checkpoints] a result with changes but no commit_message fails the attemp
 });
 
 test("[checkpoints] a failing hook fails the attempt, its output reaches the next attempt as feedback, and the changes remain; commits never skip hooks", async () => {
-  const { h, repo } = rig({
+  const { h, repo, wt } = rig({
     script: {
       architect: [{ ok: TWO }],
       builder: [
@@ -334,22 +329,16 @@ test("[checkpoints] a failing hook fails the attempt, its output reaches the nex
     },
   });
   // The hook rejects the first commit that touches the file, then lets later ones through.
-  hook(
-    repo.dir,
-    "pre-commit",
-    `const fs = require("node:fs");
-const { execFileSync } = require("node:child_process");
-const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { encoding: "utf8" });
-const marker = ".git/hook-ran";
-if (!staged.includes("src/report/a.ts") || fs.existsSync(marker)) process.exit(0);
-fs.writeFileSync(marker, "1");
-console.log("lint: bad style in a.ts");
-process.exit(1);`,
-  );
+  let rejected = false;
+  wt.onCommit((paths) => {
+    if (!paths.includes("src/report/a.ts") || rejected) return undefined;
+    rejected = true;
+    return "lint: bad style in a.ts";
+  });
   expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
   expect(h.scripted.callsFor("builder")[1]?.task).toContain("lint: bad style in a.ts");
-  expect(readFileSync(join(repo.dir, ".git", "hook-ran"), "utf8")).toBe("1");
-  expect(git(repo.dir, "log", "-1", "--format=%s").trim()).toBe("feat: add a");
+  expect(rejected).toBe(true);
+  expect(wt.commits(repo.dir).at(-1)).toBe("feat: add a");
 });
 
 test("[task-runner] tasks run in dependency order with one step row per attempt under the execute step", async () => {
@@ -423,7 +412,7 @@ test("[diagnostic-and-review] a change a reviewer makes anyway fails the run and
     writeFileSync(join(spec.cwd, "src/report/evil.ts"), "changed\n");
     return { ok: { status: "pass", summary: "ok" } };
   };
-  const { h, repo } = rig({
+  const { h, repo, wt } = rig({
     policies: "policies:\n  builder:\n    review: { agent: reviewer }\n",
     script: {
       architect: [{ ok: TWO }],
@@ -434,7 +423,7 @@ test("[diagnostic-and-review] a change a reviewer makes anyway fails the run and
   });
   const out = await executeRun(h.deps, h.ctx);
   expect(out).toMatchObject({ state: "failed", reason: "review_modified_worktree:reviewer" });
-  expect(git(repo.dir, "log", "--name-only", "--format=%s")).not.toContain("evil.ts");
+  expect(wt.committedPaths(repo.dir)).not.toContain("src/report/evil.ts");
 });
 
 test("[diagnostic-and-review] the diagnostic is read-only too: its tools are denied and a change it makes anyway fails the run", async () => {
@@ -532,14 +521,12 @@ test("[diagnostic-and-review] a reviewer change past the display diff's size cap
 });
 
 test("[diagnostic-and-review] a worktree that cannot be read stops acceptance instead of counting as unchanged", async () => {
-  const { h } = rig({
+  const { h, wt } = rig({
     policies: REVIEW_POLICY,
     script: {
       architect: [{ ok: TWO }],
       builder: [writes("src/report/a.ts")],
-      reviewer: [
-        reviewerChanges((cwd) => rmSync(join(cwd, ".git"), { recursive: true, force: true })),
-      ],
+      reviewer: [reviewerChanges((cwd) => wt.makeUnreadable(cwd))],
       validator: [PASS],
     },
   });
@@ -549,7 +536,7 @@ test("[diagnostic-and-review] a worktree that cannot be read stops acceptance in
 });
 
 test("[diagnostic-and-review] a passing review does not use the review-failure budget; a checkpoint failure uses an attempt", async () => {
-  const { h, repo } = rig({
+  const { h, wt } = rig({
     policies:
       "policies:\n  builder:\n    max_attempts: 3\n    review: { agent: reviewer, max_iterations: 2 }\n",
     script: {
@@ -564,18 +551,13 @@ test("[diagnostic-and-review] a passing review does not use the review-failure b
       validator: [PASS],
     },
   });
-  hook(
-    repo.dir,
-    "pre-commit",
-    `const fs = require("node:fs");
-const { execFileSync } = require("node:child_process");
-const staged = execFileSync("git", ["diff", "--cached", "--name-only"], { encoding: "utf8" });
-const marker = ".git/hook-ran";
-if (!staged.includes("src/report/a.ts") || fs.existsSync(marker)) process.exit(0);
-fs.writeFileSync(marker, "1");
-console.log("lint: rejected once");
-process.exit(1);`,
-  );
+  // The hook rejects the first commit that touches the file, then lets later ones through.
+  let rejected = false;
+  wt.onCommit((paths) => {
+    if (!paths.includes("src/report/a.ts") || rejected) return undefined;
+    rejected = true;
+    return "lint: rejected once";
+  });
   expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
   // No replan: the failed review still got a builder attempt that saw its findings.
   expect(h.scripted.callsFor("architect")).toHaveLength(1);
@@ -627,7 +609,7 @@ test("[diagnostic-and-review] the builder attempt is finished when its reviewer 
 
 test("[task-runner] a run cancelled after the agent returned does not commit the accepted task", async () => {
   let abort = () => {};
-  const { h, repo } = rig({
+  const { h, repo, wt } = rig({
     // The abort lands while the post guards run, after the agent's own step has returned.
     policies: "policies:\n  builder:\n    guards:\n      post: [schema, abort_now]\n",
     extraGuards: {
@@ -647,6 +629,6 @@ test("[task-runner] a run cancelled after the agent returned does not commit the
   });
   abort = () => h.controller.abort();
   expect((await executeRun(h.deps, h.ctx)).state).toBe("cancelled");
-  expect(git(repo.dir, "log", "--format=%s")).not.toContain("feat: add a");
+  expect(wt.commits(repo.dir)).not.toContain("feat: add a");
   expect(finishedOf(builderRow(h))).toEqual(["cancelled"]);
 });

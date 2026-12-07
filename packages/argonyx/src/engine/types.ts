@@ -10,6 +10,7 @@ import type { ResolvedProfile } from "../config/profiles.js";
 import type { ProjectSettings } from "../config/project-settings.js";
 import type { Store } from "../db/store.js";
 import type { DefinitionSet, WorkflowDef } from "../definitions/resolve.js";
+import type { Worktree } from "../plan/worktree.js";
 import type { GuardRegistry, WorktreeSnapshot } from "./guards.js";
 import type { ActionRegistry, CheckRegistry, StepHandlerRegistry } from "./registries.js";
 
@@ -33,6 +34,8 @@ export interface EngineDeps {
   checks: CheckRegistry;
   projectSettings: ProjectSettings;
   snapshot?: (worktreePath: string) => Promise<WorktreeSnapshot>;
+  /** What the engine asks git about the worktree; tests supply an in-memory fake. */
+  worktree: Worktree;
   toolPolicy?: (call: ToolCallInfo, ctx: RunContext) => ToolDecision;
   commitAccepted?: (worktreePath: string, message: string | undefined) => Promise<CommitResult>;
   logger: StructuredLogger;

@@ -1,16 +1,12 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import type { PlanStep } from "../../../src/definitions/schemas.js";
 import { executeRun, resumeRun } from "../../../src/engine/interpreter.js";
 import { loadPlan } from "../../../src/plan/index.js";
 import { replan } from "../../../src/plan/replan.js";
-import { git } from "../../gates/git-fixture.js";
 import { exported } from "../../support/engine/harness.js";
 import { lim, PASS, planOf, rig, writes } from "./rig.js";
-
-// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
-vi.setConfig({ testTimeout: 60_000 });
 
 const THREE = planOf([
   { id: "one" },
@@ -70,7 +66,7 @@ test("[replan] exhausting a task triggers runPlanRound with the evidence passed 
 });
 
 test("[replan] the failed task's uncommitted changes are discarded before the replan and committed work is kept", async () => {
-  const { h, repo } = replanRig();
+  const { h, repo, wt } = replanRig();
   // What the worktree looks like at the moment the planner is called for the replan.
   const seen: Array<{ partial: boolean; one: boolean }> = [];
   const run = h.deps.runAgent;
@@ -86,13 +82,13 @@ test("[replan] the failed task's uncommitted changes are discarded before the re
   await executeRun(h.deps, h.ctx);
   // The second planner call is the replan: partial work already gone, committed work still there.
   expect(seen[1]).toEqual({ partial: false, one: true });
-  const subjects = git(repo.dir, "log", "--format=%s").trim().split("\n");
+  const subjects = wt.commits(repo.dir);
   expect(subjects).toContain("feat: add one");
   expect(subjects).toContain("feat: add two");
   expect(existsSync(join(repo.dir, "src/report/one.ts"))).toBe(true);
   // The partial file was never committed and was removed at the replan.
   expect(existsSync(join(repo.dir, "src/report/partial.ts"))).toBe(false);
-  expect(git(repo.dir, "status", "--porcelain").trim()).toBe("");
+  expect(wt.dirty(repo.dir)).toEqual([]);
 });
 
 test("[replan] an accepted revision is recorded, the spec file is rewritten, and only the remaining tasks run", async () => {
@@ -260,7 +256,7 @@ test("[bounds-and-resume] a resume resets the replan counter", async () => {
 });
 
 test("[bounds-and-resume] after a pause the task's scope baseline is kept, so a rejected out-of-scope file is never committed", async () => {
-  const { h, repo } = rig({
+  const { h, repo, wt } = rig({
     execute: "    on_exhausted: stuck\n    max_replans: 0\n",
     policies: "policies:\n  builder:\n    guards:\n      post: [schema, scope]\n",
     limits: { max_attempts: lim(1) },
@@ -276,9 +272,8 @@ test("[bounds-and-resume] after a pause the task's scope baseline is kept, so a 
   });
   expect((await executeRun(h.deps, h.ctx)).state).toBe("paused");
   expect((await resumeRun(h.deps, h.ctx, { kind: "approved" })).state).toBe("paused");
-  const committed = git(repo.dir, "log", "--name-only", "--format=%s").split("\n");
-  expect(committed).not.toContain("outside/a.ts");
-  expect(committed).not.toContain("feat: keep it");
+  expect(wt.committedPaths(repo.dir)).not.toContain("outside/a.ts");
+  expect(wt.commits(repo.dir)).not.toContain("feat: keep it");
   expect(existsSync(join(repo.dir, "outside/a.ts"))).toBe(true);
 });
 
