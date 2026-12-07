@@ -49,6 +49,8 @@ const RAW_LIMIT = 4000;
  */
 export async function replan(args: ReplanArgs): Promise<ReplanResult> {
   const { deps, ctx, view, planStep } = args;
+  // The discard is the one place uncommitted work is deleted; a cancelled run must not do it.
+  if (ctx.signal.aborted) return { k: "cancelled" };
   const discarded = await discardUncommitted(ctx.worktreePath);
   if (!discarded.ok) return { k: "failed", reason: `discard_failed:${discarded.error}` };
 

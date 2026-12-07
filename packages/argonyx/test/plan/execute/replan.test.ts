@@ -1,8 +1,10 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import type { PlanStep } from "../../../src/definitions/schemas.js";
 import { executeRun, resumeRun } from "../../../src/engine/interpreter.js";
 import { loadPlan } from "../../../src/plan/index.js";
+import { replan } from "../../../src/plan/replan.js";
 import { git } from "../../gates/git-fixture.js";
 import { exported } from "../../support/engine/harness.js";
 import { lim, PASS, planOf, rig, writes } from "./rig.js";
@@ -317,4 +319,34 @@ test("[replan] the planner receives the stored, redacted evidence, never the raw
   expect(prompt).toContain("the login failed with");
   expect(prompt).not.toContain("hunter2hunter2");
   expect(prompt).toContain("[REDACTED]");
+});
+
+test("[replan] a run cancelled before the replan keeps the failed task's uncommitted work", async () => {
+  const { h, repo } = rig({ script: { architect: [{ ok: THREE }] } });
+  const planStep = h.ctx.workflow.steps[0] as PlanStep;
+  writeFileSync(join(repo.dir, "partial.ts"), "half done\n");
+  h.controller.abort();
+  const out = await replan({
+    deps: h.deps,
+    ctx: h.ctx,
+    view: {
+      stepId: "s",
+      path: "1",
+      results: new Map(),
+      artifacts: new Map(),
+      baseline: () => ({ attempts: 0, iterations: 0 }),
+    },
+    step: { kind: "execute_plan", id: "build", executePlan: "plan" },
+    planStep,
+    planStepRowId: "p",
+    ordinal: 1,
+    current: { plan: THREE.plan as never, spec: "spec" },
+    completed: [],
+    completedTasks: "[]",
+    evidence: "{}",
+    failingTaskId: "two",
+  });
+  expect(out).toEqual({ k: "cancelled" });
+  expect(existsSync(join(repo.dir, "partial.ts"))).toBe(true);
+  expect(h.scripted.callsFor("architect")).toHaveLength(0);
 });
