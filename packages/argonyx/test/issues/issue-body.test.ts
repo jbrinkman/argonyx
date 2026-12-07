@@ -130,3 +130,19 @@ test("[issue-body] findings from one body are all reported together", () => {
   expect(found).toEqual(expect.arrayContaining(["missing_section", "dependencies_missing"]));
   expect(found.length).toBeGreaterThan(3);
 });
+
+test("[issue-body] a Verify line detached from its criterion by unrelated prose is not accepted", () => {
+  const detached = GOOD_ISSUE.replace(
+    "2. The file has one row per record and a header row\n   Verify: open the file and count rows",
+    "2. The file has one row per record and a header row\n\nUnrelated paragraph\n\n   Verify: open the file and count rows",
+  );
+  expect(codes(detached)).toEqual(["verify_missing"]);
+});
+
+test("[issue-body] a Verify line indented after a blank line still belongs to its criterion", () => {
+  const spaced = GOOD_ISSUE.replace(
+    "2. The file has one row per record and a header row\n   Verify:",
+    "2. The file has one row per record and a header row\n\n   Verify:",
+  );
+  expect(codes(spaced)).toEqual([]);
+});

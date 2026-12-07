@@ -67,21 +67,23 @@ export function listItems(
   numbered?: boolean,
 ): ListItem[] {
   const items: ListItem[] = [];
+  let active: ListItem | undefined;
   for (let i = from; i < to; i++) {
     const text = lines[i] as string;
     const m = BULLET.exec(text);
     if (m) {
       const isNumber = /^\d/.test(m[1] as string);
       if (numbered === undefined || numbered === isNumber) {
-        items.push({ text: (m[2] as string).trim(), line: i + 1, block: [text] });
+        active = { text: (m[2] as string).trim(), line: i + 1, block: [text] };
+        items.push(active);
+      } else {
+        active = undefined;
       }
       continue;
     }
-    const last = items[items.length - 1];
-    if (last && /^[ \t]+\S/.test(text)) last.block.push(text);
-    else if (text.trim() !== "" && !/^[ \t]/.test(text)) {
-      // Unindented prose ends the current item.
-    }
+    // An indented line continues the active item; unindented prose ends it.
+    if (/^[ \t]+\S/.test(text)) active?.block.push(text);
+    else if (text.trim() !== "") active = undefined;
   }
   return items;
 }
