@@ -60,7 +60,8 @@ export async function admitCandidates(
   const fresh: Array<{ issue: Issue; previousRunId?: string }> = [];
   for (const entry of due) {
     const issue = await source.getIssue(entry.summary.key);
-    if (issue === null || issue.state === "closed") {
+    // The poll list can be stale: the trigger may have been removed since it was read.
+    if (issue === null || issue.state === "closed" || !issue.markers.has("trigger")) {
       store.clearWaitingIssue(projectId, entry.summary.key);
       continue;
     }

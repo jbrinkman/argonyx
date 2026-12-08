@@ -64,3 +64,18 @@ test("active_run_exists is ignored", async () => {
   expect(rig.lines.warn).toEqual([]);
   await rig.manager.shutdown(1000);
 });
+
+test("an issue that lost its trigger between the poll list and the fresh read is not started", async () => {
+  const rig = await makeWatchRig();
+  const real = rig.fx.source.getIssue.bind(rig.fx.source);
+  rig.override.getIssue = async (key: string) => {
+    const issue = await real(key);
+    if (!issue) return issue;
+    const markers = new Set(issue.markers);
+    markers.delete("trigger");
+    return { ...issue, markers };
+  };
+  await rig.poll();
+  expect(rig.settled).toHaveLength(0);
+  expect(rig.store.lastRunForIssue("p1", rig.key)).toBeUndefined();
+});
