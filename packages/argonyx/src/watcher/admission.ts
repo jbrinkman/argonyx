@@ -84,105 +84,110 @@ export async function admitCandidates(
 
   let limit: CapacityLimit | undefined;
   const waitingForCapacity: string[] = [];
-  for (const { issue, previousRunId } of fresh) {
-    const verdict = verdicts.get(issue.key) ?? { kind: "admit" as const };
-    if (verdict.kind === "bad") {
-      store.clearWaitingIssue(projectId, issue.key);
-      await admissionNotice({
-        store,
-        source,
-        logger,
-        projectId,
-        issue,
-        reason: "bad_dependency",
-        detail: verdict.detail,
-      });
-      continue;
-    }
-    if (verdict.kind === "retry" || verdict.kind === "waiting") {
-      const previous = store.getWaitingIssue(projectId, issue.key);
-      const row = waitingAfterCheck(previous, {
-        projectId,
-        issueRef: issue.key,
-        updatedAt: issue.updatedAt,
-        now: nowDate,
-        base: interval,
-        max: maxBackoff,
-      });
-      store.setWaitingIssue(row);
-      if (verdict.kind === "waiting")
-        recordBlocked(deps, projectId, issue.key, verdict.open, row.next_check_at);
-      continue;
-    }
+  try {
+    for (const { issue, previousRunId } of fresh) {
+      const verdict = verdicts.get(issue.key) ?? { kind: "admit" as const };
+      if (verdict.kind === "bad") {
+        store.clearWaitingIssue(projectId, issue.key);
+        await admissionNotice({
+          store,
+          source,
+          logger,
+          projectId,
+          issue,
+          reason: "bad_dependency",
+          detail: verdict.detail,
+        });
+        continue;
+      }
+      if (verdict.kind === "retry" || verdict.kind === "waiting") {
+        const previous = store.getWaitingIssue(projectId, issue.key);
+        const row = waitingAfterCheck(previous, {
+          projectId,
+          issueRef: issue.key,
+          updatedAt: issue.updatedAt,
+          now: nowDate,
+          base: interval,
+          max: maxBackoff,
+        });
+        store.setWaitingIssue(row);
+        if (verdict.kind === "waiting")
+          recordBlocked(deps, projectId, issue.key, verdict.open, row.next_check_at);
+        continue;
+      }
 
-    const route = chooseRoute(issue.attributes, project.projectSettings.settings.routing);
-    const lookup = await workflowExists({
-      git: deps.git,
-      repoPath: project.repoPath,
-      ref,
-      configRepoPath: project.configRepoPath,
-      builtIn: deps.builtIn,
-      name: route.workflow,
-    });
-    if (!lookup.ok) {
-      // Unknown, not missing: say nothing to the issue and look again on the next poll.
+      const route = chooseRoute(issue.attributes, project.projectSettings.settings.routing);
+      const lookup = await workflowExists({
+        git: deps.git,
+        repoPath: project.repoPath,
+        ref,
+        configRepoPath: project.configRepoPath,
+        builtIn: deps.builtIn,
+        name: route.workflow,
+      });
+      if (!lookup.ok) {
+        // Unknown, not missing: say nothing to the issue and look again on the next poll.
+        logger.warn(
+          { project_id: projectId, issue: issue.key },
+          `workflow "${route.workflow}" for issue #${issue.key} could not be read: ${lookup.error.split("\n")[0]}`,
+        );
+        continue;
+      }
+      if (!lookup.exists) {
+        store.clearWaitingIssue(projectId, issue.key);
+        await admissionNotice({
+          store,
+          source,
+          logger,
+          projectId,
+          issue,
+          reason: "missing_workflow",
+          detail: `Routing chose the workflow "${route.workflow}" (${route.rule}), but no layer has it.`,
+        });
+        continue;
+      }
+
+      if (limit) {
+        // A cap already refused an earlier issue this poll; this one waits for capacity too.
+        waitingForCapacity.push(issue.key);
+        continue;
+      }
+      const result = await manager.start(project, {
+        issue,
+        workflowName: route.workflow,
+        routeRule: route.rule,
+        ...(previousRunId !== undefined ? { previousRunId } : {}),
+        resolvedBy: "poll",
+      });
+      if (result.ok) {
+        store.clearWaitingIssue(projectId, issue.key);
+        deps.capacity.started(projectId, issue.key);
+        continue;
+      }
+      if (result.reason === "active_run_exists") continue;
+      if (result.reason === "no_capacity" && result.limit) {
+        // The rest of the issues still get their dependency and routing handling; only the
+        // start is skipped. The cap is reported once, after the loop, with who is waiting.
+        limit = result.limit;
+        waitingForCapacity.push(issue.key);
+        continue;
+      }
       logger.warn(
         { project_id: projectId, issue: issue.key },
-        `workflow "${route.workflow}" for issue #${issue.key} could not be read: ${lookup.error.split("\n")[0]}`,
+        `issue #${issue.key} was not started: ${result.reason}${result.detail ? ` (${result.detail})` : ""}`,
       );
-      continue;
-    }
-    if (!lookup.exists) {
-      store.clearWaitingIssue(projectId, issue.key);
-      await admissionNotice({
-        store,
-        source,
-        logger,
+      store.recordProviderEvent({
         projectId,
-        issue,
-        reason: "missing_workflow",
-        detail: `Routing chose the workflow "${route.workflow}" (${route.rule}), but no layer has it.`,
+        issueRef: issue.key,
+        kind: "admission_failed",
+        detail: { reason: result.reason, message: result.detail ?? "" },
       });
-      continue;
     }
-
-    if (limit) {
-      // A cap already refused an earlier issue this poll; this one waits for capacity too.
-      waitingForCapacity.push(issue.key);
-      continue;
-    }
-    const result = await manager.start(project, {
-      issue,
-      workflowName: route.workflow,
-      routeRule: route.rule,
-      ...(previousRunId !== undefined ? { previousRunId } : {}),
-      resolvedBy: "poll",
-    });
-    if (result.ok) {
-      store.clearWaitingIssue(projectId, issue.key);
-      deps.capacity.started(projectId, issue.key);
-      continue;
-    }
-    if (result.reason === "active_run_exists") continue;
-    if (result.reason === "no_capacity" && result.limit) {
-      // The rest of the issues still get their dependency and routing handling; only the
-      // start is skipped. The cap is reported once, after the loop, with who is waiting.
-      limit = result.limit;
-      waitingForCapacity.push(issue.key);
-      continue;
-    }
-    logger.warn(
-      { project_id: projectId, issue: issue.key },
-      `issue #${issue.key} was not started: ${result.reason}${result.detail ? ` (${result.detail})` : ""}`,
-    );
-    store.recordProviderEvent({
-      projectId,
-      issueRef: issue.key,
-      kind: "admission_failed",
-      detail: { reason: result.reason, message: result.detail ?? "" },
-    });
+  } finally {
+    // Reported even when a later issue's handling throws: the watcher turns off the manager's own
+    // capacity reporting, so this is the only record of the refusal.
+    if (limit) deps.capacity.refused(projectId, limit, waitingForCapacity);
   }
-  if (limit) deps.capacity.refused(projectId, limit, waitingForCapacity);
 }
 
 /** One `blocked` event and one INFO line per change of the open-dependency set. */

@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { ProviderError } from "../../src/providers/errors.js";
 import { makeWatchRig } from "./rig.js";
 
 test("candidates are admitted oldest trigger first, after a fresh getIssue each", async () => {
@@ -131,4 +132,24 @@ test("the limit event records which settings supplied the cap that refused the r
   await fromUser.pollNow();
   expect(fromUser.store.recentLimitEvents("p1").map((e) => e.source)).toEqual(["user_settings"]);
   await fromUser.manager.shutdown(1000);
+});
+
+test("a cap refusal is still reported when a later issue's handling throws", async () => {
+  const rig = await makeWatchRig({ perProjectCap: 1, script: { worker: [{ hang: true }] } });
+  await rig.fx.advanceTime();
+  const waiting = await rig.fx.human.createIssue({ title: "w", body: "x", markers: ["trigger"] });
+  await rig.fx.advanceTime();
+  await rig.fx.human.createIssue({ title: "x", body: "Dependencies: 12", markers: ["trigger"] });
+  // The bad issue's notice fails with a transient provider error, ending the loop early.
+  rig.override.postComment = async () => {
+    throw new ProviderError("transient", "try again");
+  };
+  await rig.pollNow();
+  const warns = rig.lines.warn.filter((l) => l.includes("LIMIT HIT"));
+  expect(warns).toHaveLength(1);
+  expect(warns[0]).toContain(`#${waiting}`);
+  expect(
+    rig.store.recentLimitEvents("p1").filter((e) => e.limit_key === "concurrency_per_project"),
+  ).toHaveLength(1);
+  await rig.manager.shutdown(1000);
 });
