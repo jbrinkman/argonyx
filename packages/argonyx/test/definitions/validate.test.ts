@@ -530,6 +530,36 @@ describe("rule 6: conditions", () => {
     });
     expect(codes(result)).toContain("condition_no_result");
   });
+  it("resolves a condition on a plan step against the planner's result schema (spec 16 R2)", async () => {
+    const planner = agentMd("planner", {
+      extra: "",
+    }).replace("enum: [pass, fail]", "enum: [ok, blocked]");
+    const wf = (literal: string) =>
+      lines(
+        "name: w",
+        "steps:",
+        "  - id: plan",
+        "    plan:",
+        "      planner: planner",
+        "      reviewers: []",
+        "      max_rounds: 2",
+        "      on_exhausted: fail",
+        "  - id: g",
+        "    agent: a",
+        `    if: \${{ steps.plan.result.status == '${literal}' }}`,
+      );
+    const ok = await validate({
+      agents: { planner, a: agentMd("a") },
+      workflows: { w: wf("blocked") },
+    });
+    expect(codes(ok)).not.toContain("condition_no_result");
+    expect(codes(ok)).not.toContain("condition_literal");
+    const bad = await validate({
+      agents: { planner, a: agentMd("a") },
+      workflows: { w: wf("maybe") },
+    });
+    expect(codes(bad)).toContain("condition_literal");
+  });
   it("accepts a check status, and checks the status values it declares", async () => {
     const ok = await validate({
       agents: { a: agentMd("a") },

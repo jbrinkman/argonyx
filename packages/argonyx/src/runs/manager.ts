@@ -556,6 +556,7 @@ export class RunManager {
       now: this.deps.now ?? (() => new Date()),
       newId: this.deps.newId ?? randomUUID,
       git: this.git,
+      exec: this.exec,
     });
     const ctx: RunContext = {
       runId: active.runId,

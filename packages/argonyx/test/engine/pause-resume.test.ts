@@ -69,6 +69,36 @@ test("[pause-resume] results and artifacts from before the pause are available a
   expect(h.scripted.callsFor("builder")[0]?.task).toContain("## plan\nTHE PLAN");
 });
 
+test("[pause-resume] the artifact of a plan step from before the pause is available after resume", async () => {
+  const h = harness({
+    workflow: `name: t
+punch_outs:
+  approve-plan: { message: "Approve the plan?" }
+steps:
+  - id: plan-it
+    plan:
+      planner: planner
+      reviewers: []
+      max_rounds: 2
+      on_exhausted: fail
+  - id: gate
+    punch_out: approve-plan
+  - id: build
+    agent: builder
+    inputs:
+      plan: "\${{ steps.plan-it.artifact }}"
+`,
+    script: { builder: [ok] },
+    handlers: {
+      plan: async () => ({ kind: "completed", result: { status: "ok" }, artifact: "THE SPEC" }),
+    },
+  });
+  await executeRun(h.deps, h.ctx);
+  const out = await resumeRun(h.deps, h.ctx, { kind: "approved" });
+  expect(out).toEqual({ state: "success" });
+  expect(h.scripted.callsFor("builder")[0]?.task).toContain("## plan\nTHE SPEC");
+});
+
 test("[pause-resume] rejection finishes the run failed with reason rejected", async () => {
   const h = harness({
     workflow: SIMPLE,

@@ -8,6 +8,7 @@ import { parseProjectSettings } from "../../src/config/project-settings.js";
 import { DEFAULT_USER_SETTINGS, type UserSettings } from "../../src/config/user-settings.js";
 import { FsSource } from "../../src/definitions/sources.js";
 import type { ActionRegistry, EngineAction } from "../../src/engine/registries.js";
+import type { ProcessRunner } from "../../src/gates/process.js";
 import { LocalCodeHost } from "../../src/providers/local/host.js";
 import type { Marker } from "../../src/providers/types.js";
 import { type ManagerDeps, RunManager } from "../../src/runs/manager.js";
@@ -84,6 +85,12 @@ export interface RigOptions {
   /** A git config repo path; when `dirty`, an uncommitted file is left in it. */
   configRepo?: "clean" | "dirty";
   actions?: Record<string, EngineAction["run"]>;
+  /** The built-in library directory to read in place; default: an empty library (just `library.yaml`). */
+  builtInDir?: string;
+  /** The manager's `exec` option: the process runner for gates and setup (tests pass `fakeCommands()`). */
+  exec?: ProcessRunner;
+  /** The body of the issue the rig creates; default "Please.". */
+  issueBody?: string;
   /** Leave the manager's `actions` option unset, so it builds the real delivery registry. */
   realActions?: boolean;
   /** The manager's `reportCapacity` option (the watcher turns it off). */
@@ -222,8 +229,9 @@ export async function makeRig(options: RigOptions = {}) {
     logger,
     scheduler,
     runAgent: (options.runAgent ?? scripted.run) as never,
-    builtIn: new FsSource(builtIn),
+    builtIn: new FsSource(options.builtInDir ?? builtIn),
     git: fake,
+    ...(options.exec ? { exec: options.exec } : {}),
     ...(options.realActions ? {} : { actions }),
     ...(options.modelRuntime === "default" ? {} : { modelRuntime: options.modelRuntime ?? null }),
     newId: () => `id-${++n}`,
@@ -234,7 +242,7 @@ export async function makeRig(options: RigOptions = {}) {
 
   const key = await fx.human.createIssue({
     title: "Add export",
-    body: "Please.",
+    body: options.issueBody ?? "Please.",
     markers: ["trigger"],
   });
   const admission = async (issueKey = key, extra: Partial<Admission> = {}): Promise<Admission> => {

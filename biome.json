@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!.argonyx", "!docs", "!pnpm-lock.yaml"]
+    "includes": ["**", "!.argonyx", "!docs", "!pnpm-lock.yaml", "!packages/argonyx/library"]
   },
   "formatter": {
     "indentStyle": "space",

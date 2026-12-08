@@ -72,7 +72,7 @@ export async function makeWatchRig(options: RigOptions = {}): Promise<WatchRig> 
     manager: rig.manager,
     logger,
     git: rig.git,
-    builtIn: new FsSource(join(rig.root, "builtin")),
+    builtIn: new FsSource(options.builtInDir ?? join(rig.root, "builtin")),
     now: () => clock.now,
     capacity: new CapacityTracker(rig.store, logger),
     swept: new Set(),
