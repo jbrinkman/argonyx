@@ -124,3 +124,37 @@ steps:
   expect(rig.host.opened).toHaveLength(0);
   expect(await rig.markers()).not.toContain("done");
 });
+
+test("[loop] a text comment inside a loop is posted on every iteration, and keeps one identity per iteration", async () => {
+  const rig = await actionRig();
+  let passes = 0;
+  const checks = {
+    resolve: () => async () => ({ status: ++passes < 2 ? "more" : "done", findings: [] }),
+  };
+  const out = await executeRun(
+    { ...rig.deps, actions: rig.registry, checks },
+    {
+      ...rig.ctx,
+      workflow: workflow(
+        `name: t
+steps:
+  - loop: qa
+    max_iterations: 3
+    until: "\${{ steps.again.result.status == 'done' }}"
+    on_exhausted: fail
+    steps:
+      - id: say
+        actions:
+          - post_comment: { kind: text, text: still working }
+      - id: again
+        check: more
+`,
+        "qa",
+      ),
+    },
+  );
+  expect(out).toEqual({ state: "success" });
+  expect(await rig.comments()).toHaveLength(2);
+  const keys = rig.intents().map((i) => i.action_key);
+  expect(new Set(keys.filter((k) => k.startsWith("comment:text:"))).size).toBe(2);
+});

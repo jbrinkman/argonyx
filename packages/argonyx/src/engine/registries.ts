@@ -37,6 +37,11 @@ export interface ActionInfo {
   /** The `actions` step that called the action, and the action's position in that step. */
   stepId?: string;
   index?: number;
+  /**
+   * The path of the loop iteration the step runs in, so a step that runs once per iteration has a
+   * distinct identity each time. Absent for a step outside any loop.
+   */
+  loopPath?: string;
 }
 
 export interface EngineAction {

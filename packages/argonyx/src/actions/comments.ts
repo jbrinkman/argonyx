@@ -162,7 +162,7 @@ export function postCommentAction(env: ActionEnv): EngineAction {
           if (text === "") return failure("empty_text");
           const where =
             info?.stepId !== undefined && info.index !== undefined
-              ? `${info.stepId}:${info.index}`
+              ? `${info.loopPath !== undefined ? `${info.loopPath}/` : ""}${info.stepId}:${info.index}`
               : hash12(text);
           built = { key: commentKey("text", where), body: text };
         }

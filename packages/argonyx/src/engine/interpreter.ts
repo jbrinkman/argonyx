@@ -136,7 +136,12 @@ async function runStep(
         }
         const action = deps.actions.resolve(ref.name);
         if (!action) return fail(`unknown_action:${ref.name}`);
-        const out = await action.run(ctx, deps, ref.args ?? {}, { stepId: step.id, index });
+        const out = await action.run(ctx, deps, ref.args ?? {}, {
+          stepId: step.id,
+          index,
+          // Inside a loop the path up to this step names the iteration (loop, id, iteration number).
+          ...(segs.length > 1 ? { loopPath: pathKey(segs.slice(0, -1)) } : {}),
+        });
         outcomes.push({
           name: ref.name,
           ok: out.ok,

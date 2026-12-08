@@ -56,6 +56,8 @@ An action that returns `ok: false` fails its step with the reason; the run ends 
 
 `<hash12>` is the first 12 hex characters of the sha-256 of the comment text, so a blocked-plan comment and the later accepted-plan comment are different intents, and a repeat of the same text is not posted twice.
 
+A `text` comment in a step inside a `loop` is keyed per iteration: the key is `comment:text:<loop iteration path>/<stepId>:<index>`, so each pass posts its own comment while a retry of the same pass posts nothing new.
+
 `original_issue` (written by `update_issue`) and `pause` (written by the run manager when a run pauses) are not available to a workflow; asking for them is `unsupported_kind`.
 
 ### `commit_and_push`
