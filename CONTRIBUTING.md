@@ -13,13 +13,13 @@ pnpm check      # format check, lint, typecheck, and unit tests. This is the gat
 pnpm test:integration   # real-tool tests against local stand-ins. Not part of the gate.
 ```
 
-CI runs the same checks as `pnpm check` (format, lint, typecheck, unit tests, with tests across Ubuntu, macOS, and Windows on Node 24 and 26) plus `pnpm audit` on every push. The integration suite runs nightly and on demand. Keep changes scoped to the task. Do not refactor unrelated code.
+CI runs the same checks as `pnpm check` (format, lint, typecheck, unit tests, with tests across Ubuntu, macOS, and Windows on Node 24 and 26) plus `pnpm audit` on every push. The integration suite runs nightly, on demand, and on pull requests that change the real git implementation, its contract or the integration tests; it does not run on every push. Keep changes scoped to the task. Do not refactor unrelated code.
 
 Windows failures only show up in CI when you develop on macOS or Linux. Build paths with `node:path` and never compare them as strings with a hard-coded `/` or `\`; when a test checks a path in output, accept both separators. Do not assume `\n` line endings in files that git or a tool wrote, `sh` or `.sh` scripts, `chmod` modes, or case-sensitive file names. Before pushing, review the diff for these. This matches `AGENTS.md`.
 
 ## Tests and git
 
-All git goes through the `Git` interface (`packages/argonyx/src/git/types.ts`); only `src/git/node-git.ts` spawns git, and it stays a thin veneer. Unit tests (`packages/*/test`) never spawn git or any other external tool and use `FakeGit` (`packages/argonyx/test/support/fake-git.ts`). Tests that run a real tool against a local stand-in are integration tests (`packages/*/test-integration`, `pnpm test:integration`); they test only the thin real implementation and run nightly in CI, not on every push. Both `FakeGit` and `nodeGit` pass the shared contract in `test/support/git-contract.ts`. This matches `AGENTS.md`.
+All git goes through the `Git` interface (`packages/argonyx/src/git/types.ts`); only `src/git/node-git.ts` spawns git, and it stays a thin veneer. Unit tests (`packages/*/test`) never spawn git or any other external tool and use `FakeGit` (`packages/argonyx/test/support/fake-git.ts`). Tests that run a real tool against a local stand-in are integration tests (`packages/*/test-integration`, `pnpm test:integration`); they test only the thin real implementation and run in CI nightly, on demand, and only on pull requests that touch the real implementation, its contract or the integration tests, not on every push. Both `FakeGit` and `nodeGit` pass the shared contract in `test/support/git-contract.ts`. This matches `AGENTS.md`.
 
 ## Test-driven development
 

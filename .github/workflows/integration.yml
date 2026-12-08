@@ -2,11 +2,21 @@ name: Integration
 
 # Tests that run real external tools against local stand-ins (for example the real git
 # implementation against a temporary repository). They are not part of `pnpm check` and do not run
-# on every push: nightly, and on demand from the Actions tab.
+# on every push: nightly, on demand from the Actions tab, and on a pull request that changes the
+# real implementation, its shared contract, or these tests (so the change is verified before merge).
+# A path-filtered run is skipped when nothing matches, so do not make it a required check.
 on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "packages/argonyx/src/git/**"
+      - "packages/argonyx/src/gates/process.ts"
+      - "packages/argonyx/test-integration/**"
+      - "packages/argonyx/test/support/git-contract.ts"
+      - "packages/argonyx/test/support/fake-commands.ts"
+      - ".github/workflows/integration.yml"
 
 permissions:
   contents: read
