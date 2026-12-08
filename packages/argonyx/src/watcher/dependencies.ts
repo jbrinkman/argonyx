@@ -45,7 +45,8 @@ async function reachesOrigin(
       if (fetches >= MAX_CYCLE_FETCHES) return false;
       fetches += 1;
       const dep = await source.getIssue(key);
-      if (!dep) continue;
+      // A closed issue is already satisfied: it is not an edge of a live cycle.
+      if (!dep || dep.state === "closed") continue;
       const parsed = parseDependenciesLine(dep.body);
       if (!parsed.ok) continue; // a malformed line is a plain open dependency
       for (const ref of parsed.refs.map(String)) {

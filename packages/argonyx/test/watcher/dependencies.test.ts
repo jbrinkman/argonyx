@@ -181,3 +181,21 @@ test("the cycle search fetches at most MAX_CYCLE_FETCHES issues and a wide graph
   expect(fetches).toBeLessThanOrEqual(MAX_CYCLE_FETCHES);
   expect(verdicts.get("1")?.kind).toBe("waiting");
 });
+
+test("a closed issue on the path is a satisfied edge, not part of a cycle", async () => {
+  const rig = await makeWatchRig();
+  await startOnlyThis(rig);
+  const a = String(Number(rig.key) + 1);
+  const b = String(Number(rig.key) + 2);
+  const c = String(Number(rig.key) + 3);
+  // A depends on open B; B depends on C; C is closed and (stale) depends back on A.
+  expect(await issue(rig, `Dependencies: #${b}`, "a")).toBe(a);
+  expect(await plain(rig, "b", `Dependencies: #${c}`)).toBe(b);
+  expect(await plain(rig, "c", `Dependencies: #${a}`)).toBe(c);
+  await rig.fx.human.close(c);
+  await rig.poll();
+  expect(await rig.markers(a)).not.toContain("failed");
+  expect(await rig.comments(a)).toEqual([]);
+  const blocked = rig.store.providerEvents("p1", { issueRef: a, kind: "blocked" });
+  expect(JSON.parse(blocked[0]?.detail ?? "{}").open).toEqual([b]);
+});
