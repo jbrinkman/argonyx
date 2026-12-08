@@ -97,6 +97,20 @@ describe("update_issue (R5b)", () => {
     expect(await rig.comments()).toHaveLength(1);
   });
 
+  test("a second update with a different artifact fails instead of claiming a body the tracker lacks", async () => {
+    const rig = await rigWithIntake();
+    const first = await rig.run("update_issue", { from: "intake" });
+    expect(first.ok).toBe(true);
+    // The interpreter applies the patch to the run input before the next step.
+    rig.ctx.input.body = first.inputPatch?.body ?? "";
+    const other = GOOD_ISSUE.replace("Export button", "Export action");
+    recordStep(rig.store, rig.runId, "intake2", "agent", { status: "ok", artifact: other });
+    const out = await rig.run("update_issue", { from: "intake2" });
+    expect(out).toMatchObject({ ok: false, detail: { reason: "issue_body_already_updated" } });
+    expect(out.inputPatch).toBeUndefined();
+    expect((await rig.fx.source.getIssue(rig.key))?.body.trim()).toBe(GOOD_ISSUE.trim());
+  });
+
   test("an identical body is a success that changes nothing", async () => {
     const rig = await actionRig();
     rig.ctx.input.body = GOOD_ISSUE;

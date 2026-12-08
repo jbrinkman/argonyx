@@ -36,6 +36,14 @@ export function updateIssueAction(env: ActionEnv): EngineAction {
       const detail = { beforeHash: sha256(current.body), afterHash: sha256(artifact) };
       if (same(current.body, artifact)) return { ok: true, detail, inputPatch: { body: artifact } };
 
+      // The one update this run is allowed has already happened, so a different artifact would be
+      // skipped by the intent while the action claimed it, leaving later steps with a body the
+      // tracker does not have.
+      const updated = (deps.store.exportRun(ctx.runId)?.intents ?? []).some(
+        (i) => i.action_key === ISSUE_BODY_UPDATE_KEY && i.state === "done",
+      );
+      if (updated) return failure("issue_body_already_updated", { afterHash: detail.afterHash });
+
       // A person edited the issue after admission: the original comment below would preserve stale
       // text and the write would discard their edit, so stop and let a human decide.
       if (!same(current.body, ctx.input.body)) {
