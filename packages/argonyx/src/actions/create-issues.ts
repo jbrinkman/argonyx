@@ -107,6 +107,16 @@ export function createIssuesAction(env: ActionEnv): EngineAction {
         if (!checked.ok) {
           return failure("invalid_follow_up", { key: f.key, findings: checked.findings, created });
         }
+        // Every issue carries exactly one epic label. The plan rules reject an empty epic; this is
+        // the backstop, so a missing one is visible instead of an unlabelled issue.
+        const epic = f.epic.trim();
+        if (epic === "") {
+          return failure("invalid_follow_up", {
+            key: f.key,
+            findings: ["the follow-up has an empty epic, so it cannot get its epic label"],
+            created,
+          });
+        }
         const title = bodyTitle(resolved.body) ?? f.title;
         const outcome = await withIntent(
           deps.store,
@@ -119,7 +129,7 @@ export function createIssuesAction(env: ActionEnv): EngineAction {
               const made = await env.source.createIssue({
                 title,
                 body: resolved.body,
-                labels: f.epic === "" ? [] : [`epic:${f.epic}`],
+                labels: [`epic:${epic}`],
               });
               return { effectRef: made.key };
             },

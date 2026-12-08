@@ -89,6 +89,27 @@ describe("create_issues (R5)", () => {
     expect(await rig.fx.source.getIssue("3")).toBeNull();
   });
 
+  test.each([
+    ["empty", ""],
+    ["whitespace-only", "  "],
+  ])(
+    "a follow-up with an %s epic fails instead of being created without an epic label",
+    async (_name, epic) => {
+      const rig = await actionRig();
+      seedPlan(rig, {
+        plan: withFollowUps([
+          followUp("good", "A fine follow-up"),
+          followUp("bad", "Needs a label", "none", epic),
+        ]),
+      });
+      const out = await rig.run("create_issues", { from: "plan" });
+      expect(out).toMatchObject({ ok: false, detail: { reason: "invalid_follow_up", key: "bad" } });
+      expect(JSON.stringify(out.detail)).toContain("epic");
+      expect(await rig.fx.source.getIssue("2")).not.toBeNull();
+      expect(await rig.fx.source.getIssue("3")).toBeNull();
+    },
+  );
+
   test("a second call for the same plan step does not create an issue twice", async () => {
     const rig = await actionRig();
     seedPlan(rig, {
