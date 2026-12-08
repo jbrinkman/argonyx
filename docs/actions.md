@@ -18,7 +18,9 @@ Spec: `.argonyx/spec/vibe-arg-15-delivery-actions.md`.
 
 ## Idempotency and canonical keys
 
-Every external write goes through an intent row (`withIntent`) keyed by the run and a canonical action key, so a re-run or a crash never repeats a marker write, comment, push, or PR. Follow-up issues are the exception: see the known caveat under `create_issues`. The run manager and a workflow action that write the same thing use the same key, so they are one intent.
+Every external write goes through an intent row (`withIntent`) keyed by the run and a canonical action key, so within one run a retry or a re-run never repeats a marker write, comment, push, or PR. The run manager and a workflow action that write the same thing use the same key, so they are one intent.
+
+A run lost to a crash is closed `interrupted` and re-admitted as a new run with a new run id, and intents are per run. The replacement run therefore still avoids repeating a push, a pull request, or a marker, because those are probed at the provider (the remote branch, the pull request for the branch, the issue's markers). It can repeat a comment, because the comment probe looks for the `argonyx-run: <runId>/...` line of its own run, and it can repeat follow-up issues (see the known caveat under `create_issues`). A repeated comment is cosmetic and a human can delete it.
 
 | Key | Written by |
 |---|---|
