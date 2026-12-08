@@ -1,4 +1,3 @@
-import { isProviderError } from "../providers/errors.js";
 import type { Issue, MarkerEvent } from "../providers/types.js";
 import type { ProjectRuntime } from "../runs/types.js";
 import type { WatcherDeps } from "./types.js";
@@ -13,27 +12,19 @@ function latest(
 /**
  * Applies human actions to the project's running and paused runs (spec 14, "Reconcile active
  * runs"). The runs come from the store and each issue is read fresh, because a human who removes
- * both markers drops the issue from `listAdmittable`.
+ * both markers drops the issue from `listAdmittable`. A provider error is not caught here: it
+ * reaches the project's backoff handler, so a rate-limited provider is not read again every tick.
  */
 export async function reconcileRuns(deps: WatcherDeps, project: ProjectRuntime): Promise<void> {
-  const { store, manager, logger } = deps;
+  const { store, manager } = deps;
   const projectId = project.record.project_id;
   const runs = [
     ...store.listRunsByState("paused", projectId),
     ...store.listRunsByState("running", projectId),
   ];
   for (const run of runs) {
-    let issue: Issue | null;
-    try {
-      issue = await project.issueSource.getIssue(run.issue_ref);
-    } catch (error) {
-      if (!isProviderError(error)) throw error;
-      logger.warn(
-        { project_id: projectId, run_id: run.run_id },
-        `could not read issue #${run.issue_ref}: ${error.message}`,
-      );
-      continue;
-    }
+    // A provider failure propagates to pollProject, which applies the project's backoff.
+    const issue: Issue | null = await project.issueSource.getIssue(run.issue_ref);
     const state = store.getRunState(run.run_id);
     if (issue === null || issue.state === "closed") {
       await manager.cancel(run.run_id, "issue_closed");

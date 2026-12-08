@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { ProviderError } from "../../src/providers/errors.js";
 import { waitFor } from "../runs/rig.js";
 import { makeWatchRig, PAUSING } from "./rig.js";
 
@@ -128,4 +129,17 @@ test("an approval records the actor who removed needs-human on the approved even
   await rig.poll();
   const approved = rig.store.exportRun(runId)?.events.filter((e) => e.kind === "approved");
   expect(approved?.at(-1)?.actor).toBe("bob");
+});
+
+test("a provider failure while reading a run's issue backs the project off and skips admission", async () => {
+  const { rig } = await paused();
+  const before = rig.calls.get("getIssue") ?? 0;
+  rig.override.getIssue = async () => {
+    throw new ProviderError("rate_limited", "slow down");
+  };
+  await rig.poll();
+  expect(rig.store.getPollSchedule("p1")?.backoff_minutes).toBe(2);
+  expect(rig.store.providerEvents("p1", { kind: "poll_error" })).toHaveLength(1);
+  // Admission re-reads each candidate with getIssue; the only call is the failing reconcile read.
+  expect((rig.calls.get("getIssue") ?? 0) - before).toBe(1);
 });
