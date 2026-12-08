@@ -558,8 +558,31 @@ export class FakeGit implements Git {
     if (r.pushError !== undefined) return { ok: false, error: r.pushError };
     const sha = c.repo.branchSha(branch);
     if (!sha) return { ok: false, error: `error: src refspec ${branch} does not match any` };
+    // Like a push without force: creating the branch, pushing the same commit, or adding commits on
+    // top of the remote's are accepted; anything else is refused and leaves the remote alone.
+    const existing = r.heads.get(branch);
+    if (existing !== undefined && existing !== sha && !this.reaches(c.repo, sha, existing)) {
+      return {
+        ok: false,
+        error: ` ! [rejected]        ${branch} -> ${branch} (non-fast-forward)`,
+      };
+    }
     r.heads.set(branch, sha);
     return { ok: true };
+  }
+
+  /** True when `ancestor` is `from` or one of its ancestors in this repository's history. */
+  private reaches(repo: FakeRepo, from: string, ancestor: string): boolean {
+    const seen = new Set<string>();
+    const stack = [from];
+    while (stack.length) {
+      const sha = stack.pop() as string;
+      if (sha === ancestor) return true;
+      if (seen.has(sha)) continue;
+      seen.add(sha);
+      stack.push(...(repo.commits.get(sha)?.parents ?? []));
+    }
+    return false;
   }
 
   async isAncestor(cwd: string, ancestor: string, descendant: string): Promise<GitExit> {

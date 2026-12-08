@@ -286,6 +286,36 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
       expect((await git.lsRemoteHead(root, "origin", "feature")).exitCode).toBe(2);
     });
 
+    test("a push is never forced: a fast-forward is accepted and a rewind or other history is refused", async () => {
+      const { git, root, base } = await repo();
+      remote.attachOrigin(git, root);
+      const first = join(tmp(), "wt1");
+      expect(
+        (await git.worktreeAdd(root, { branch: "feature", path: first, startPoint: base })).ok,
+      ).toBe(true);
+      expect(await git.push(root, "origin", "feature")).toEqual({ ok: true });
+      put(first, "w.txt", "w\n");
+      expect((await git.addAll(first)).ok).toBe(true);
+      expect(await commit(git, first, "feat: w")).toEqual({ ok: true });
+      const ahead = await git.resolveCommit(root, "feature");
+      expect(ahead).not.toBe(base);
+      // Adding a commit on top of the remote's is a fast-forward.
+      expect(await git.push(root, "origin", "feature")).toEqual({ ok: true });
+      expect(await git.lsRemoteHead(root, "origin", "feature")).toMatchObject({ exitCode: 0 });
+
+      // Put the local branch back at the older commit: pushing it would rewind the remote.
+      expect((await git.worktreeRemove(root, first)).ok).toBe(true);
+      await git.worktreePrune(root);
+      expect((await git.branchDelete(root, "feature")).ok).toBe(true);
+      const second = join(tmp(), "wt2");
+      expect(
+        (await git.worktreeAdd(root, { branch: "feature", path: second, startPoint: base })).ok,
+      ).toBe(true);
+      expect((await git.push(root, "origin", "feature")).ok).toBe(false);
+      const found = await git.lsRemoteHead(root, "origin", "feature");
+      expect(found.stdout?.split(/\s+/)[0]).toBe(ahead);
+    });
+
     test("a push of a branch that does not exist locally is refused, not thrown", async () => {
       const { git, root } = await repo();
       remote.attachOrigin(git, root);
