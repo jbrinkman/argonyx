@@ -50,6 +50,23 @@ export interface ManagerDeps {
   profile?: { flag?: string; env?: string };
   now?: () => Date;
   newId?: () => string;
+  /**
+   * Whether the manager itself logs and records a limit event each time a cap refuses a run.
+   * Default true. The watcher sets false: it reports a cap wait once per transition (spec 14).
+   */
+  reportCapacity?: boolean;
+}
+
+/** The cap that refused a start or resume, as structured data. */
+export interface CapacityLimit {
+  cap: "global" | "project";
+  /** Runs counted against the cap. */
+  running: number;
+  value: number;
+  /** The setting that sets the cap. */
+  setting: string;
+  /** Whose settings supplied it. */
+  source: "user_settings" | "project_settings";
 }
 
 export type StartResult =
@@ -63,6 +80,8 @@ export type StartResult =
         | "worktree_failed"
         | "provider_unavailable";
       detail?: string;
+      /** Present when `reason` is `no_capacity`. */
+      limit?: CapacityLimit;
     };
 
 export type ResumeResult =
@@ -77,6 +96,8 @@ export type ResumeResult =
         | "definitions_invalid"
         | "provider_unavailable";
       detail?: string;
+      /** Present when `reason` is `no_capacity`. */
+      limit?: CapacityLimit;
     };
 
 export interface Resolution {
@@ -93,6 +114,8 @@ interface ActiveRun {
   controller: AbortController;
   /** Set by `shutdown`: the engine's `cancelled` is recorded as `interrupted` instead. */
   shutdown: boolean;
+  /** Set by `cancel`: why and by whom, recorded on the run's `finished` event. */
+  cancellation?: { reason: string; actor?: string };
   finalized: boolean;
   /** Frees the scheduler slot; safe to call more than once. */
   releaseSlot(): void;
@@ -100,6 +123,22 @@ interface ActiveRun {
   finish(outcome: SettledOutcome): void;
   /** Drops the tracking of a run that never started: frees the slot and `done`, tells no listener. */
   abandon(): void;
+}
+
+function capacityLimit(slot: {
+  cap: "global" | "project";
+  running: number;
+  value: number;
+  setting: string;
+  source: "user_settings" | "project_settings";
+}): CapacityLimit {
+  return {
+    cap: slot.cap,
+    running: slot.running,
+    value: slot.value,
+    setting: slot.setting,
+    source: slot.source,
+  };
 }
 
 const emptyActions: ActionRegistry = { resolve: () => undefined };
@@ -139,7 +178,7 @@ export class RunManager {
     const slot = this.deps.scheduler.tryAcquire(projectId);
     if (!slot.ok) {
       const detail = this.noCapacity(project, admission.issue.key, slot);
-      return { ok: false, reason: "no_capacity", detail };
+      return { ok: false, reason: "no_capacity", detail, limit: capacityLimit(slot) };
     }
     let held = true;
     const release = () => {
@@ -166,13 +205,14 @@ export class RunManager {
     const which = slot.cap === "global" ? "global" : "per-project";
     const detail = `${which} concurrency cap reached: ${slot.running} of ${slot.value} runs active (set by ${slot.setting}); issue ${issueKey} waits for the next poll`;
     const projectId = project.record.project_id;
+    if (this.deps.reportCapacity === false) return detail;
     this.deps.logger.warn({ project_id: projectId, issue: issueKey }, detail);
     this.store.recordLimitEvent({
       projectId,
       limitKey: slot.cap === "global" ? "concurrency_global" : "concurrency_per_project",
       scope: `project ${projectId}, issue ${issueKey}`,
       value: String(slot.value),
-      source: "user_settings",
+      source: slot.source,
       locator: slot.setting,
       consequence: "the run was not started; the watcher admits it when a slot frees",
       notice: detail,
@@ -524,10 +564,20 @@ export class RunManager {
     const { store } = this;
     return {
       ...store,
-      appendRunEvent: (input) =>
-        active.shutdown && input.kind === "finished" && input.outcome === "cancelled"
-          ? store.appendRunEvent({ ...input, outcome: "interrupted", reason: "shutdown" })
-          : store.appendRunEvent(input),
+      appendRunEvent: (input) => {
+        if (input.kind !== "finished" || input.outcome !== "cancelled") {
+          return store.appendRunEvent(input);
+        }
+        if (active.shutdown) {
+          return store.appendRunEvent({ ...input, outcome: "interrupted", reason: "shutdown" });
+        }
+        const { cancellation } = active;
+        return store.appendRunEvent({
+          ...input,
+          ...(cancellation ? { reason: cancellation.reason } : {}),
+          ...(cancellation?.actor !== undefined ? { actor: cancellation.actor } : {}),
+        });
+      },
     };
   }
 
@@ -657,7 +707,14 @@ export class RunManager {
   private async concludeCancelled(active: ActiveRun): Promise<void> {
     const state = this.store.getRunState(active.runId);
     if (state === "running" || state === "paused") {
-      this.store.appendRunEvent({ runId: active.runId, kind: "finished", outcome: "cancelled" });
+      const { cancellation } = active;
+      this.store.appendRunEvent({
+        runId: active.runId,
+        kind: "finished",
+        outcome: "cancelled",
+        ...(cancellation ? { reason: cancellation.reason } : {}),
+        ...(cancellation?.actor !== undefined ? { actor: cancellation.actor } : {}),
+      });
     }
     active.releaseSlot();
     const epoch = this.phase(active.runId);
@@ -813,6 +870,7 @@ export class RunManager {
         ok: false,
         reason: "no_capacity",
         detail: this.noCapacity(project, run.issue_ref, slot),
+        limit: capacityLimit(slot),
       };
     }
     let held = true;
@@ -946,12 +1004,14 @@ export class RunManager {
 
   // ---- cancel, shutdown, sweep ---------------------------------------------------------------
 
-  async cancel(runId: string, rawReason: string): Promise<void> {
+  /** `actor` is who asked for the cancellation, when the provider can say. */
+  async cancel(runId: string, rawReason: string, actor?: string): Promise<void> {
     // The reason is operator text: redact it once, before it is logged, thrown or stored.
     const reason = redact(rawReason);
     const active = this.active.get(runId);
     if (active) {
       this.deps.logger.info({ run_id: runId }, `cancelling run ${runId}: ${reason}`);
+      active.cancellation = { reason, ...(actor !== undefined ? { actor } : {}) };
       active.controller.abort(new Error(reason));
       await active.done;
       return;
@@ -959,7 +1019,13 @@ export class RunManager {
     const run = this.store.getRun(runId);
     const project = run ? this.projects.get(run.project_id) : undefined;
     if (!run || this.store.getRunState(runId) !== "paused") return;
-    this.store.appendRunEvent({ runId, kind: "finished", outcome: "cancelled", reason });
+    this.store.appendRunEvent({
+      runId,
+      kind: "finished",
+      outcome: "cancelled",
+      reason,
+      ...(actor !== undefined ? { actor } : {}),
+    });
     if (!project) return;
     const stub = this.stubActive(project, run);
     const epoch = this.phase(runId);

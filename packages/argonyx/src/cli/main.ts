@@ -10,6 +10,7 @@ import { registerInit } from "./init.js";
 import { registerProject } from "./project.js";
 import { registerPrune } from "./prune.js";
 import { registerValidate } from "./validate.js";
+import { registerWatch } from "./watch.js";
 
 export function packageVersion(): string {
   const url = new URL("../../package.json", import.meta.url);
@@ -59,6 +60,11 @@ export function buildProgram(
   registerPrune(program, {
     ...shared,
     ...(options.openStore ? { openStore: options.openStore } : {}),
+  });
+  registerWatch(program, {
+    ...shared,
+    ...(options.openStore ? { openStore: options.openStore } : {}),
+    ...(options.builtInDir ? { builtInDir: options.builtInDir } : {}),
   });
   return program;
 }

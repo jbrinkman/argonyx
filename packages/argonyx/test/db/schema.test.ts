@@ -21,6 +21,8 @@ const AUDIT = [
   "plan_revisions",
   "intents",
   "intent_events",
+  "admission_intents",
+  "admission_intent_events",
   "limit_events",
   "provider_events",
 ];
@@ -95,6 +97,7 @@ function sample(table: string, col: string, type: string): string {
       steps: "agent",
       step_events: "started",
       intent_events: "pending",
+      admission_intent_events: "pending",
       provider_events: "marker_changed",
     };
     return `'${kinds[table] ?? "x"}'`;

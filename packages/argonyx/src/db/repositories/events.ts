@@ -1,4 +1,4 @@
-import type { LimitEventRow, ProviderEventKind } from "../types.js";
+import type { LimitEventRow, ProviderEventKind, ProviderEventRow } from "../types.js";
 import { type Ctx, jsonOpt, putPayload, redactOpt } from "./shared.js";
 
 export interface ProviderEventInput {
@@ -61,6 +61,20 @@ export function eventsRepo(ctx: Ctx) {
           consequence: ctx.redact(input.consequence),
           noticeHash: putPayload(ctx, input.notice, "limit_notice"),
         },
+      );
+    },
+
+    /** Oldest first. */
+    providerEvents(
+      projectId: string,
+      filter: { issueRef?: string; kind?: ProviderEventKind } = {},
+    ): ProviderEventRow[] {
+      return db.all<ProviderEventRow>(
+        `SELECT * FROM provider_events
+         WHERE project_id = :projectId
+           AND (:issueRef IS NULL OR issue_ref = :issueRef) AND (:kind IS NULL OR kind = :kind)
+         ORDER BY rowid`,
+        { projectId, issueRef: filter.issueRef, kind: filter.kind },
       );
     },
 

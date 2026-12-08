@@ -1,3 +1,6 @@
+/** Which settings file supplied a cap. */
+export type CapSource = "user_settings" | "project_settings";
+
 export type Acquire =
   | { ok: true }
   | {
@@ -9,12 +12,17 @@ export type Acquire =
       value: number;
       /** The setting that sets it. */
       setting: string;
+      /** Whose settings supplied the cap that stopped this run. */
+      source: CapSource;
     };
 
 export interface SchedulerOptions {
   globalCap: number;
-  /** A project's cap; a project may lower it but never raise it above the global cap. */
-  perProjectCap(projectId: string): number;
+  /**
+   * A project's cap; a project may lower it but never raise it above the global cap. A bare
+   * number is the user's setting; the object form says the project's own settings lowered it.
+   */
+  perProjectCap(projectId: string): number | { value: number; source: CapSource };
 }
 
 /**
@@ -39,9 +47,15 @@ export class RunScheduler {
         running: this.total,
         value: globalCap,
         setting: "concurrency.global in the user settings.yaml",
+        source: "user_settings",
       };
     }
-    const projectCap = Math.min(this.options.perProjectCap(projectId), globalCap);
+    const configured = this.options.perProjectCap(projectId);
+    const { value, source } =
+      typeof configured === "number"
+        ? { value: configured, source: "user_settings" as const }
+        : configured;
+    const projectCap = Math.min(value, globalCap);
     const mine = this.perProject.get(projectId) ?? 0;
     if (mine >= projectCap) {
       return {
@@ -50,7 +64,11 @@ export class RunScheduler {
         running: mine,
         value: projectCap,
         setting:
-          "concurrency.per_project in the user settings.yaml, or concurrency.per_project in the project's .argonyx/settings.yaml (which may only lower it)",
+          source === "project_settings"
+            ? "concurrency.per_project in the project's .argonyx/settings.yaml (a project may only lower the user's value)"
+            : "concurrency.per_project in the user settings.yaml, or concurrency.per_project in the project's .argonyx/settings.yaml (which may only lower it)",
+        // A cap lowered by the global cap is the user's setting whoever asked for more.
+        source: projectCap < value ? "user_settings" : source,
       };
     }
     this.total += 1;

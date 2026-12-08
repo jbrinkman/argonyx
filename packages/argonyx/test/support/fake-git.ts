@@ -474,7 +474,10 @@ export class FakeGit implements Git {
 
   async isRepository(cwd: string): Promise<boolean> {
     this.record("isRepository", cwd);
-    return this.ctx(cwd) !== undefined;
+    if (this.ctx(cwd) !== undefined) return true;
+    // Like the real git, which cannot start a process in a directory that is not there.
+    if (!existsSync(cwd)) throw new GitError(`git rev-parse could not run: ${cwd} does not exist`);
+    return false;
   }
 
   async topLevel(cwd: string): Promise<string | undefined> {

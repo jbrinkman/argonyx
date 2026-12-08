@@ -45,6 +45,13 @@ export function scheduleRepo(ctx: Ctx) {
       });
     },
 
+    waitingIssues(projectId: string): WaitingIssueRow[] {
+      return db.all<WaitingIssueRow>(
+        "SELECT * FROM waiting_issues WHERE project_id = :projectId ORDER BY issue_ref",
+        { projectId },
+      );
+    },
+
     dueWaitingIssues(projectId: string, now: string): WaitingIssueRow[] {
       return db.all<WaitingIssueRow>(
         `SELECT * FROM waiting_issues WHERE project_id = :projectId AND next_check_at <= :now
