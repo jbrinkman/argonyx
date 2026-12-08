@@ -16,6 +16,7 @@ import type { ExecFn } from "../providers/registry.js";
 import { RunManager } from "../runs/manager.js";
 import { RunScheduler } from "../runs/scheduler.js";
 import { CapacityTracker } from "../watcher/capacity.js";
+import { updateProjectCap } from "../watcher/caps.js";
 import { acquireWatchLock } from "../watcher/lock.js";
 import type { WatchedProject } from "../watcher/poll.js";
 import { Watcher } from "../watcher/watch.js";
@@ -71,7 +72,7 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
       userSettings: user.settings,
       providers: (settings) => {
         const cap = settings.concurrency?.per_project;
-        if (cap !== undefined) projectCaps.set(record.project_id, cap);
+        updateProjectCap(projectCaps, record.project_id, cap);
         const resolved = resolveProjectProviders(
           record,
           settings,
