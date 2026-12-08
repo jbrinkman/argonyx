@@ -158,3 +158,19 @@ test("paused, needs-human absent with no removal on record: not treated as appro
   await rig.poll();
   expect(rig.store.getRunState(runId)).toBe("success");
 });
+
+test("running, trigger removed, actor lookup fails: still cancelled with no actor, and the project backs off", async () => {
+  const rig = await makeWatchRig({ script: { worker: [{ hang: true }] } });
+  await rig.manager.start(rig.project, await rig.admission());
+  const runId = rig.store.lastRunForIssue("p1", rig.key)?.run_id as string;
+  await rig.fx.human.removeMarker(rig.key, "trigger");
+  rig.override.markerEvents = async () => {
+    throw new ProviderError("transient", "history unavailable");
+  };
+  await rig.poll();
+  expect(rig.store.getRunState(runId)).toBe("cancelled");
+  const finished = rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
+  expect(finished?.reason).toBe("trigger_removed");
+  expect(finished?.actor ?? null).toBeNull();
+  expect(rig.store.providerEvents("p1", { kind: "poll_error" })).toHaveLength(1);
+});

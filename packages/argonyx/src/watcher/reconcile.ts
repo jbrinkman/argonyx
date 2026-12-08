@@ -1,3 +1,4 @@
+import { isProviderError, type ProviderError } from "../providers/errors.js";
 import type { Issue, MarkerEvent } from "../providers/types.js";
 import type { ProjectRuntime } from "../runs/types.js";
 import type { WatcherDeps } from "./types.js";
@@ -33,11 +34,21 @@ export async function reconcileRuns(deps: WatcherDeps, project: ProjectRuntime):
     const trigger = issue.markers.has("trigger");
     if (state === "running") {
       if (!trigger) {
-        const events = await project.issueSource.markerEvents(run.issue_ref, run.at);
+        // The actor is metadata. A failed history read must not keep a run going that a human
+        // stopped: cancel with an unknown actor, then let the error reach the backoff handler.
+        let events: readonly MarkerEvent[] = [];
+        let historyError: ProviderError | undefined;
+        try {
+          events = await project.issueSource.markerEvents(run.issue_ref, run.at);
+        } catch (error) {
+          if (!isProviderError(error)) throw error;
+          historyError = error;
+        }
         const removal = latest(events, "trigger");
         const actor = removal?.actor;
         await recordAction(deps, projectId, run.issue_ref, "trigger", actor, "cancel", removal?.at);
         await manager.cancel(run.run_id, "trigger_removed", actor);
+        if (historyError) throw historyError;
       }
       continue;
     }
