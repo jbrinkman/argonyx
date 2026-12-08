@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { executeRun } from "../../src/engine/interpreter.js";
 import { setMarkerIntent } from "../../src/runs/projection.js";
+import { workflow } from "../support/engine/harness.js";
 import { actionRig, PLAN, recordStep, seedPlan } from "./rig.js";
 
 const runLine = (runId: string, key: string) => `argonyx-run: ${runId}/${key}`;
@@ -201,5 +203,33 @@ describe("post_comment (R2)", () => {
     expect(body).toContain(notice);
     expect(rig.intents().map((i) => i.action_key)).toContain("comment:failure");
     expect(await rig.run("post_comment", { kind: "failure" })).toMatchObject({ ok: false });
+  });
+
+  test("the failure comment names the origin step by its workflow path, not its database id", async () => {
+    const rig = await actionRig();
+    const out = await executeRun(
+      { ...rig.deps, actions: rig.registry },
+      {
+        ...rig.ctx,
+        workflow: workflow(
+          `name: t
+steps:
+  - id: deliver
+    actions:
+      - open_pull_request: { from: plan }
+on_failure:
+  actions:
+    - post_comment: { kind: failure }
+`,
+          "deliver",
+        ),
+      },
+    );
+    expect(out).toMatchObject({ state: "failed", reason: "action_failed:open_pull_request" });
+    const origin = rig.store.exportRun(rig.runId)?.steps.find((s) => s.step_key === "deliver");
+    if (!origin) throw new Error("no deliver step recorded");
+    const [body = ""] = await rig.comments();
+    expect(body).toContain(`Origin step: ${origin.path} (deliver)`);
+    expect(body).not.toContain(origin.step_id);
   });
 });

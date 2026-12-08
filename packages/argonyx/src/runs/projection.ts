@@ -26,6 +26,20 @@ export function isEngineComment(body: string): boolean {
   return /^argonyx-run: \S+$/.test(lines[lines.length - 1] ?? "");
 }
 
+/**
+ * A failed run's origin step as the failure comment shows it: the workflow path and step key
+ * (`path (key)`). The manager and the `failure` comment action both use it, so whichever posts
+ * first writes the same text. Undefined when the step is unknown; callers fall back to the id.
+ */
+export function originLabel(
+  store: Pick<Store, "exportRun">,
+  runId: string,
+  stepId: string,
+): string | undefined {
+  const step = store.exportRun(runId)?.steps.find((s) => s.step_id === stepId);
+  return step ? `${step.path} (${step.step_key})` : undefined;
+}
+
 interface Base {
   store: Store;
   runId: string;

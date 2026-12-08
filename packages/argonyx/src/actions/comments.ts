@@ -1,7 +1,7 @@
 import type { ActionOutcome, EngineAction } from "../engine/registries.js";
 import type { EngineDeps, RunContext } from "../engine/types.js";
 import { loadPlan } from "../plan/handler.js";
-import { commentKey, postCommentIntent } from "../runs/projection.js";
+import { commentKey, originLabel, postCommentIntent } from "../runs/projection.js";
 import { bodyTitle } from "./create-issues.js";
 import { contentCommentKey, followUpKey, hash12 } from "./keys.js";
 import { asStrings, fromStep, planStepId, storedResult } from "./stored.js";
@@ -147,7 +147,11 @@ export function postCommentAction(env: ActionEnv): EngineAction {
             key: commentKey("failure"),
             body: [
               `Run ${ctx.runId} failed: ${f.reason}.`,
-              ...(f.originStepId ? [`Origin step: ${f.originStepId}`] : []),
+              ...(f.originStepId
+                ? [
+                    `Origin step: ${originLabel(deps.store, ctx.runId, f.originStepId) ?? f.originStepId}`,
+                  ]
+                : []),
               ...(f.notices.length > 0 ? ["", ...f.notices] : []),
             ].join("\n"),
           };

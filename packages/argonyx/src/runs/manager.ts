@@ -21,6 +21,7 @@ import {
   clearMarkerIntent,
   commentKey,
   isEngineComment,
+  originLabel,
   postCommentIntent,
   setMarkerIntent,
 } from "./projection.js";
@@ -685,11 +686,11 @@ export class RunManager {
         }
         case "failed": {
           const origin = outcome.originStepId
-            ? store.exportRun(active.runId)?.steps.find((s) => s.step_id === outcome.originStepId)
+            ? originLabel(store, active.runId, outcome.originStepId)
             : undefined;
           await this.failedPath(active, {
             reason: outcome.reason,
-            ...(origin ? { origin: `${origin.path} (${origin.step_key})` } : {}),
+            ...(origin ? { origin } : {}),
             ...(outcome.notices ? { notices: outcome.notices } : {}),
           });
           active.finish("failed");
