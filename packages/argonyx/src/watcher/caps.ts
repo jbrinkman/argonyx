@@ -11,3 +11,16 @@ export function updateProjectCap(
   if (cap === undefined) caps.delete(projectId);
   else caps.set(projectId, cap);
 }
+
+/**
+ * The cap the scheduler applies to a project: its own override, never above the user's
+ * `concurrency.per_project` (a project may only lower it). The scheduler also clamps against
+ * the global cap.
+ */
+export function effectiveProjectCap(
+  caps: ReadonlyMap<string, number>,
+  projectId: string,
+  userPerProject: number,
+): number {
+  return Math.min(caps.get(projectId) ?? userPerProject, userPerProject);
+}
