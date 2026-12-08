@@ -216,6 +216,8 @@ interface Failure {
   message: string;
   times: number;
   path?: string;
+  /** Throw `GitError` even from an outcome method, as a timeout or a missing binary does. */
+  throws?: boolean;
 }
 
 export interface Call {
@@ -279,13 +281,14 @@ export class FakeGit implements Git {
   failOn(
     method: keyof Git,
     message = "injected failure",
-    options: { times?: number; path?: string } = {},
+    options: { times?: number; path?: string; throws?: boolean } = {},
   ): void {
     const list = this.failures.get(method) ?? [];
     list.push({
       message,
       times: options.times ?? Number.POSITIVE_INFINITY,
       ...(options.path !== undefined ? { path: resolve(options.path) } : {}),
+      ...(options.throws ? { throws: true } : {}),
     });
     this.failures.set(method, list);
   }
@@ -316,6 +319,7 @@ export class FakeGit implements Git {
     for (const f of list) {
       if (f.times <= 0 || (f.path !== undefined && f.path !== at)) continue;
       f.times -= 1;
+      if (f.throws) throw new GitError(`git ${method} could not run: ${f.message}`);
       return f.message;
     }
     return undefined;

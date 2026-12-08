@@ -36,6 +36,18 @@ test("[checkpoint] the diff is redacted and capped, and a failing git is reporte
   expect(empty).toContain("the diff could not be read");
 });
 
+test("[checkpoint] a git that cannot run is reported as evidence, not thrown, by the diff and the summary", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n" });
+  write(dir, "a.txt", "two\n");
+  git.failOn("diffHead", "timed out after 120000ms", { throws: true });
+  expect(await diffSinceCheckpoint(git, dir)).toContain("the diff could not be read");
+  expect(await diffSinceCheckpoint(git, dir)).toContain("timed out");
+  expect(await changeSummary(git, dir)).toContain("timed out");
+  git.clearFailures();
+  git.failOn("intentToAdd", "spawn git ENOENT", { throws: true });
+  expect(await diffSinceCheckpoint(git, dir)).toContain("+two");
+});
+
 test("[checkpoint] the change summary lists changed files, and says so when there are none", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
   expect(await changeSummary(git, dir)).toBe("(no changes)");

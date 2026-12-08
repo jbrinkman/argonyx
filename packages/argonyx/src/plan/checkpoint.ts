@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redact } from "../db/redact.js";
 import type { EngineDeps } from "../engine/types.js";
-import type { Git } from "../git/types.js";
+import { type Git, GitError } from "../git/types.js";
 
 export type CheckpointResult =
   | { k: "committed"; sha: string | undefined }
@@ -36,10 +36,9 @@ const DIFF_CAP_CHARS = 200_000;
  * `git add -A` and a discard both ignore it.
  */
 export async function diffSinceCheckpoint(git: Git, worktreePath: string): Promise<string> {
-  await git.intentToAdd(worktreePath);
-  const diff = await git.diffHead(worktreePath, "patch");
+  const read = await readChanges(git, worktreePath, "patch");
   const text = redact(
-    diff.ok ? diff.output : `(the diff could not be read: ${diff.output.trim()})`,
+    read.ok ? read.output : `(the diff could not be read: ${read.output.trim()})`,
   );
   return text.length > DIFF_CAP_CHARS
     ? `${text.slice(0, DIFF_CAP_CHARS)}\n... (diff truncated)`
@@ -48,9 +47,30 @@ export async function diffSinceCheckpoint(git: Git, worktreePath: string): Promi
 
 /** A short summary of the uncommitted changes, for replan evidence. */
 export async function changeSummary(git: Git, worktreePath: string): Promise<string> {
-  await git.intentToAdd(worktreePath);
-  const stat = await git.diffHead(worktreePath, "stat");
+  const stat = await readChanges(git, worktreePath, "stat");
   return redact(stat.ok ? stat.output.trim() || "(no changes)" : stat.output.trim());
+}
+
+/**
+ * Marks new files intent-to-add, then reads the diff against HEAD. A git that cannot run (a
+ * timeout, an output over the buffer, a missing binary) is evidence like a refused read: the agents
+ * that read this still run, so it never throws.
+ */
+async function readChanges(
+  git: Git,
+  worktreePath: string,
+  form: "patch" | "stat",
+): Promise<{ ok: boolean; output: string }> {
+  try {
+    // A refused or failed mark only leaves new files out of the diff; the read still goes on.
+    await git.intentToAdd(worktreePath).catch((error: unknown) => {
+      if (!(error instanceof GitError)) throw error;
+    });
+    return await git.diffHead(worktreePath, form);
+  } catch (error) {
+    if (error instanceof GitError) return { ok: false, output: error.message };
+    throw error;
+  }
 }
 
 export type DiscardResult = { ok: true } | { ok: false; error: string };
