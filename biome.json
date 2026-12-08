@@ -56,7 +56,7 @@
       }
     },
     {
-      "includes": ["packages/argonyx/test/**", "!packages/argonyx/test/gates/fake-gate.mjs"],
+      "includes": ["packages/argonyx/test/**"],
       "linter": {
         "rules": {
           "style": {

@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { Gate } from "../../src/config/project-settings.js";
 import {
@@ -8,24 +7,25 @@ import {
   gatesVerifyGuard,
 } from "../../src/guards/gate-guards.js";
 import { createGuardRegistry } from "../../src/guards/registry.js";
+import { fake, fakeCommands } from "../support/fake-commands.js";
 import { write } from "../support/fake-repo-fixture.js";
 import { guardRig } from "./support.js";
 
-const SCRIPT = join(import.meta.dirname, "..", "gates", "fake-gate.mjs");
-const node = (...args: string[]) => `node "${SCRIPT}" ${args.join(" ")}`;
+const exec = fakeCommands();
+const node = fake;
 const OK: Gate = { name: "lint", run: node("ok") };
 const BAD: Gate = { name: "tests", run: node("fail", "assertion_error") };
 
 test("[gate-guards] a final list that is missing or empty fails with no_gates_configured", async () => {
   const rig = guardRig();
-  const v = await gateListGuard("final", rig.repo.git).evaluate(await rig.input());
+  const v = await gateListGuard("final", rig.repo.git, exec).evaluate(await rig.input());
   expect(v.outcome).toBe("fail");
   expect(v.reason).toContain("no_gates_configured");
 });
 
 test("[gate-guards] an empty after_each_task list passes with a recorded warning", async () => {
   const rig = guardRig();
-  const v = await gateListGuard("after_each_task", rig.repo.git).evaluate(await rig.input());
+  const v = await gateListGuard("after_each_task", rig.repo.git, exec).evaluate(await rig.input());
   expect(v.outcome).toBe("pass");
   expect(v.reason).toContain("warning");
   expect(rig.h.warnings.join("\n")).toContain("after_each_task");
@@ -33,11 +33,11 @@ test("[gate-guards] an empty after_each_task list passes with a recorded warning
 
 test("[gate-guards] a list whose gates all pass passes, and failing gates retry with exit code and output", async () => {
   const pass = guardRig({ gates: { after_each_task: [], final: [OK] } });
-  expect((await gateListGuard("final", pass.repo.git).evaluate(await pass.input())).outcome).toBe(
-    "pass",
-  );
+  expect(
+    (await gateListGuard("final", pass.repo.git, exec).evaluate(await pass.input())).outcome,
+  ).toBe("pass");
   const fail = guardRig({ gates: { after_each_task: [], final: [OK, BAD] } });
-  const v = await gateListGuard("final", fail.repo.git).evaluate(await fail.input());
+  const v = await gateListGuard("final", fail.repo.git, exec).evaluate(await fail.input());
   expect(v.outcome).toBe("retry");
   expect(v.reason).toContain("tests");
   expect(v.reason).toContain("exit code 3");
@@ -46,7 +46,7 @@ test("[gate-guards] a list whose gates all pass passes, and failing gates retry 
 
 test("[gate-guards] gate runs are recorded in the audit store with the step", async () => {
   const rig = guardRig({ gates: { after_each_task: [], final: [OK] } });
-  await gateListGuard("final", rig.repo.git).evaluate(await rig.input());
+  await gateListGuard("final", rig.repo.git, exec).evaluate(await rig.input());
   const rows = rig.h.store.exportRun(rig.h.runId)?.gate_runs ?? [];
   expect(rows.map((r) => r.name)).toEqual(["lint"]);
 });
@@ -54,7 +54,7 @@ test("[gate-guards] gate runs are recorded in the audit store with the step", as
 test("[gate-guards] a timed-out gate emits a gate_timeout_seconds limit notice naming gate, timeout, and where to change it", async () => {
   const slow: Gate = { name: "slow", run: node("sleep"), timeout_seconds: 1 };
   const rig = guardRig({ gates: { after_each_task: [], final: [slow] } });
-  const v = await gateListGuard("final", rig.repo.git).evaluate(await rig.input());
+  const v = await gateListGuard("final", rig.repo.git, exec).evaluate(await rig.input());
   expect(v.outcome).toBe("retry");
   const notice = rig.h.warnings.find((w) => w.includes("gate_timeout_seconds")) ?? "";
   expect(notice).toContain("slow");
@@ -65,7 +65,9 @@ test("[gate-guards] a timed-out gate emits a gate_timeout_seconds limit notice n
 
 test("[gate-guards] gates_run passes gate_results to the agent through addInputs", async () => {
   const rig = guardRig({ gates: { after_each_task: [], final: [OK, BAD] } });
-  const v = await gatesRunGuard("final", rig.repo.git).evaluate(await rig.input({ phase: "pre" }));
+  const v = await gatesRunGuard("final", rig.repo.git, exec).evaluate(
+    await rig.input({ phase: "pre" }),
+  );
   expect(v.outcome).toBe("pass");
   expect(v.addInputs?.gate_results).toContain("lint: passed");
   expect(v.addInputs?.gate_results).toContain("tests: FAILED");
@@ -74,7 +76,7 @@ test("[gate-guards] gates_run passes gate_results to the agent through addInputs
 test("[gate-guards] a step with gates: final cannot pass while a gate failed; the post guard retries with the instruction to report fail", async () => {
   const rig = guardRig({ gates: { after_each_task: [], final: [BAD] } });
   const pre = await rig.input({ phase: "pre" });
-  await gatesRunGuard("final", rig.repo.git).evaluate(pre);
+  await gatesRunGuard("final", rig.repo.git, exec).evaluate(pre);
   const post = await gatesVerifyGuard("final").evaluate(
     await rig.input({ stepId: pre.stepId, result: { status: "pass" } }),
   );
@@ -89,7 +91,7 @@ test("[gate-guards] a step with gates: final cannot pass while a gate failed; th
 test("[gate-guards] passing gates let any reported status through gates_verify", async () => {
   const rig = guardRig({ gates: { after_each_task: [], final: [OK] } });
   const pre = await rig.input({ phase: "pre" });
-  await gatesRunGuard("final", rig.repo.git).evaluate(pre);
+  await gatesRunGuard("final", rig.repo.git, exec).evaluate(pre);
   const post = await gatesVerifyGuard("final").evaluate(
     await rig.input({ stepId: pre.stepId, result: { status: "pass" } }),
   );
@@ -98,7 +100,9 @@ test("[gate-guards] passing gates let any reported status through gates_verify",
 
 test("[gate-guards] gates_run:final with no gates fails with no_gates_configured, so QA cannot pass", async () => {
   const rig = guardRig();
-  const v = await gatesRunGuard("final", rig.repo.git).evaluate(await rig.input({ phase: "pre" }));
+  const v = await gatesRunGuard("final", rig.repo.git, exec).evaluate(
+    await rig.input({ phase: "pre" }),
+  );
   expect(v.outcome).toBe("fail");
   expect(v.reason).toContain("no_gates_configured");
 });
@@ -111,19 +115,21 @@ test("[gate-guards] gates_verify without a prior gates_run fails safe", async ()
 
 test("[gate-guards] a command guard runs through the same runner and verdict mapping", async () => {
   const rig = guardRig();
-  const ok = await commandGuard({ name: "check", run: node("ok") }, rig.repo.git).evaluate(
+  const ok = await commandGuard({ name: "check", run: node("ok") }, rig.repo.git, exec).evaluate(
     await rig.input(),
   );
   expect(ok.outcome).toBe("pass");
   const bad = await commandGuard(
     { name: "check", run: node("fail", "nope") },
     rig.repo.git,
+    exec,
   ).evaluate(await rig.input());
   expect(bad).toMatchObject({ outcome: "retry" });
   expect(bad.reason).toContain("nope");
   const modifies = await commandGuard(
     { name: "fmt", run: node("write", "a.txt") },
     rig.repo.git,
+    exec,
   ).evaluate(await rig.input());
   expect(modifies.outcome).toBe("retry");
   expect(modifies.reason).toContain("changed the worktree");
@@ -134,6 +140,7 @@ test("[gate-guards] a command guard with whenChanged is skipped when nothing mat
   const guard = commandGuard(
     { name: "ts", run: node("fail"), whenChanged: ["src/**"] },
     rig.repo.git,
+    exec,
   );
   expect((await guard.evaluate(await rig.input())).outcome).toBe("pass");
   write(rig.repo.dir, "src/new.ts", "x");
@@ -186,9 +193,9 @@ test("[registry] it resolves exactly the known guard names, except issue_body wh
 test("[gate-guards] secrets in a failing gate's output reach neither the verdict reason nor the agent's gate_results", async () => {
   const leak: Gate = { name: "leak", run: node("fail", "API_TOKEN=abcd1234efgh5678") };
   const rig = guardRig({ gates: { after_each_task: [], final: [leak] } });
-  const post = await gateListGuard("final", rig.repo.git).evaluate(await rig.input());
+  const post = await gateListGuard("final", rig.repo.git, exec).evaluate(await rig.input());
   expect(post.reason).not.toContain("abcd1234efgh5678");
-  const pre = await gatesRunGuard("final", rig.repo.git).evaluate(
+  const pre = await gatesRunGuard("final", rig.repo.git, exec).evaluate(
     await rig.input({ phase: "pre" }),
   );
   expect(pre.addInputs?.gate_results).not.toContain("abcd1234efgh5678");

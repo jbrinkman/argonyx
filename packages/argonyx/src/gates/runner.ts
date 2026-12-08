@@ -4,7 +4,7 @@ import type { GateRunInput } from "../db/repositories/checks.js";
 import type { Git } from "../git/types.js";
 import { gateEnv } from "./env.js";
 import { matchesAny } from "./globs.js";
-import { runProcess } from "./process.js";
+import { type ProcessRunner, runProcess } from "./process.js";
 import { resolveShell } from "./shell.js";
 import { changedSinceBase, diffSnapshots, snapshotWorktree } from "./snapshot.js";
 import { redactedTail } from "./tail.js";
@@ -45,6 +45,8 @@ export interface RunGatesOptions {
   stopOnFail?: boolean;
   env?: Record<string, string | undefined>;
   killGraceMs?: number;
+  /** Starts the command. Default: a real process. Unit tests pass a scripted runner. */
+  exec?: ProcessRunner;
 }
 
 /**
@@ -120,7 +122,7 @@ async function runOne(
   if (!resolved.ok) return record(failed(resolved.error, "no_shell"), gate.shell ?? "sh");
 
   const before = await snapshotWorktree(opts.worktreePath, opts.git);
-  const run = await runProcess({
+  const run = await (opts.exec ?? runProcess)({
     file: resolved.file,
     args: resolved.args,
     windowsVerbatimArguments: resolved.verbatim,

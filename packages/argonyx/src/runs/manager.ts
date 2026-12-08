@@ -9,6 +9,7 @@ import type { DefinitionSet, DefinitionSource } from "../definitions/index.js";
 import { executeRun, resumeRun } from "../engine/interpreter.js";
 import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps, RunOutcome as EngineOutcome, RunContext } from "../engine/types.js";
+import type { ProcessRunner } from "../gates/process.js";
 import { runGates } from "../gates/runner.js";
 import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
@@ -38,6 +39,8 @@ export interface ManagerDeps {
   /** The built-in library, read in place from the running Argonyx version. */
   builtIn: DefinitionSource;
   git?: Git;
+  /** Starts setup commands. Default: a real process. */
+  exec?: ProcessRunner;
   /** The action registry (spec 15 fills it). Default: no actions. */
   actions?: ActionRegistry;
   /**
@@ -106,6 +109,7 @@ export class RunManager {
   private readonly deps: ManagerDeps;
   private readonly store: Store;
   private readonly git: Git;
+  private readonly exec: ProcessRunner | undefined;
   private readonly active = new Map<string, ActiveRun>();
   private readonly projects = new Map<string, ProjectRuntime>();
   private readonly listeners: Array<(runId: string, outcome: SettledOutcome) => void> = [];
@@ -114,6 +118,7 @@ export class RunManager {
     this.deps = deps;
     this.store = deps.store;
     this.git = deps.git ?? nodeGit();
+    this.exec = deps.exec;
   }
 
   onSettled(listener: (runId: string, outcome: SettledOutcome) => void): void {
@@ -430,6 +435,7 @@ export class RunManager {
       recorder: store,
       stepId,
       signal: active.controller.signal,
+      ...(this.exec ? { exec: this.exec } : {}),
     });
     const failed = results.find((r) => !r.passed);
     if (!failed) {

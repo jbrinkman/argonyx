@@ -1,14 +1,13 @@
-import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { Gate } from "../../src/config/project-settings.js";
 import { DEFAULT_PROJECT_SETTINGS } from "../../src/config/project-settings.js";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { guardEngineDeps } from "../../src/guards/engine-deps.js";
 import { exported, harness } from "../support/engine/harness.js";
+import { fake, fakeCommands } from "../support/fake-commands.js";
 import { logSubjects, tempRepo, write } from "../support/fake-repo-fixture.js";
 
-const SCRIPT = join(import.meta.dirname, "..", "gates", "fake-gate.mjs");
-const node = (...args: string[]) => `node "${SCRIPT}" ${args.join(" ")}`;
+const node = fake;
 const OK: Gate = { name: "lint", run: node("ok") };
 const BAD: Gate = { name: "tests", run: node("fail", "broken_test") };
 
@@ -32,7 +31,10 @@ function rig(finalGates: Gate[], script: NonNullable<Parameters<typeof harness>[
   const h = harness({
     workflow: WF,
     script,
-    deps: { projectSettings: settings, ...guardEngineDeps(settings, { git: repo.git }) },
+    deps: {
+      projectSettings: settings,
+      ...guardEngineDeps(settings, { git: repo.git, exec: fakeCommands() }),
+    },
   });
   h.ctx.worktreePath = repo.dir;
   h.ctx.baseSha = repo.base;

@@ -45,6 +45,9 @@ function killTree(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
   }
 }
 
+/** Runs one command. Code that runs project commands takes this so unit tests can script it. */
+export type ProcessRunner = (spec: ProcessSpec) => Promise<ProcessResult>;
+
 /** Runs one command with no outer shell, a timeout, and a process-tree kill on expiry or abort. */
 export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
   return new Promise((resolve) => {
