@@ -403,19 +403,34 @@ export class FakeGit implements Git {
     return (sha ? repo.commits.get(sha)?.tree : undefined) ?? new Map();
   }
 
+  /** What the index holds: its own tree once something was staged, otherwise HEAD's. */
+  private indexTree(repo: FakeRepo, wt: Worktree): Tree {
+    return wt.index ?? this.headTree(repo, wt);
+  }
+
+  /** Like `git status`: a path differs in the index from HEAD, or on disk from the index. */
   private changes(
     repo: FakeRepo,
     wt: Worktree,
   ): { path: string; kind: "new" | "modified" | "deleted" }[] {
     const head = this.headTree(repo, wt);
+    const index = this.indexTree(repo, wt);
     const disk = this.disk(repo, wt);
     const out: { path: string; kind: "new" | "modified" | "deleted" }[] = [];
-    for (const [path, content] of disk) {
-      const before = head.get(path);
-      if (!before) out.push({ path, kind: "new" });
-      else if (!before.equals(content)) out.push({ path, kind: "modified" });
+    for (const path of new Set([...head.keys(), ...index.keys(), ...disk.keys()])) {
+      const h = head.get(path);
+      const i = index.get(path);
+      const d = disk.get(path);
+      if (!h && !i) {
+        if (d) out.push({ path, kind: "new" });
+      } else if (!d) {
+        out.push({ path, kind: "deleted" });
+      } else if (!h) {
+        out.push({ path, kind: "new" });
+      } else if (!i || !i.equals(h) || !i.equals(d)) {
+        out.push({ path, kind: "modified" });
+      }
     }
-    for (const path of head.keys()) if (!disk.has(path)) out.push({ path, kind: "deleted" });
     return out.sort((a, b) => (a.path < b.path ? -1 : 1));
   }
 
@@ -628,11 +643,11 @@ export class FakeGit implements Git {
       if (!to) throw new GitError(`git diff failed: bad revision '${head}'`);
       b = c.repo.commits.get(to)?.tree ?? new Map();
     } else {
-      // The working tree against `base`: tracked paths, plus paths staged with intent-to-add.
+      // The working tree against `base`: the paths the index tracks (or marked intent-to-add).
       const disk = this.disk(c.repo, c.wt);
+      const index = this.indexTree(c.repo, c.wt);
       b = new Map();
-      for (const [p, content] of disk) if (a.has(p) || c.wt.intent.has(p)) b.set(p, content);
-      for (const [p, content] of a) if (disk.has(p)) b.set(p, disk.get(p) ?? content);
+      for (const [p, content] of disk) if (index.has(p) || c.wt.intent.has(p)) b.set(p, content);
     }
     const names = new Set<string>();
     for (const p of new Set([...a.keys(), ...b.keys()])) {
@@ -648,9 +663,9 @@ export class FakeGit implements Git {
     const fail = this.injected("untrackedFiles", cwd);
     if (fail) throw new GitError(`git ls-files failed: ${fail}`);
     const c = this.must(cwd, "ls-files");
-    const head = this.headTree(c.repo, c.wt);
+    const index = this.indexTree(c.repo, c.wt);
     return [...this.disk(c.repo, c.wt).keys()]
-      .filter((p) => !head.has(p) && !c.wt.intent.has(p))
+      .filter((p) => !index.has(p) && !c.wt.intent.has(p))
       .sort();
   }
 
@@ -660,7 +675,10 @@ export class FakeGit implements Git {
     if (fail) return { ok: false, error: fail };
     const c = this.ctx(cwd);
     if (!c) return { ok: false, error: "fatal: not a git repository" };
-    for (const x of this.changes(c.repo, c.wt)) if (x.kind === "new") c.wt.intent.add(x.path);
+    const index = this.indexTree(c.repo, c.wt);
+    for (const x of this.changes(c.repo, c.wt)) {
+      if (x.kind === "new" && !index.has(x.path)) c.wt.intent.add(x.path);
+    }
     return { ok: true };
   }
 
@@ -671,10 +689,11 @@ export class FakeGit implements Git {
     const c = this.ctx(cwd);
     if (!c) return { ok: false, output: "fatal: not a git repository" };
     const head = this.headTree(c.repo, c.wt);
+    const index = this.indexTree(c.repo, c.wt);
     const disk = this.disk(c.repo, c.wt);
     const lines: string[] = [];
     for (const x of this.changes(c.repo, c.wt)) {
-      if (x.kind === "new" && !c.wt.intent.has(x.path)) continue;
+      if (x.kind === "new" && !c.wt.intent.has(x.path) && !index.has(x.path)) continue;
       if (form === "stat") {
         lines.push(` ${x.path} | 1 +`);
         continue;

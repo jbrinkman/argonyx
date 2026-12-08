@@ -102,6 +102,23 @@ export function gitContract(name: string, makeGit: () => Git): void {
       expect((await git.isAncestor(root, head, base)).exitCode).toBe(1);
     });
 
+    test("a file committed after the base still counts as changed since the base", async () => {
+      const { git, root, base } = await repo();
+      put(root, "added.txt", "x\n");
+      expect((await git.addAll(root)).ok).toBe(true);
+      expect(await commit(git, root, "feat: add")).toEqual({ ok: true });
+      expect(await git.diffNames(root, base)).toEqual(["added.txt"]);
+      expect(await git.untrackedFiles(root)).toEqual([]);
+    });
+
+    test("a staged change stays in the status after the file is put back on disk", async () => {
+      const { git, root } = await repo();
+      put(root, "a.txt", "changed\n");
+      expect((await git.addAll(root)).ok).toBe(true);
+      put(root, "a.txt", "a\n");
+      expect(await git.statusPaths(root)).toEqual(["a.txt"]);
+    });
+
     test("hashFiles gives the same hash for the same content", async () => {
       const { git, root } = await repo();
       put(root, "x.txt", "same\n");
