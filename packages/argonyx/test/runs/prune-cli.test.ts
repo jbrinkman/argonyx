@@ -1,26 +1,41 @@
 import { existsSync } from "node:fs";
-import { afterEach, expect, test, vi } from "vitest";
-import { nodeExec } from "../../src/config/exec.js";
+import { join } from "node:path";
+import { afterEach, expect, test } from "vitest";
+import { buildProgram } from "../../src/cli/main.js";
 import { appendProjectRecord, writeProjectPaths } from "../../src/config/registry.js";
 import { openStore } from "../../src/db/open.js";
 import { pathsFile } from "../../src/paths.js";
 import { createWorktree, planWorktree } from "../../src/runs/worktrees.js";
-import { makeRepo, run, type Sandbox, sandbox } from "../config/cli-helpers.js";
+import { type Sandbox, sandbox } from "../config/cli-helpers.js";
+import { FakeGit } from "../support/fake-git.js";
 import { removeDir } from "../support/providers/file-support.js";
 
-// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
-vi.setConfig({ testTimeout: 60_000 });
-
 const roots: string[] = [];
+
+/** Runs the CLI against the fake git; no process is spawned. */
+async function run(
+  box: Sandbox & { git: FakeGit },
+  args: string[],
+): Promise<{ out: string; exitCode: number }> {
+  const lines: string[] = [];
+  process.exitCode = undefined;
+  const program = buildProgram((line) => lines.push(line), { pathEnv: box.env, git: box.git });
+  program.exitOverride();
+  await program.parseAsync(["node", "argonyx", ...args]);
+  const exitCode = Number(process.exitCode ?? 0);
+  process.exitCode = undefined;
+  return { out: lines.join("\n"), exitCode };
+}
 afterEach(async () => {
   while (roots.length) await removeDir(roots.pop() as string);
 });
 
 async function setup(outcome: "success" | "failed") {
-  const box: Sandbox = await sandbox();
+  const box = { ...(await sandbox()), git: new FakeGit() };
   roots.push(box.root);
   expect((await run(box, ["init"])).exitCode).toBe(0);
-  const repo = await makeRepo(box.root, "app");
+  const repo = join(box.root, "app");
+  box.git.createRepo(repo, { files: { "README.md": "x" } });
   const projectId = "proj-1";
   await appendProjectRecord(box.configRepo, {
     project_id: projectId,
@@ -39,9 +54,9 @@ async function setup(outcome: "success" | "failed") {
     slug: "x",
     seq: 1,
     defaultBranch: "main",
-    exec: nodeExec,
+    git: box.git,
   });
-  await createWorktree(plan, { exec: nodeExec });
+  await createWorktree(plan, { git: box.git });
   const created = store.createRun({
     projectId,
     issueProvider: "file",
@@ -65,8 +80,7 @@ test("[prune] prune --help is available", async () => {
   const box = await sandbox();
   roots.push(box.root);
   const lines: string[] = [];
-  const { buildProgram } = await import("../../src/cli/main.js");
-  const program = buildProgram((l) => lines.push(l), { pathEnv: box.env });
+  const program = buildProgram((l) => lines.push(l), { pathEnv: box.env, git: new FakeGit() });
   const help = program.commands.find((c) => c.name() === "prune")?.helpInformation() ?? "";
   expect(help).toContain("--dry-run");
   expect(help).toContain("--include-failed");

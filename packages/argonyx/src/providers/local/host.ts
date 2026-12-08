@@ -2,14 +2,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parse, stringify } from "yaml";
+import type { Git } from "../../git/types.js";
 import { isProviderError, ProviderError } from "../errors.js";
 import { errorCode } from "../file/atomic.js";
 import { checkProviderDir } from "../file/dir.js";
 import { splitFrontMatter } from "../file/format.js";
-import type { ExecFn, ExecResult } from "../registry.js";
 import type { CodeHost, PreflightResult, PullRequest } from "../types.js";
 
-const GIT_TIMEOUT_MS = 30_000;
 const FALLBACK_BRANCHES = ["main", "master"] as const;
 
 export interface LocalCodeHostOptions {
@@ -17,7 +16,7 @@ export interface LocalCodeHostOptions {
   repoPath: string;
   /** The provider directory; review records live in `<dir>/reviews`. */
   dir: string;
-  exec: ExecFn;
+  git: Git;
 }
 
 interface ReviewRecord {
@@ -44,20 +43,19 @@ export class LocalCodeHost implements CodeHost {
   readonly requiresPush = false;
   private readonly repoPath: string;
   private readonly dir: string;
-  private readonly exec: ExecFn;
+  private readonly git: Git;
 
   constructor(options: LocalCodeHostOptions) {
     this.repoPath = options.repoPath;
     this.dir = options.dir;
-    this.exec = options.exec;
+    this.git = options.git;
   }
 
   async preflight(): Promise<PreflightResult> {
     const dirResult = await checkProviderDir(this.dir, this.repoPath);
     if (!dirResult.ok) return dirResult;
     try {
-      const inside = await this.git(["rev-parse", "--git-dir"]);
-      if (inside.code !== 0)
+      if (!(await this.git.isRepository(this.repoPath)))
         return { ok: false, reason: `${this.repoPath} is not a git repository` };
       await this.defaultBranch();
     } catch (error) {
@@ -70,17 +68,15 @@ export class LocalCodeHost implements CodeHost {
   }
 
   async defaultBranch(): Promise<string> {
-    const head = await this.git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
-    const name = head.stdout.trim();
-    if (head.code === 0 && name !== "") return name.startsWith("origin/") ? name.slice(7) : name;
+    const name = await this.guarded(() =>
+      this.git.symbolicRef(this.repoPath, "refs/remotes/origin/HEAD"),
+    );
+    if (name !== undefined && name !== "") return name.startsWith("origin/") ? name.slice(7) : name;
     for (const candidate of FALLBACK_BRANCHES) {
-      const result = await this.git([
-        "rev-parse",
-        "--verify",
-        "--quiet",
-        `refs/heads/${candidate}`,
-      ]);
-      if (result.code === 0) return candidate;
+      const sha = await this.guarded(() =>
+        this.git.resolveCommit(this.repoPath, `refs/heads/${candidate}`),
+      );
+      if (sha !== undefined) return candidate;
     }
     throw new ProviderError(
       "unavailable",
@@ -91,9 +87,11 @@ export class LocalCodeHost implements CodeHost {
   async findPullRequest(branch: string): Promise<PullRequest | null> {
     const record = await this.readRecord(branchSlug(branch));
     if (!record || record.branch !== branch) return null;
-    const ancestry = await this.git(["merge-base", "--is-ancestor", record.tipSha, record.base]);
+    const ancestry = await this.guarded(() =>
+      this.git.isAncestor(this.repoPath, record.tipSha, record.base),
+    );
     // Exit 0 is an ancestor and 1 is not; anything else (128) is a real git error.
-    if (ancestry.code !== 0 && ancestry.code !== 1)
+    if (ancestry.exitCode !== 0 && ancestry.exitCode !== 1)
       throw new ProviderError(
         "unavailable",
         `could not determine the state of the review for "${branch}"`,
@@ -102,7 +100,7 @@ export class LocalCodeHost implements CodeHost {
       id: branchSlug(branch),
       url: this.recordUrl(branchSlug(branch)),
       branch,
-      state: ancestry.code === 0 ? "merged" : "open",
+      state: ancestry.exitCode === 0 ? "merged" : "open",
     };
   }
 
@@ -117,12 +115,15 @@ export class LocalCodeHost implements CodeHost {
       throw new ProviderError("invalid", `invalid branch name "${branch}"`);
     if (base === "" || base.startsWith("-"))
       throw new ProviderError("invalid", `invalid base branch "${base}"`);
-    const tip = await this.git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
-    const tipSha = tip.stdout.trim();
-    if (tip.code !== 0 || tipSha === "")
+    const tipSha = await this.guarded(() =>
+      this.git.resolveCommit(this.repoPath, `refs/heads/${branch}`),
+    );
+    if (tipSha === undefined)
       throw new ProviderError("invalid", `branch "${branch}" does not exist in the checkout`);
-    const baseRef = await this.git(["rev-parse", "--verify", "--quiet", `refs/heads/${base}`]);
-    if (baseRef.code !== 0)
+    const baseSha = await this.guarded(() =>
+      this.git.resolveCommit(this.repoPath, `refs/heads/${base}`),
+    );
+    if (baseSha === undefined)
       throw new ProviderError("invalid", `base branch "${base}" does not exist in the checkout`);
 
     const id = branchSlug(branch);
@@ -182,10 +183,10 @@ export class LocalCodeHost implements CodeHost {
     };
   }
 
-  /** Runs git with an argument array and no shell, read-only, in the checkout. */
-  private async git(args: readonly string[]): Promise<ExecResult> {
+  /** A git failure the provider cannot act on is `unavailable`. */
+  private async guarded<T>(call: () => Promise<T>): Promise<T> {
     try {
-      return await this.exec("git", args, { cwd: this.repoPath, timeoutMs: GIT_TIMEOUT_MS });
+      return await call();
     } catch (error) {
       throw new ProviderError("unavailable", "could not run git", { cause: error });
     }

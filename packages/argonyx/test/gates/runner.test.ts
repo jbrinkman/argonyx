@@ -1,15 +1,13 @@
-import { existsSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { nodeExec } from "../../src/config/exec.js";
 import type { Gate } from "../../src/config/project-settings.js";
 import type { GateRunInput } from "../../src/db/repositories/checks.js";
 import { runGates } from "../../src/gates/runner.js";
-import { tempRepo, write } from "./git-fixture.js";
+import { fake, fakeCommands } from "../support/fake-commands.js";
+import { tempRepo, write } from "../support/fake-repo-fixture.js";
 
-const SCRIPT = join(import.meta.dirname, "fake-gate.mjs");
-const node = (...args: string[]) => `node "${SCRIPT}" ${args.join(" ")}`;
+const node = fake;
 
 function setup(files?: Record<string, string>) {
   const repo = tempRepo(files);
@@ -19,7 +17,8 @@ function setup(files?: Record<string, string>) {
       gates,
       worktreePath: repo.dir,
       baseSha: repo.base,
-      exec: nodeExec,
+      git: repo.git,
+      exec: fakeCommands(),
       recorder: { recordGateRun: (r) => void rows.push(r) },
       stepId: "s1",
       ...extra,
@@ -57,16 +56,13 @@ test("[gate-runner] a gate that creates a non-ignored file fails; one that write
 
 test("[gate-runner] a gate that exceeds its timeout is killed and fails with timedOut", async () => {
   const { run } = setup();
-  const [r] = await run([{ name: "slow", run: node("sleep"), timeout_seconds: 1 }], {
-    killGraceMs: 200,
-  });
+  const [r] = await run([{ name: "slow", run: node("sleep"), timeout_seconds: 1 }]);
   expect(r).toMatchObject({
     passed: false,
     timedOut: true,
     reason: "timed_out",
     timeoutSeconds: 1,
   });
-  expect(r?.durationMs).toBeLessThan(10_000);
 });
 
 test("[gate-runner] a gate with when_changed is skipped when no changed path matches and run when one does", async () => {
@@ -160,51 +156,9 @@ test("[gate-runner] an unknown shell fails the gate and runs nothing", async () 
   expect(existsSync(marker)).toBe(false);
 });
 
-test("[gate-runner] a gate that leaves a background process holding its output finishes when the shell exits", async () => {
-  const { run } = setup();
-  const [r] = await run([{ name: "bg", run: node("bg"), timeout_seconds: 30 }]);
-  expect(r).toMatchObject({ passed: true, exitCode: 0, timedOut: false });
-  expect(r?.output).toContain("started");
-  expect(r?.durationMs).toBeLessThan(6000);
-}, 20_000);
-
 test("[gate-runner] secrets in gate output are redacted from the result tail", async () => {
   const { run } = setup();
   const [r] = await run([{ name: "leak", run: node("fail", "API_TOKEN=abcd1234efgh5678") }]);
   expect(r?.output).toContain("[REDACTED]");
   expect(r?.output).not.toContain("abcd1234efgh5678");
 });
-
-test("[gate-runner] shell: cmd runs a script with a quoted path on Windows and fails to start elsewhere", async () => {
-  const { run } = setup();
-  const [r] = await run([{ name: "cmd", run: node("ok"), shell: "cmd" }]);
-  if (process.platform === "win32") {
-    expect(r).toMatchObject({ passed: true, exitCode: 0 });
-    expect(r?.output).toContain("all good");
-  } else {
-    expect(r).toMatchObject({ passed: false, reason: "spawn_failed" });
-  }
-});
-
-test("[gate-runner] a descendant that ignores SIGTERM is killed when the gate times out", async () => {
-  const { run } = setup();
-  const pidFile = join(tmpdir(), `argonyx-stubborn-${process.pid}-${Date.now()}.pid`);
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  const [r] = await run([
-    { name: "stubborn", run: node("stubborn", `"${pidFile}"`), timeout_seconds: 1 },
-  ]);
-  expect(r).toMatchObject({ passed: false, timedOut: true });
-  const pid = Number(readFileSync(pidFile, "utf8"));
-  const deadline = Date.now() + 3000;
-  while (alive(pid) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
-  const survived = alive(pid);
-  if (survived) process.kill(pid, "SIGKILL");
-  expect(survived).toBe(false);
-}, 20_000);

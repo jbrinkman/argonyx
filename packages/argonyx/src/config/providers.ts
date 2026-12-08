@@ -15,7 +15,7 @@ export interface ProjectProviders {
 }
 
 /** The fields of a `ProviderContext` that do not come from the project's own record. */
-export type ProviderContextBase = Pick<ProviderContext, "dataDir" | "logger" | "exec">;
+export type ProviderContextBase = Pick<ProviderContext, "dataDir" | "logger" | "exec" | "git">;
 
 function withoutKind(block: { kind: string } & Record<string, unknown>): Record<string, unknown> {
   const { kind: _kind, ...rest } = block;

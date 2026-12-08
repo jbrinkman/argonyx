@@ -1,16 +1,11 @@
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test, vi } from "vitest";
-import { nodeExec } from "../../src/config/exec.js";
+import { expect, test } from "vitest";
 import type { Marker } from "../../src/providers/types.js";
 import { pruneRuns, sweepRuns } from "../../src/runs/sweep.js";
 import { createWorktree, planWorktree, worktreesDir } from "../../src/runs/worktrees.js";
-import { git } from "../support/providers/file-support.js";
 import { makeRig, type Rig } from "./rig.js";
-
-// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
-vi.setConfig({ testTimeout: 60_000 });
 
 /** A run as a crashed process leaves it: a row, an `active_runs` claim, a worktree, a marker. */
 async function leftover(rig: Rig, title: string, markers: Marker[] = ["running"]) {
@@ -26,9 +21,9 @@ async function leftover(rig: Rig, title: string, markers: Marker[] = ["running"]
     slug: title.toLowerCase(),
     seq: 1,
     defaultBranch: "main",
-    exec: nodeExec,
+    git: rig.git,
   });
-  const made = await createWorktree(plan, { exec: nodeExec });
+  const made = await createWorktree(plan, { git: rig.git });
   if (!made.ok) throw new Error(made.reason);
   const created = rig.store.createRun({
     projectId: "p1",
@@ -43,7 +38,7 @@ async function leftover(rig: Rig, title: string, markers: Marker[] = ["running"]
 }
 
 const branchExists = async (rig: Rig, branch: string) =>
-  (await git(rig.repo, "branch", "--list", branch)) !== "";
+  rig.git.repoAt(rig.repo).branchSha(branch) !== undefined;
 const endOf = (rig: Rig, runId: string) =>
   rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
 
@@ -111,7 +106,7 @@ test("[sweep] a run admitted while the sweep is closing another project's lost r
   };
   const report = await sweepRuns({
     store: rig.store,
-    exec: nodeExec,
+    git: rig.git,
     logger: { debug() {}, info() {}, warn() {}, error() {} },
     projects: [rig.project, second],
     owned: new Set(),
@@ -170,7 +165,7 @@ test("[prune] --dry-run lists without removing", async () => {
   rig.store.appendRunEvent({ runId: run.runId, kind: "finished", outcome: "success" });
   const out = await pruneRuns({
     store: rig.store,
-    exec: nodeExec,
+    git: rig.git,
     projects: [{ projectId: "p1", repoPath: rig.repo }],
     dryRun: true,
     includeFailed: false,
@@ -193,7 +188,7 @@ test("[prune] failed and cancelled worktrees are removed only with --include-fai
   rig.store.appendRunEvent({ runId: cancelled.runId, kind: "finished", outcome: "cancelled" });
   const base = {
     store: rig.store,
-    exec: nodeExec,
+    git: rig.git,
     projects: [{ projectId: "p1", repoPath: rig.repo }],
     dryRun: false,
   };
@@ -223,7 +218,7 @@ test("[prune] --include-failed removes fresh failed worktrees", async () => {
   });
   const out = await pruneRuns({
     store: rig.store,
-    exec: nodeExec,
+    git: rig.git,
     projects: [{ projectId: "p1", repoPath: rig.repo }],
     dryRun: false,
     includeFailed: true,

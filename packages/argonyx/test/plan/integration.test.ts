@@ -3,11 +3,14 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { commitAccepted } from "../../src/gates/commit.js";
+import { snapshotWorktree } from "../../src/gates/snapshot.js";
 import { createGuardRegistry } from "../../src/guards/registry.js";
 import { loadPlan, planChecks, planGuards, planHandlers } from "../../src/plan/index.js";
-import { git, tempRepo } from "../gates/git-fixture.js";
+import { gitWorktree } from "../../src/plan/worktree.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { harness, startedKeys } from "../support/engine/harness.js";
+import { FakeGit } from "../support/fake-git.js";
+import { logSubjects, tempRepo } from "../support/fake-repo-fixture.js";
 import { envelope } from "./fixtures.js";
 
 const WF = `name: t
@@ -44,10 +47,11 @@ function rig(architect: unknown[]) {
       "plan-reviewer": [{ ok: { status: "pass" } }],
     },
     deps: {
-      guards: createGuardRegistry({ extra: planGuards }),
+      guards: createGuardRegistry({ git: new FakeGit(), extra: planGuards }),
       handlers: planHandlers(),
       checks: planChecks(),
-      commitAccepted: (wt, msg) => commitAccepted(wt, msg),
+      commitAccepted: (wt, msg) => commitAccepted(repo.git, wt, msg),
+      worktree: gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git),
     },
   });
   h.ctx.worktreePath = repo.dir;
@@ -62,7 +66,7 @@ test("[integration] a scripted run goes from an issue body to an accepted plan a
     expect.arrayContaining(["check-issue", "plan", "plan-architect", "plan-review-plan-reviewer"]),
   );
   expect(existsSync(join(repo.dir, ".argonyx", "spec", h.ctx.specFileName))).toBe(true);
-  expect(git(repo.dir, "log", "-1", "--format=%s").trim()).toBe("docs: add the export spec");
+  expect(logSubjects(repo.repo)[0]).toBe("docs: add the export spec");
   expect(loadPlan(h.store, h.runId, "plan")?.plan.tasks).toHaveLength(2);
 });
 

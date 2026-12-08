@@ -11,7 +11,7 @@ import { buildCatalog, catalogAgents } from "./catalog.js";
 import { extractRequirements, renderRequirements } from "./coverage.js";
 import { runPlanRules } from "./rules.js";
 import type { ArchitectEnvelope, Plan } from "./schemas.js";
-import { type DiscardOptions, discardSpecFile, writeSpecFile } from "./spec-file.js";
+import { discardSpecFile, writeSpecFile } from "./spec-file.js";
 
 const INLINE_INPUTS = "plan_inputs";
 
@@ -395,17 +395,16 @@ export async function accept(
   view: StepView,
   envelope: Extract<ArchitectEnvelope, { status: "ok" }>,
   reason: string,
-  cleanup: DiscardOptions = {},
 ): Promise<Accepted> {
   const { previous } = await writeSpecFile(ctx.worktreePath, ctx.specFileName, envelope.artifact);
   if (deps.commitAccepted) {
     const committed = await deps.commitAccepted(ctx.worktreePath, envelope.commit_message);
     if (!committed.ok) {
       const discarded = await discardSpecFile(
+        deps.worktree,
         ctx.worktreePath,
         ctx.specFileName,
         previous,
-        cleanup,
       );
       if (!discarded.ok) return { ok: false, cleanupFailed: discarded.error };
       return { ok: false, feedback: committed.feedback };

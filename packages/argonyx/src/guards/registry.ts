@@ -1,6 +1,6 @@
-import { nodeExec } from "../config/exec.js";
 import type { Guard, GuardEntry, GuardRegistry } from "../engine/guards.js";
-import type { ExecFn } from "../providers/registry.js";
+import type { ProcessRunner } from "../gates/process.js";
+import type { Git } from "../git/types.js";
 import {
   commandGuard,
   gateListGuard,
@@ -13,18 +13,21 @@ import { schemaGuard } from "./schema.js";
 import { scopeGuard } from "./scope.js";
 
 export interface GuardRegistryOptions {
-  exec?: ExecFn;
+  git: Git;
+  /** Starts gate commands. Default: a real process. */
+  exec?: ProcessRunner;
   /** Guards other specs add by name (spec 11 adds `issue_body`). */
   extra?: Readonly<Record<string, Guard>>;
 }
 
 /** Resolves the MVP guard names and command objects; anything else is `undefined`. */
-export function createGuardRegistry(options: GuardRegistryOptions = {}): GuardRegistry {
-  const exec = options.exec ?? nodeExec;
+export function createGuardRegistry(options: GuardRegistryOptions): GuardRegistry {
+  const { git } = options;
+  const { exec } = options;
   const extra = options.extra ?? {};
   return {
     resolve(entry: GuardEntry): Guard | undefined {
-      if (typeof entry !== "string") return commandGuard(entry.command, exec);
+      if (typeof entry !== "string") return commandGuard(entry.command, git, exec);
       switch (entry) {
         case "schema":
           return schemaGuard;
@@ -33,12 +36,12 @@ export function createGuardRegistry(options: GuardRegistryOptions = {}): GuardRe
         case "no_binaries":
           return noBinariesGuard();
         case "gates.after_each_task":
-          return gateListGuard("after_each_task", exec);
+          return gateListGuard("after_each_task", git, exec);
         case "gates.final":
-          return gateListGuard("final", exec);
+          return gateListGuard("final", git, exec);
       }
       for (const [prefix, make] of [
-        ["gates_run:", (l: Parameters<typeof gatesRunGuard>[0]) => gatesRunGuard(l, exec)],
+        ["gates_run:", (l: Parameters<typeof gatesRunGuard>[0]) => gatesRunGuard(l, git, exec)],
         ["gates_verify:", gatesVerifyGuard],
       ] as const) {
         if (entry.startsWith(prefix)) {

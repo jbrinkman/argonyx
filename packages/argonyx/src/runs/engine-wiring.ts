@@ -22,9 +22,9 @@ import {
 } from "../definitions/index.js";
 import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps } from "../engine/types.js";
+import type { Git } from "../git/types.js";
 import { guardEngineDeps } from "../guards/engine-deps.js";
 import { planChecks, planGuards, planHandlers } from "../plan/index.js";
-import type { ExecFn } from "../providers/registry.js";
 import type { ProjectRuntime } from "./types.js";
 
 export interface LoadedDefinitions {
@@ -48,6 +48,7 @@ export async function loadRunDefinitions(input: {
   project: ProjectRuntime;
   worktreePath: string;
   librarySha: string | undefined;
+  git: Git;
   builtIn: DefinitionSource;
   profile: ResolvedProfile;
 }): Promise<LoadedDefinitions> {
@@ -56,7 +57,11 @@ export async function loadRunDefinitions(input: {
   const libraryMissing = input.librarySha !== undefined && !existsSync(project.configRepoPath);
   const user =
     input.librarySha !== undefined && !libraryMissing
-      ? new GitRefSource({ repoPath: project.configRepoPath, ref: input.librarySha })
+      ? new GitRefSource({
+          git: input.git,
+          repoPath: project.configRepoPath,
+          ref: input.librarySha,
+        })
       : undefined;
   const { set, report } = await loadDefinitions({
     ...(existsSync(projectDir) ? { project: new FsSource(projectDir) } : {}),
@@ -90,13 +95,13 @@ export async function loadRunDefinitions(input: {
 /** The user library's commit and whether its config repo has uncommitted changes. */
 export async function configRepoState(
   project: ProjectRuntime,
-  exec: ExecFn,
+  git: Git,
 ): Promise<{ sha?: string; dirty: boolean }> {
   if (!existsSync(project.configRepoPath)) return { dirty: false };
-  const sha = await libraryCommitSha(project.configRepoPath, exec);
+  const sha = await libraryCommitSha(project.configRepoPath, git);
   let dirty = false;
   try {
-    dirty = await configRepoIsDirty(project.configRepoPath, exec);
+    dirty = await configRepoIsDirty(project.configRepoPath, git);
   } catch {
     // Not a git repository: nothing to warn about.
   }
@@ -115,7 +120,7 @@ export interface EngineWiring {
   logger: StructuredLogger;
   now: () => Date;
   newId: () => string;
-  exec: ExecFn;
+  git: Git;
 }
 
 /** The provider extensions the user lists, named explicitly for every agent session. */
@@ -132,7 +137,7 @@ export function buildEngineDeps(w: EngineWiring): EngineDeps {
   const { settings } = w.project.projectSettings;
   const user = w.project.userSettings;
   const extensions = extensionRefs(user.provider_extensions);
-  const guard = guardEngineDeps(settings, { exec: w.exec, extra: planGuards });
+  const guard = guardEngineDeps(settings, { git: w.git, extra: planGuards });
   const baseRun = w.runAgent;
   const wrapped: typeof runAgent = (spec, hooks, signal, options) =>
     baseRun(

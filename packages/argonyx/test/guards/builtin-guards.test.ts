@@ -2,17 +2,8 @@ import { expect, test } from "vitest";
 import { noBinariesGuard } from "../../src/guards/no-binaries.js";
 import { schemaGuard } from "../../src/guards/schema.js";
 import { scopeGuard } from "../../src/guards/scope.js";
-import { write } from "../gates/git-fixture.js";
-import { guardRig as gitGuardRig } from "./support.js";
-
-/** These guards' logic needs no repository: the worktree is the in-memory fake. */
-const guardRig = (
-  ...args: [
-    Parameters<typeof gitGuardRig>[0]?,
-    Parameters<typeof gitGuardRig>[1]?,
-    Parameters<typeof gitGuardRig>[2]?,
-  ]
-) => gitGuardRig(args[0], args[1], args[2], { fake: true });
+import { write } from "../support/fake-repo-fixture.js";
+import { guardRig } from "./support.js";
 
 test("[builtin-guards] a protected path change fails with the paths as evidence", async () => {
   const rig = guardRig({ protected_paths: [".github/**"] });

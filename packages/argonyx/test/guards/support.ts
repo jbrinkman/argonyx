@@ -1,51 +1,32 @@
-import { nodeExec } from "../../src/config/exec.js";
 import type { ProjectSettings } from "../../src/config/project-settings.js";
 import { DEFAULT_PROJECT_SETTINGS } from "../../src/config/project-settings.js";
 import type { GuardInput } from "../../src/engine/guards.js";
 import { snapshotWorktree } from "../../src/gates/snapshot.js";
 import { gitWorktree } from "../../src/plan/worktree.js";
-import { tempDir } from "../db/helpers.js";
-import { tempRepo, write } from "../gates/git-fixture.js";
-import { fakeWorktree } from "../support/engine/fake-worktree.js";
 import { type Harness, harness } from "../support/engine/harness.js";
-
-const snapshotReal = (dir: string) => snapshotWorktree(dir, nodeExec);
-
-function plainDir(files: Record<string, string> = { "a.txt": "a\n" }): {
-  dir: string;
-  base: string;
-} {
-  const dir = tempDir();
-  for (const [rel, content] of Object.entries(files)) write(dir, rel, content);
-  return { dir, base: "base" };
-}
+import { type TempFakeRepo, tempRepo } from "../support/fake-repo-fixture.js";
 
 export interface GuardRig {
   h: Harness;
-  repo: { dir: string; base: string };
+  repo: TempFakeRepo;
   /** A post-phase input whose snapshotBefore was taken now. */
   input(extra?: Partial<GuardInput>): Promise<GuardInput>;
 }
 
-/** A harness whose worktree is a real temporary git repository. */
+/** A harness whose worktree is a FakeGit repository in a temporary directory. */
 export function guardRig(
   settings: Partial<ProjectSettings> = {},
   files?: Record<string, string>,
   agentResult: object = { type: "object" },
-  options: { fake?: boolean } = {},
 ): GuardRig {
-  // `fake` swaps git for the in-memory worktree, for guards whose logic needs no repository.
-  const fake = options.fake ? fakeWorktree() : undefined;
-  const repo = fake ? plainDir(files) : tempRepo(files);
-  const snapshot = (dir: string) => (fake ? fake.deps.snapshot : snapshotReal)?.(dir) as never;
+  const repo = tempRepo(files);
+  const snapshot = (dir: string) => snapshotWorktree(dir, repo.git);
   const h = harness({
     workflow: "name: t\nsteps:\n  - id: build\n    agent: builder\n",
     agents: { builder: { result: agentResult as never } },
     deps: {
       projectSettings: { ...DEFAULT_PROJECT_SETTINGS, ...settings },
-      worktree: fake
-        ? fake.deps.worktree
-        : gitWorktree((dir) => snapshotWorktree(dir, nodeExec), nodeExec),
+      worktree: gitWorktree(snapshot, repo.git),
     },
   });
   h.ctx.worktreePath = repo.dir;

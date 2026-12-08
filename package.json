@@ -13,6 +13,7 @@
     "format:check": "biome format .",
     "format": "biome format --write .",
     "test": "vitest run",
+    "test:integration": "pnpm --filter @argonyx/argonyx exec vitest run -c vitest.integration.config.ts",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
     "argonyx": "node packages/argonyx/bin/argonyx.js",
     "prepare": "husky"

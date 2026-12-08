@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { agentMd } from "../definitions/fixtures.js";
-import { git } from "../support/providers/file-support.js";
 import { makeRig, PAUSING, waitFor } from "./rig.js";
 
 // The shared factory reads Pi's standard configuration files, so no test may reach the real one.
@@ -17,9 +16,6 @@ vi.mock("../../src/engine/interpreter.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/engine/interpreter.js")>();
   return { ...actual, executeRun: vi.fn(actual.executeRun) };
 });
-
-// Every test runs real git commands in a temporary repository; Windows runners are slow at that.
-vi.setConfig({ testTimeout: 60_000 });
 
 const HANG = { worker: [{ hang: true as const }] };
 const OK = { ok: { status: "pass" } };
@@ -299,15 +295,16 @@ test("[run-end] a resume loads the user library from the commit recorded at star
       join(rig.configRepo, "agents", "helper", "agent.md"),
       agentMd("helper", { prompt }),
     );
-    await git(rig.configRepo, "add", "-A");
-    await git(rig.configRepo, "commit", "-m", prompt);
+    rig.git
+      .repoAt(rig.configRepo)
+      .commitOn("main", { "agents/helper/agent.md": agentMd("helper", { prompt }) }, prompt);
   };
   await commitHelper("You are helper, version one.");
   const runId = await started(rig);
   await rig.manager.whenIdle();
   const recorded = rig.store.getRun(runId)?.library_commit_sha;
   await commitHelper("You are helper, version two.");
-  expect(await git(rig.configRepo, "rev-parse", "HEAD")).not.toBe(recorded);
+  expect(rig.git.repoAt(rig.configRepo).branchSha("main")).not.toBe(recorded);
   expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
     ok: true,
   });
@@ -387,9 +384,7 @@ test("[run-end] success removes the worktree and keeps the branch; failed keeps 
   await ok.manager.whenIdle();
   const run = ok.store.getRun(id);
   expect(existsSync(run?.worktree_path ?? "")).toBe(false);
-  const { nodeExec } = await import("../../src/config/exec.js");
-  const branches = await nodeExec("git", ["branch", "--list", run?.branch ?? ""], { cwd: ok.repo });
-  expect(branches.stdout).toContain(run?.branch ?? "never");
+  expect(ok.git.repoAt(ok.repo).branchSha(run?.branch ?? "never")).toBeDefined();
 
   const bad = await makeRig({ script: { worker: [{ error: "model exploded" }] } });
   const failedId = await started(bad);
@@ -594,8 +589,8 @@ test("[run-end] a new run for an issue waits for the previous run's terminal cle
     body: "b",
     markers: ["trigger"],
   });
-  // Awaited without a time limit: real git is slow on some runners, and only a start that wrongly
-  // waits on the blocked cleanup would never return (the test timeout then fails it).
+  // Awaited without a time limit: only a start that wrongly waits on the blocked cleanup would
+  // never return (the test timeout then fails it).
   const other = await rig.manager.start(rig.project, await rig.admission(otherKey));
   expect(other).toMatchObject({ ok: true });
 

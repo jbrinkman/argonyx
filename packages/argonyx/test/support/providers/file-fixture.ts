@@ -17,7 +17,7 @@ import type {
   PreflightResult,
 } from "../../../src/providers/types.js";
 import type { CodeHostFixture } from "./code-host-contract.js";
-import { fakeLogger, git, makeTempDir, realExec, removeDir, sleep } from "./file-support.js";
+import { fakeLogger, makeTempDir, removeDir, sleep } from "./file-support.js";
 import type { IssueSourceFixture } from "./issue-source-contract.js";
 import { makeBranchWithCommit, makeTempRepo } from "./local-repo.js";
 
@@ -207,16 +207,14 @@ export async function createFileIssueSourceFixture(
   };
 }
 
-/** Fixture for the local `CodeHost`, backed by a temporary git repository. */
+/** Fixture for the local `CodeHost`, backed by a fake git repository. */
 export async function createLocalCodeHostFixture(): Promise<CodeHostFixture> {
   const t = await makeTempRepo();
   const failer = new Failer();
-  const inner = new LocalCodeHost({ repoPath: t.repo, dir: t.dir, exec: realExec });
-  // Fail fast if the helper environment is broken rather than inside a contract case.
-  await git(t.repo, "rev-parse", "--verify", "refs/heads/main");
+  const inner = new LocalCodeHost({ repoPath: t.repo, dir: t.dir, git: t.git });
   return {
     host: new FailingCodeHost(inner, failer),
-    human: { makeBranchWithCommit: (name) => makeBranchWithCommit(t.repo, name) },
+    human: { makeBranchWithCommit: async (name) => makeBranchWithCommit(t, name) },
     failNext: (kind) => failer.arm(kind),
     teardown: () => removeDir(t.root),
   };

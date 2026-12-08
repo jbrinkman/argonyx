@@ -1,10 +1,8 @@
-import { nodeExec } from "../config/exec.js";
 import type { ProjectSettings } from "../config/project-settings.js";
 import type { EngineDeps } from "../engine/types.js";
 import { commitAccepted } from "../gates/commit.js";
 import { snapshotWorktree } from "../gates/snapshot.js";
 import { gitWorktree } from "../plan/worktree.js";
-import type { ExecFn } from "../providers/registry.js";
 import { createGuardRegistry, type GuardRegistryOptions } from "./registry.js";
 import { makeToolPolicy } from "./tool-policy.js";
 
@@ -19,19 +17,19 @@ export type GuardEngineDeps = Pick<
  */
 export function guardEngineDeps(
   projectSettings: ProjectSettings,
-  options: GuardRegistryOptions & { exec?: ExecFn } = {},
+  options: GuardRegistryOptions,
 ): GuardEngineDeps {
-  const exec = options.exec ?? nodeExec;
-  const snapshot = (worktreePath: string) => snapshotWorktree(worktreePath, exec);
+  const { git } = options;
+  const snapshot = (worktreePath: string) => snapshotWorktree(worktreePath, git);
   return {
-    guards: createGuardRegistry({ ...options, exec }),
+    guards: createGuardRegistry(options),
     snapshot,
-    worktree: gitWorktree(snapshot, exec),
+    worktree: gitWorktree(snapshot, git),
     toolPolicy: (call, ctx) =>
       makeToolPolicy({
         worktreePath: ctx.worktreePath,
         protectedPaths: projectSettings.protected_paths,
       })(call),
-    commitAccepted: (worktreePath, message) => commitAccepted(worktreePath, message),
+    commitAccepted: (worktreePath, message) => commitAccepted(git, worktreePath, message),
   };
 }

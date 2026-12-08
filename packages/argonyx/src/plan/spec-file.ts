@@ -1,7 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { gateEnv } from "../gates/env.js";
-import { type ProcessResult, runProcess } from "../gates/process.js";
+import type { Worktree } from "./worktree.js";
 
 export function specFilePath(worktreePath: string, specFileName: string): string {
   return join(worktreePath, ".argonyx", "spec", specFileName);
@@ -25,37 +24,20 @@ export async function writeSpecFile(
 
 export type DiscardResult = { ok: true } | { ok: false; error: string };
 
-export interface DiscardOptions {
-  /** Unstages the path. Replaceable so a test can make it fail without touching git. */
-  reset?: (worktreePath: string, path: string) => Promise<ProcessResult>;
-}
-
-const gitReset = (worktreePath: string, path: string): Promise<ProcessResult> =>
-  runProcess({
-    file: "git",
-    args: ["reset", "-q", "--", path],
-    cwd: worktreePath,
-    env: gateEnv(),
-    timeoutMs: 60_000,
-  });
-
 /**
  * Undoes a spec write after a commit the project's hooks rejected: unstage it, then restore the
  * text the file held before, or remove it when this attempt created it. If unstaging fails the
  * file is left as it is and the failure is returned, because the worktree state is then unknown.
  */
 export async function discardSpecFile(
+  worktree: Pick<Worktree, "unstage">,
   worktreePath: string,
   specFileName: string,
   previous?: string,
-  options: DiscardOptions = {},
 ): Promise<DiscardResult> {
   const path = specFilePath(worktreePath, specFileName);
-  const reset = await (options.reset ?? gitReset)(worktreePath, path);
-  if (reset.exitCode !== 0 || reset.timedOut || reset.spawnError !== undefined) {
-    const detail = reset.spawnError ?? (reset.timedOut ? "timed out" : reset.output.trim());
-    return { ok: false, error: `git reset failed: ${detail}` };
-  }
+  const reset = await worktree.unstage(worktreePath, path);
+  if (!reset.ok) return { ok: false, error: `git reset failed: ${reset.error}` };
   if (previous === undefined) await rm(path, { force: true });
   else await writeFile(path, previous);
   return { ok: true };

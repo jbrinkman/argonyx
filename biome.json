@@ -56,6 +56,23 @@
       }
     },
     {
+      "includes": ["packages/argonyx/test/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "node:child_process": "Unit tests never spawn processes. Use FakeGit for git; real-tool tests belong in test-integration."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/argonyx/src/definitions/**", "packages/argonyx/test/definitions/**"],
       "linter": {
         "rules": {

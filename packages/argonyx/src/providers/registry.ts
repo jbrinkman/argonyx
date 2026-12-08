@@ -1,5 +1,6 @@
 import type { Static, TObject } from "typebox";
 import Value from "typebox/value";
+import type { Git } from "../git/types.js";
 import type { Logger } from "../logger.js";
 import type { CodeHost, IssueSource } from "./types.js";
 
@@ -34,7 +35,9 @@ export interface ProviderContext {
   /** Machine-local storage override for the provider, from paths.json. */
   localPath?: string;
   logger: Logger;
+  /** For `gh` and other external tools. Git goes through `git`. */
   exec: ExecFn;
+  git: Git;
 }
 
 export interface ProviderModule<TConfig = unknown> {

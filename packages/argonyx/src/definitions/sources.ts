@@ -1,9 +1,6 @@
-import { execFile } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import type { Git } from "../git/types.js";
 
 export type DefinitionKind = "agent" | "skill" | "workflow";
 
@@ -127,32 +124,33 @@ export class FsSource implements DefinitionSource {
 }
 
 export interface GitRefSourceOptions {
+  git: Git;
   repoPath: string;
   ref: string;
   /** A directory inside the repository that holds `agents/`, `skills/`, `workflows/`. Default: the root. */
   subdir?: string;
 }
 
-/** Reads committed content at a ref through `git`, never the working tree. `execFile` only, no shell. */
+/** Reads committed content at a ref through `Git`, never the working tree. */
 export class GitRefSource implements DefinitionSource {
+  private readonly git: Git;
   private readonly repoPath: string;
   private readonly ref: string;
   private readonly subdir: string;
   private sha: Promise<string> | undefined;
 
   constructor(options: GitRefSourceOptions) {
+    this.git = options.git;
     this.repoPath = options.repoPath;
     this.ref = options.ref;
     this.subdir = options.subdir ?? "";
   }
 
   commitSha(): Promise<string> {
-    this.sha ??= this.git([
-      "rev-parse",
-      "--verify",
-      "--end-of-options",
-      `${this.ref}^{commit}`,
-    ]).then((out) => out.toString("utf8").trim());
+    this.sha ??= this.git.resolveCommit(this.repoPath, this.ref).then((sha) => {
+      if (sha === undefined) throw new Error(`cannot resolve ${this.ref} in ${this.repoPath}`);
+      return sha;
+    });
     return this.sha;
   }
 
@@ -204,24 +202,11 @@ export class GitRefSource implements DefinitionSource {
 
   /** Blob paths under a directory (or the exact file) at the resolved commit. */
   private async lsTree(path: string): Promise<string[]> {
-    const sha = await this.commitSha();
-    const args = ["ls-tree", "-r", "-z", "--name-only", sha];
-    if (path !== "") args.push("--", path);
-    const out = (await this.git(args)).toString("utf8");
-    const paths = out.split("\0").filter((p) => p !== "");
+    const paths = await this.git.lsTree(this.repoPath, await this.commitSha(), path);
     return path === "" ? paths : paths.filter((p) => p === path || p.startsWith(`${path}/`));
   }
 
-  private async show(path: string): Promise<Buffer> {
-    return this.git(["show", `${await this.commitSha()}:${path}`]);
-  }
-
-  private async git(args: string[]): Promise<Buffer> {
-    const { stdout } = await execFileAsync("git", args, {
-      cwd: this.repoPath,
-      encoding: "buffer",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    return stdout;
+  private async show(path: string): Promise<Uint8Array> {
+    return this.git.showBlob(this.repoPath, await this.commitSha(), path);
   }
 }

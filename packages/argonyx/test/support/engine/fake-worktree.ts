@@ -118,6 +118,9 @@ export function fakeWorktree(): FakeWorktree {
       }
       return { ok: true };
     },
+    async unstage() {
+      return { ok: true };
+    },
     async fingerprint(path) {
       if (unreadable.has(path))
         return { ok: false, error: "git read-tree failed: not a git repository" };

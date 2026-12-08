@@ -15,7 +15,8 @@
     "library"
   ],
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:integration": "vitest run -c vitest.integration.config.ts"
   },
   "dependencies": {
     "@argonyx/subagents": "workspace:*",

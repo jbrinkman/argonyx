@@ -13,6 +13,7 @@ import { GOOD_ISSUE } from "../../issues/fixtures.js";
 import { fakeWorktree } from "../../support/engine/fake-worktree.js";
 import { harness } from "../../support/engine/harness.js";
 import type { Reply } from "../../support/engine/scripted-agents.js";
+import { FakeGit } from "../../support/fake-git.js";
 import { COVERAGE, envelope, SPEC } from "../fixtures.js";
 
 export const lim = (value: number): ResolvedLimit => ({
@@ -110,7 +111,10 @@ export function rig(options: RigOptions) {
   writeFileSync(join(dir, "a.txt"), "a\n");
   const wt = fakeWorktree();
   const repo = { dir };
-  const guardDeps = guardEngineDeps(DEFAULT_PROJECT_SETTINGS, { extra: planGuards });
+  const guardDeps = guardEngineDeps(DEFAULT_PROJECT_SETTINGS, {
+    git: new FakeGit(),
+    extra: planGuards,
+  });
   const h = harness({
     workflow: workflowYaml(options.execute, options.policies),
     input: { body: GOOD_ISSUE },
@@ -127,7 +131,10 @@ export function rig(options: RigOptions) {
     deps: {
       ...guardDeps,
       ...wt.deps,
-      guards: createGuardRegistry({ extra: { ...planGuards, ...options.extraGuards } }),
+      guards: createGuardRegistry({
+        git: new FakeGit(),
+        extra: { ...planGuards, ...options.extraGuards },
+      }),
       handlers: planHandlers(),
       checks: planChecks(),
       ...(options.noCommit ? { commitAccepted: undefined as never } : {}),

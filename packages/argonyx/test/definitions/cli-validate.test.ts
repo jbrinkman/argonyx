@@ -1,6 +1,6 @@
-import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
+import { FakeGit } from "../support/fake-git.js";
 import { agentMd, layerDir, libraryYaml, put } from "./fixtures.js";
 
 afterEach(() => {
@@ -8,9 +8,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function run(args: string[], builtInDir?: string) {
+async function run(args: string[], builtInDir?: string, git: FakeGit = new FakeGit()) {
   const lines: string[] = [];
-  const program = buildProgram((line) => lines.push(line), builtInDir ? { builtInDir } : {});
+  const program = buildProgram((line) => lines.push(line), {
+    git,
+    ...(builtInDir ? { builtInDir } : {}),
+  });
   program.exitOverride();
   await program.parseAsync(["node", "argonyx", ...args]);
   return lines.join("\n");
@@ -85,18 +88,13 @@ describe("argonyx validate (spec 04 R7)", () => {
 
   it("reads the user library from a git repository's committed content", async () => {
     const repo = layerDir();
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" });
-    git("init", "-q", "-b", "main");
-    git("config", "user.email", "t@example.com");
-    git("config", "user.name", "t");
-    git("config", "commit.gpgsign", "false");
-    put(repo, "agents/u/agent.md", agentMd("u", { tools: "[teleport]" }));
-    git("add", "-A");
-    git("commit", "-q", "-m", "init");
+    const git = new FakeGit();
+    git.createRepo(repo, { files: { "agents/u/agent.md": agentMd("u", { tools: "[teleport]" }) } });
     put(repo, "agents/u/agent.md", agentMd("u")); // uncommitted fix is ignored
     const out = await run(
       ["validate", "--project-dir", validProject(), "--user-library", repo],
       builtIn(),
+      git,
     );
     expect(process.exitCode).toBe(1);
     expect(out).toContain("unknown_tool");

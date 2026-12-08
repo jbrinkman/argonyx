@@ -2,21 +2,24 @@ import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ProviderErrorKind } from "../../../src/providers/errors.js";
-import { GithubCodeHost } from "../../../src/providers/github/host.js";
-import { DEFAULT_LABELS } from "../../../src/providers/github/labels.js";
-import { GithubIssueSource } from "../../../src/providers/github/source.js";
-import type { ExecFn } from "../../../src/providers/registry.js";
-import type { Marker } from "../../../src/providers/types.js";
-import type { CodeHostFixture } from "./code-host-contract.js";
-import { fakeLogger, makeTempDir, removeDir, sleep } from "./file-support.js";
-import type { IssueSourceFixture } from "./issue-source-contract.js";
+import type { ProviderErrorKind } from "../../src/providers/errors.js";
+import { GithubCodeHost } from "../../src/providers/github/host.js";
+import { DEFAULT_LABELS } from "../../src/providers/github/labels.js";
+import { GithubIssueSource } from "../../src/providers/github/source.js";
+import type { ExecFn } from "../../src/providers/registry.js";
+import type { Marker } from "../../src/providers/types.js";
+import type { CodeHostFixture } from "../../test/support/providers/code-host-contract.js";
+import {
+  fakeLogger,
+  makeTempDir,
+  removeDir,
+  sleep,
+} from "../../test/support/providers/file-support.js";
+import type { IssueSourceFixture } from "../../test/support/providers/issue-source-contract.js";
 
 export const FAKE_GH_PATH = join(
   dirname(fileURLToPath(import.meta.url)),
   "..",
-  "..",
-  "fixtures",
   "fake-gh",
   "fake-gh.mjs",
 );

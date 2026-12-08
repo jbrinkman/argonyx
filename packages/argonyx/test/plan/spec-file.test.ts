@@ -3,51 +3,52 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { EngineDeps } from "../../src/engine/types.js";
 import { commitAccepted } from "../../src/gates/commit.js";
+import { snapshotWorktree } from "../../src/gates/snapshot.js";
 import { accept } from "../../src/plan/handler.js";
 import { discardSpecFile, writeSpecFile } from "../../src/plan/spec-file.js";
-import { git, tempRepo } from "../gates/git-fixture.js";
+import { gitWorktree } from "../../src/plan/worktree.js";
 import { harness } from "../support/engine/harness.js";
+import { commitAll, tempRepo } from "../support/fake-repo-fixture.js";
 import { envelope, SPEC } from "./fixtures.js";
 
 const NAME = "issue-arg-1-x.md";
+const worktreeOf = (repo: ReturnType<typeof tempRepo>) =>
+  gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git);
 const file = (dir: string) => join(dir, ".argonyx", "spec", NAME);
 
 test("[spec-file] a rejected replacement restores the previously committed spec and leaves the tree clean", async () => {
   const repo = tempRepo();
   await writeSpecFile(repo.dir, NAME, "first spec");
-  git(repo.dir, "add", "-A");
-  git(repo.dir, "commit", "-q", "-m", "docs: first spec");
+  await commitAll(repo.git, repo.dir, "docs: first spec");
 
   const written = await writeSpecFile(repo.dir, NAME, "second spec");
   expect(written.previous).toBe("first spec\n");
-  git(repo.dir, "add", "-A"); // what a rejected commit leaves behind
-  expect(await discardSpecFile(repo.dir, NAME, written.previous)).toEqual({ ok: true });
+  await repo.git.addAll(repo.dir); // what a rejected commit leaves behind
+  expect(await discardSpecFile(worktreeOf(repo), repo.dir, NAME, written.previous)).toEqual({
+    ok: true,
+  });
 
   expect(readFileSync(file(repo.dir), "utf8")).toBe("first spec\n");
-  expect(git(repo.dir, "status", "--porcelain").trim()).toBe("");
+  expect(await repo.git.statusPaths(repo.dir)).toEqual([]);
 });
 
 test("[spec-file] a rejected first spec is removed because the attempt created it", async () => {
   const repo = tempRepo();
   const written = await writeSpecFile(repo.dir, NAME, "only spec");
   expect(written.previous).toBeUndefined();
-  git(repo.dir, "add", "-A");
-  expect(await discardSpecFile(repo.dir, NAME, written.previous)).toEqual({ ok: true });
+  await repo.git.addAll(repo.dir);
+  expect(await discardSpecFile(worktreeOf(repo), repo.dir, NAME, written.previous)).toEqual({
+    ok: true,
+  });
   expect(existsSync(file(repo.dir))).toBe(false);
-  expect(git(repo.dir, "status", "--porcelain").trim()).toBe("");
+  expect(await repo.git.statusPaths(repo.dir)).toEqual([]);
 });
 
 test("[spec-file] when unstaging fails the file is kept and the failure is reported", async () => {
   const repo = tempRepo();
   const written = await writeSpecFile(repo.dir, NAME, "spec");
-  const failing = async () => ({
-    exitCode: 1,
-    timedOut: false,
-    aborted: false,
-    output: "fatal: index.lock exists",
-    durationMs: 1,
-  });
-  const out = await discardSpecFile(repo.dir, NAME, written.previous, { reset: failing });
+  repo.git.failOn("unstage", "fatal: index.lock exists");
+  const out = await discardSpecFile(worktreeOf(repo), repo.dir, NAME, written.previous);
   expect(out).toMatchObject({ ok: false });
   expect(out.ok === false ? out.error : "").toContain("index.lock");
   expect(readFileSync(file(repo.dir), "utf8")).toBe("spec\n");
@@ -55,7 +56,10 @@ test("[spec-file] when unstaging fails the file is kept and the failure is repor
 
 const rig = () => {
   const repo = tempRepo();
-  const h = harness({ workflow: "name: t\nsteps:\n  - id: p\n    agent: a\n" });
+  const h = harness({
+    workflow: "name: t\nsteps:\n  - id: p\n    agent: a\n",
+    deps: { worktree: worktreeOf(repo) },
+  });
   h.ctx.worktreePath = repo.dir;
   return { repo, h };
 };
@@ -78,7 +82,7 @@ test("[spec-file] accept keeps the first plan's spec when a second plan's commit
   });
   const first = envelope({ artifact: SPEC });
   const ok = await accept(
-    { ...h.deps, commitAccepted: (wt, m) => commitAccepted(wt, m) },
+    { ...h.deps, commitAccepted: (wt, m) => commitAccepted(repo.git, wt, m) },
     h.ctx,
     view(stepId),
     first as never,
@@ -87,7 +91,7 @@ test("[spec-file] accept keeps the first plan's spec when a second plan's commit
   expect(ok.ok).toBe(true);
 
   const rejecting: EngineDeps["commitAccepted"] = async (wt) => {
-    git(wt, "add", "-A");
+    await repo.git.addAll(wt);
     return { ok: false, feedback: "HOOK: no" };
   };
   const second = envelope({ artifact: `${SPEC}\nchanged\n` });
@@ -100,11 +104,11 @@ test("[spec-file] accept keeps the first plan's spec when a second plan's commit
   );
   expect(out).toMatchObject({ ok: false, feedback: "HOOK: no" });
   expect(readFileSync(file(repo.dir), "utf8")).toBe(SPEC);
-  expect(git(repo.dir, "status", "--porcelain").trim()).toBe("");
+  expect(await repo.git.statusPaths(repo.dir)).toEqual([]);
 });
 
 test("[spec-file] accept reports a cleanup failure instead of an ordinary rejection", async () => {
-  const { h } = rig();
+  const { repo, h } = rig();
   const stepId = h.store.startStep({
     path: "0",
     runId: h.runId,
@@ -113,20 +117,13 @@ test("[spec-file] accept reports a cleanup failure instead of an ordinary reject
     attempt: 1,
   });
   const rejecting: EngineDeps["commitAccepted"] = async () => ({ ok: false, feedback: "HOOK: no" });
-  const failing = async () => ({
-    exitCode: 128,
-    timedOut: false,
-    aborted: false,
-    output: "boom",
-    durationMs: 1,
-  });
+  repo.git.failOn("unstage", "boom");
   const out = await accept(
     { ...h.deps, commitAccepted: rejecting },
     h.ctx,
     view(stepId),
     envelope() as never,
     "initial",
-    { reset: failing },
   );
   expect(out).toMatchObject({ ok: false, cleanupFailed: expect.stringContaining("boom") });
 });

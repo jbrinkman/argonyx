@@ -1,23 +1,12 @@
 import { GitRefSource } from "../definitions/sources.js";
-import type { ExecFn } from "../providers/registry.js";
+import type { Git } from "../git/types.js";
 import { defaultBranchName } from "./project-settings-reader.js";
 
-async function hasRef(exec: ExecFn, repoPath: string, ref: string): Promise<boolean> {
-  const r = await exec(
-    "git",
-    ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`],
-    {
-      cwd: repoPath,
-    },
-  );
-  return r.code === 0;
-}
-
 /** The ref the user library is read from: the local default branch, else `origin/<default>`. */
-async function libraryRef(configRepo: string, exec: ExecFn): Promise<string | undefined> {
-  const branch = await defaultBranchName(exec, configRepo);
+async function libraryRef(configRepo: string, git: Git): Promise<string | undefined> {
+  const branch = await defaultBranchName(git, configRepo);
   for (const ref of [branch, `origin/${branch}`]) {
-    if (await hasRef(exec, configRepo, ref)) return ref;
+    if ((await git.resolveCommit(configRepo, ref)) !== undefined) return ref;
   }
   return undefined;
 }
@@ -28,24 +17,19 @@ async function libraryRef(configRepo: string, exec: ExecFn): Promise<string | un
  */
 export async function userLibrarySource(
   configRepo: string,
-  exec: ExecFn,
+  git: Git,
 ): Promise<GitRefSource | undefined> {
-  const ref = await libraryRef(configRepo, exec);
-  return ref === undefined ? undefined : new GitRefSource({ repoPath: configRepo, ref });
+  const ref = await libraryRef(configRepo, git);
+  return ref === undefined ? undefined : new GitRefSource({ git, repoPath: configRepo, ref });
 }
 
 /** The commit the user library is read from, or undefined when there is none. */
-export async function libraryCommitSha(
-  configRepo: string,
-  exec: ExecFn,
-): Promise<string | undefined> {
-  const source = await userLibrarySource(configRepo, exec);
+export async function libraryCommitSha(configRepo: string, git: Git): Promise<string | undefined> {
+  const source = await userLibrarySource(configRepo, git);
   return source?.commitSha();
 }
 
-/** True when `git status --porcelain` reports anything. Runs record a warning when so. */
-export async function configRepoIsDirty(configRepo: string, exec: ExecFn): Promise<boolean> {
-  const r = await exec("git", ["status", "--porcelain"], { cwd: configRepo });
-  if (r.code !== 0) throw new Error(`git status failed in ${configRepo}: ${r.stderr.trim()}`);
-  return r.stdout.trim() !== "";
+/** True when the config repo has any uncommitted change. Runs record a warning when so. */
+export async function configRepoIsDirty(configRepo: string, git: Git): Promise<boolean> {
+  return (await git.statusPaths(configRepo)).length > 0;
 }

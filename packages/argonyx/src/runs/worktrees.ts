@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, rm } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
-import type { ExecFn } from "../providers/registry.js";
+import { mkdir, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { ensureExcluded } from "../git/exclude.js";
+import { type Git, GitError } from "../git/types.js";
 
 /** `<repo>/.argonyx/worktrees`, where every run's worktree lives. */
 export function worktreesDir(repoPath: string): string {
@@ -27,26 +28,7 @@ export interface PlanWorktreeInput {
   slug: string;
   seq: number;
   defaultBranch: string;
-  exec: ExecFn;
-}
-
-async function git(exec: ExecFn, repoPath: string, args: string[]) {
-  return exec("git", args, { cwd: repoPath });
-}
-
-async function refExists(exec: ExecFn, repoPath: string, ref: string): Promise<boolean> {
-  const r = await git(exec, repoPath, [
-    "rev-parse",
-    "--verify",
-    "--quiet",
-    "--end-of-options",
-    `${ref}^{commit}`,
-  ]);
-  return r.code === 0;
-}
-
-async function hasOrigin(exec: ExecFn, repoPath: string): Promise<boolean> {
-  return (await git(exec, repoPath, ["remote", "get-url", "origin"])).code === 0;
+  git: Git;
 }
 
 /** A name safe as one path segment and inside a branch name. */
@@ -60,35 +42,36 @@ function safeKey(issueKey: string): string {
  * warning and the local branch is used), pick the base ref, and compute the names and base SHA.
  */
 export async function planWorktree(input: PlanWorktreeInput): Promise<WorktreePlan> {
-  const { repoPath, exec, defaultBranch } = input;
+  const { repoPath, git, defaultBranch } = input;
   const warnings: string[] = [];
   const remote = `origin/${defaultBranch}`;
   let baseRef = defaultBranch;
-  if (await hasOrigin(exec, repoPath)) {
+  if ((await git.remoteUrl(repoPath, "origin")) !== undefined) {
     // An explicit refspec updates the tracking ref whatever `remote.origin.fetch` is set to.
-    const fetched = await git(exec, repoPath, [
-      "fetch",
-      "origin",
-      `+refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`,
-    ]);
-    if (fetched.code === 0) baseRef = remote;
+    // A fetch that cannot run (a timeout, a missing binary) is a failed fetch like a refused one.
+    const fetched = await git
+      .fetch(
+        repoPath,
+        "origin",
+        `+refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`,
+      )
+      .catch((error: unknown) => {
+        if (!(error instanceof GitError)) throw error;
+        return { ok: false as const, error: error.message };
+      });
+    if (fetched.ok) baseRef = remote;
     else {
       warnings.push(
-        `git fetch origin ${defaultBranch} failed (${fetched.stderr.trim().split("\n")[0] ?? ""}); using the local ${defaultBranch}`,
+        `git fetch origin ${defaultBranch} failed (${fetched.error.split("\n")[0] ?? ""}); using the local ${defaultBranch}`,
       );
     }
   }
-  if (!(await refExists(exec, repoPath, baseRef))) {
+  if ((await git.resolveCommit(repoPath, baseRef)) === undefined) {
     // Local branch missing after a failed fetch: a stale remote ref is better than nothing.
     baseRef = baseRef === remote ? defaultBranch : remote;
   }
-  const sha = await git(exec, repoPath, [
-    "rev-parse",
-    "--verify",
-    "--end-of-options",
-    `${baseRef}^{commit}`,
-  ]);
-  if (sha.code !== 0) {
+  const baseSha = await git.resolveCommit(repoPath, baseRef);
+  if (baseSha === undefined) {
     throw new Error(`cannot resolve the default branch ${defaultBranch} in ${repoPath}`);
   }
   const key = safeKey(input.issueKey);
@@ -99,26 +82,9 @@ export async function planWorktree(input: PlanWorktreeInput): Promise<WorktreePl
     branch: `argonyx/${stem}-${input.slug}${suffix}`,
     path: join(worktreesDir(repoPath), `${stem}-r${input.seq}`),
     baseRef,
-    baseSha: sha.stdout.trim(),
+    baseSha,
     warnings,
   };
-}
-
-async function ensureExcluded(exec: ExecFn, repoPath: string): Promise<void> {
-  const r = await git(exec, repoPath, ["rev-parse", "--git-path", "info/exclude"]);
-  if (r.code !== 0) throw new Error(`git rev-parse failed in ${repoPath}: ${r.stderr.trim()}`);
-  const raw = r.stdout.trim();
-  const file = isAbsolute(raw) ? raw : resolve(repoPath, raw);
-  let current = "";
-  try {
-    current = await readFile(file, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
-  if (current.split(/\r?\n/).some((line) => line.trim() === EXCLUDE_LINE)) return;
-  await mkdir(dirname(file), { recursive: true });
-  const lead = current === "" || current.endsWith("\n") ? "" : "\n";
-  await appendFile(file, `${lead}${EXCLUDE_LINE}\n`);
 }
 
 export type CreateWorktreeResult =
@@ -132,17 +98,18 @@ export type CreateWorktreeResult =
  */
 export async function createWorktree(
   plan: WorktreePlan,
-  options: { exec: ExecFn; reclaim?: boolean },
+  options: { git: Git; reclaim?: boolean },
 ): Promise<CreateWorktreeResult> {
-  const { exec } = options;
-  const branchExists = await refExists(exec, plan.repoPath, `refs/heads/${plan.branch}`);
+  const { git } = options;
+  const branchExists =
+    (await git.resolveCommit(plan.repoPath, `refs/heads/${plan.branch}`)) !== undefined;
   const pathExists = existsSync(plan.path);
   if ((pathExists || branchExists) && options.reclaim === true) {
     await removeWorktree({
       repoPath: plan.repoPath,
       path: plan.path,
       branch: plan.branch,
-      exec,
+      git,
       unpushed: true,
     });
   } else if (pathExists) {
@@ -150,20 +117,14 @@ export async function createWorktree(
   } else if (branchExists) {
     return { ok: false, reason: "branch_exists", detail: plan.branch };
   }
-  await ensureExcluded(exec, plan.repoPath);
+  await ensureExcluded(git, plan.repoPath, EXCLUDE_LINE);
   await mkdir(dirname(plan.path), { recursive: true });
-  const added = await git(exec, plan.repoPath, [
-    "worktree",
-    "add",
-    "--no-track",
-    "-b",
-    plan.branch,
-    plan.path,
-    plan.baseSha,
-  ]);
-  if (added.code !== 0) {
-    return { ok: false, reason: "git_failed", detail: added.stderr.trim() };
-  }
+  const added = await git.worktreeAdd(plan.repoPath, {
+    branch: plan.branch,
+    path: plan.path,
+    startPoint: plan.baseSha,
+  });
+  if (!added.ok) return { ok: false, reason: "git_failed", detail: added.error };
   return { ok: true };
 }
 
@@ -171,7 +132,7 @@ export interface RemoveWorktreeInput {
   repoPath: string;
   path: string;
   branch: string;
-  exec: ExecFn;
+  git: Git;
   /** The caller knows the branch was never pushed, so it is deleted without asking the remote. */
   unpushed?: boolean;
   /** Remove the worktree only; the branch stays (a delivered run's branch is its pull request). */
@@ -189,16 +150,16 @@ export interface RemoveWorktreeResult {
 }
 
 async function branchIsPushed(
-  exec: ExecFn,
+  git: Git,
   repoPath: string,
   branch: string,
   warnings: string[],
 ): Promise<boolean> {
-  if (!(await hasOrigin(exec, repoPath))) return false;
-  const r = await git(exec, repoPath, ["ls-remote", "--exit-code", "--heads", "origin", branch]);
-  if (r.code === 0) return true;
+  if ((await git.remoteUrl(repoPath, "origin")) === undefined) return false;
+  const r = await git.lsRemoteHead(repoPath, "origin", branch);
+  if (r.exitCode === 0) return true;
   // Exit 2 means the remote answered and has no such branch; anything else is "could not ask".
-  if (r.code === 2) return false;
+  if (r.exitCode === 2) return false;
   warnings.push(`could not check whether ${branch} is on the remote; keeping the branch`);
   return true;
 }
@@ -209,13 +170,13 @@ async function branchIsPushed(
  * `argonyx prune`.
  */
 export async function removeWorktree(input: RemoveWorktreeInput): Promise<RemoveWorktreeResult> {
-  const { exec, repoPath, path, branch } = input;
+  const { git, repoPath, path, branch } = input;
   const warnings: string[] = [];
   const attempts = input.attempts ?? 3;
   let removed = !existsSync(path);
   for (let i = 0; i < attempts && !removed; i++) {
-    const r = await git(exec, repoPath, ["worktree", "remove", "--force", path]);
-    removed = r.code === 0 && !existsSync(path);
+    const r = await git.worktreeRemove(repoPath, path);
+    removed = r.ok && !existsSync(path);
     if (!removed && existsSync(path)) {
       // git forgot the worktree (or never knew it) but the directory is still there.
       try {
@@ -233,19 +194,19 @@ export async function removeWorktree(input: RemoveWorktreeInput): Promise<Remove
     warnings.push(`worktree ${path} could not be removed; argonyx prune will retry`);
     return { removed, branchDeleted: false, warnings };
   }
-  await git(exec, repoPath, ["worktree", "prune"]);
+  await git.worktreePrune(repoPath);
   let branchDeleted = false;
   if (
     input.keepBranch !== true &&
     branch !== "" &&
-    (await refExists(exec, repoPath, `refs/heads/${branch}`))
+    (await git.resolveCommit(repoPath, `refs/heads/${branch}`)) !== undefined
   ) {
     const pushed =
-      input.unpushed === true ? false : await branchIsPushed(exec, repoPath, branch, warnings);
+      input.unpushed === true ? false : await branchIsPushed(git, repoPath, branch, warnings);
     if (!pushed) {
-      const del = await git(exec, repoPath, ["branch", "-D", "--end-of-options", branch]);
-      branchDeleted = del.code === 0;
-      if (!branchDeleted) warnings.push(`could not delete branch ${branch}: ${del.stderr.trim()}`);
+      const del = await git.branchDelete(repoPath, branch);
+      branchDeleted = del.ok;
+      if (!del.ok) warnings.push(`could not delete branch ${branch}: ${del.error}`);
     }
   }
   return { removed, branchDeleted, warnings };
