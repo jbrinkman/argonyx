@@ -9,7 +9,7 @@ import type { CodeHost, IssueSource } from "../providers/types.js";
 import type { ProjectRuntime } from "../runs/types.js";
 import { admitCandidates } from "./admission.js";
 import { reconcileRuns } from "./reconcile.js";
-import { addMinutes, effectivePolling, nextBackoff } from "./schedule.js";
+import { addMinutes, earliestDeadline, effectivePolling, nextBackoff } from "./schedule.js";
 import type { WatcherDeps } from "./types.js";
 
 /** A registered project as this machine knows it. The caller resolves its providers. */
@@ -167,6 +167,13 @@ export async function pollProject(deps: WatcherDeps, project: WatchedProject): P
     logger.info({ project_id: projectId }, `project ${project.record.alias} is available again`);
   }
   schedule(interval);
+  // A waiting issue's own deadline can fall between two polls; poll no later than the earliest one
+  // so a released dependency is seen within the documented maximum delay.
+  const deadline = earliestDeadline(store.waitingIssues(projectId));
+  const current = store.getPollSchedule(projectId);
+  if (deadline !== undefined && current !== undefined && deadline < current.next_poll_at) {
+    store.setPollSchedule({ ...current, next_poll_at: deadline });
+  }
   return "polled";
 }
 

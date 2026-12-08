@@ -59,3 +59,8 @@ export function isDue(row: WaitingIssueRow | undefined, updatedAt: string, now: 
   if (row === undefined) return true;
   return row.next_check_at <= now.toISOString() || row.last_updated_at !== updatedAt;
 }
+
+/** The earliest `next_check_at` among waiting issues, or undefined when none is waiting. */
+export function earliestDeadline(rows: readonly WaitingIssueRow[]): string | undefined {
+  return rows.map((r) => r.next_check_at).sort()[0];
+}

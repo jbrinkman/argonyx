@@ -199,3 +199,25 @@ test("a closed issue on the path is a satisfied edge, not part of a cycle", asyn
   const blocked = rig.store.providerEvents("p1", { issueRef: a, kind: "blocked" });
   expect(JSON.parse(blocked[0]?.detail ?? "{}").open).toEqual([b]);
 });
+
+test("the next project poll is no later than the earliest waiting deadline", async () => {
+  // Interval 3, maximum 5: the waiting issue's checks fall between the project's 3-minute polls.
+  const rig = await makeWatchRig({
+    settingsYaml:
+      "polling:\n  poll_interval_minutes: 3\n  poll_max_backoff_minutes: 5\nrouting:\n  default: flow\n",
+  });
+  await startOnlyThis(rig);
+  const dep = await plain(rig, "dep");
+  const child = await issue(rig, `Dependencies: #${dep}`);
+  await rig.poll(); // t0: waiting, next check t0+3
+  rig.clock.advanceMinutes(3);
+  await rig.poll(); // t0+3: waiting, backoff 5, next check t0+8; the project's next poll is t0+6
+  rig.clock.advanceMinutes(3);
+  await rig.poll(); // t0+6: not due; a poll at t0+9 would be a minute late
+  const deadline = rig.store.getWaitingIssue("p1", child)?.next_check_at ?? "";
+  expect(rig.store.getPollSchedule("p1")?.next_poll_at).toBe(deadline);
+  await rig.fx.human.close(dep);
+  rig.clock.advanceMinutes(2);
+  await rig.poll();
+  expect(rig.settled.map((s) => s.outcome)).toEqual(["success"]);
+});
