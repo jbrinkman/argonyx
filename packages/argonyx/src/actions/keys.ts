@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type { Marker } from "../providers/types.js";
 import { commentKey, markerKey } from "../runs/projection.js";
 
 /**
@@ -22,6 +21,3 @@ export function hash12(text: string): string {
 /** `comment:<kind>:<hash12>` for a comment whose identity is its text. */
 export const contentCommentKey = (kind: string, text: string): string =>
   commentKey(kind, hash12(text));
-
-export const markerKeyFor = (verb: "set" | "clear", marker: Marker, epoch = 0): string =>
-  markerKey(verb, marker, epoch);
