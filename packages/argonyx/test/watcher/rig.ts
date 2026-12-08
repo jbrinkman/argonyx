@@ -76,6 +76,7 @@ export async function makeWatchRig(options: RigOptions = {}): Promise<WatchRig> 
     now: () => clock.now,
     capacity: new CapacityTracker(rig.store, logger),
     swept: new Set(),
+    polling: new Map(),
   };
   const watched: WatchedProject = {
     record: rig.project.record,

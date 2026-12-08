@@ -115,3 +115,23 @@ test("schedule helpers: project values override user values; backoff doubles to 
   expect(isDue(row, "u2", new Date("2026-01-01T00:00:00.000Z"))).toBe(true);
   expect(isDue(undefined, "u", new Date())).toBe(true);
 });
+
+test("after an unexpected exception the backoff stops at the project's own maximum, not the user's", async () => {
+  const rig = await makeWatchRig({
+    settingsYaml:
+      "routing:\n  default: flow\npolling:\n  poll_interval_minutes: 1\n  poll_max_backoff_minutes: 3\n",
+  });
+  await rig.fx.human.removeMarker(rig.key, "trigger");
+  const watcher = new Watcher(rig.deps, [rig.watched]);
+  await watcher.tick(); // a successful poll: the project's values are now known
+  rig.override.listAdmittable = async () => {
+    throw new Error("boom");
+  };
+  const seen: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    rig.clock.advanceMinutes(60);
+    await watcher.tick();
+    seen.push(rig.store.getPollSchedule("p1")?.backoff_minutes ?? -1);
+  }
+  expect(seen).toEqual([2, 3, 3, 3]);
+});

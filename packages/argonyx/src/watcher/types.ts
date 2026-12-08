@@ -19,4 +19,6 @@ export interface WatcherDeps {
   capacity: CapacityTracker;
   /** Project ids whose lost runs this process has already swept (spec 13 D6). */
   swept: Set<string>;
+  /** The last effective polling values each project had once its settings were accepted. */
+  polling: Map<string, { interval: number; maxBackoff: number }>;
 }

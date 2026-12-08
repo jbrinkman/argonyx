@@ -108,6 +108,7 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
         now: () => new Date(),
         capacity: new CapacityTracker(store, rootLogger),
         swept: new Set(),
+        polling: new Map(),
       },
       watched,
     );

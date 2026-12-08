@@ -1,5 +1,5 @@
 import { type PollResult, pollProject, prepareProject, type WatchedProject } from "./poll.js";
-import { addMinutes } from "./schedule.js";
+import { addMinutes, effectivePolling } from "./schedule.js";
 import type { WatcherDeps } from "./types.js";
 
 export const TICK_MS = 5000;
@@ -69,10 +69,10 @@ export class Watcher {
         `poll of ${project.record.alias} failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`,
       );
       const prev = this.deps.store.getPollSchedule(id)?.backoff_minutes ?? 1;
-      const minutes = Math.min(
-        Math.max(prev, 1) * 2,
-        project.userSettings.polling.poll_max_backoff_minutes,
-      );
+      // The project's own values when a poll once got past its settings, else the user's.
+      const { maxBackoff } =
+        this.deps.polling.get(id) ?? effectivePolling(project.userSettings, undefined);
+      const minutes = Math.min(Math.max(prev, 1) * 2, maxBackoff);
       this.deps.store.setPollSchedule({
         project_id: id,
         next_poll_at: addMinutes(this.deps.now(), minutes).toISOString(),
