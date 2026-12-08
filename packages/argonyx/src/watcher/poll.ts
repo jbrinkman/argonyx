@@ -43,7 +43,13 @@ export async function prepareProject(
   const base = effectivePolling(project.userSettings, undefined);
   const fail = (reason: string, polling = base): Prepared => ({ ok: false, reason, ...polling });
 
-  if (!(await git.isRepository(project.repoPath))) {
+  // A directory that is gone raises a GitError (git cannot start there): it is the same expected
+  // problem as a directory that is not a repository, not an unexpected failure.
+  const isRepository = await git.isRepository(project.repoPath).catch((error: unknown) => {
+    if (!(error instanceof GitError)) throw error;
+    return false;
+  });
+  if (!isRepository) {
     return fail(`${project.repoPath} is missing or is not a git repository`);
   }
   const branch = await defaultBranchName(git, project.repoPath);

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import type { Git } from "../../src/git/types.js";
+import { type Git, GitError } from "../../src/git/types.js";
 
 /**
  * The behavior every `Git` must show, written against the interface only. The unit suite runs it
@@ -58,6 +58,12 @@ export function gitContract(name: string, makeGit: () => Git): void {
       const dir = tmp();
       expect(await git.isRepository(dir)).toBe(false);
       expect(await git.topLevel(dir)).toBeUndefined();
+    });
+
+    test("a directory that does not exist raises a GitError instead of answering", async () => {
+      const git = makeGit();
+      // The process cannot start in a missing directory, so there is no answer to give.
+      await expect(git.isRepository(join(tmp(), "missing"))).rejects.toBeInstanceOf(GitError);
     });
 
     test("init, commit and read refs", async () => {
