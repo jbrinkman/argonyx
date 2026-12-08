@@ -26,7 +26,7 @@ None of these is stated in a spec; each is needed to write the workflow at all.
 | S3.1 and S3.2 | Prompt outlines and four to five eval criteria per new agent. Reused agents keep their spec 16 prompts. |
 | S4.1 | Sixteen agents (nine new, seven reused), tabulated handoffs. |
 | S4.2 | Confidence ladder below: deterministic checks first, adversarial agents second, all between steps. |
-| S4.3 | Eight punch-outs; each has a bypass test to write. |
+| S4.3 | Seven punch-outs, all decisions; each has a bypass test to write. Questions and contested comments end the run instead (README design rule D-1). |
 | S4.5 | Per-step model, tokens, cost, and origin step. |
 | S5 (aspirational) | Each reviewer runs in its own fresh session, so a reviewer never sees another reviewer's reasoning, and the auditor never sees any reviewer's. No agent holds a tool it does not need. |
 
@@ -89,10 +89,6 @@ punch_outs:
     message: The reviewers could not settle this review (blocker, disagreement, or a sensitive area). A human should review it; reject to end the run.
   confirm-approval:
     message: The machine review recommends approving this PR. Approve to publish the approving review, or reject to stop.
-  fix-needs-clarification:
-    message: Some review comments cannot be turned into verifiable changes. Answer the questions in comments, then remove needs-human.
-  fix-contested:
-    message: Some review comments contradict each other or the project's rules. Decide in a comment which to apply, then remove needs-human.
   fix-plan-approval:
     message: The fix plan is high risk. Approve to build, or reject.
   fix-failed:
@@ -186,39 +182,42 @@ steps:
         if: ${{ steps.normalize.result.status == 'blocked' }}
         actions:
           - post_comment:
-              kind: intake_questions
-      - id: needs-clarification
+              kind: intake_questions   # GAP RS-5
+      - id: stop-needs-clarification
         if: ${{ steps.normalize.result.status == 'blocked' }}
-        punch_out: fix-needs-clarification
-      - id: decide-contested
+        fail:   # GAP RS-29, SN-13
+          reason: needs_input
+      - id: report-contested
         if: ${{ steps.normalize.result.contested == true }}
-        punch_out: fix-contested
+        actions:
+          - post_comment:
+              kind: text   # GAP RS-5: the list of contested comments is agent output
+      - id: stop-contested
+        if: ${{ steps.normalize.result.contested == true }}
+        fail:   # GAP RS-29, SN-13
+          reason: needs_decision
       - id: update-request
         if: ${{ steps.normalize.result.status == 'ok' }}
         actions:
           - update_issue:
               from: normalize
-      - loop: fix-planning
-        max_iterations: 3
-        until: ${{ steps.plan.result.status == 'ok' }}
-        on_exhausted: fix-failed
-        steps:
-          - id: plan
-            plan:
-              planner: architect
-              reviewers:
-                - validator
-                - spec-critic
-              max_rounds: 3
-              on_exhausted: fix-failed
-          - id: ask-plan-questions
-            if: ${{ steps.plan.result.status == 'blocked' }}
-            actions:
-              - post_comment:
-                  kind: plan_summary
-          - id: plan-questions
-            if: ${{ steps.plan.result.status == 'blocked' }}
-            punch_out: fix-needs-clarification
+      - id: plan
+        plan:
+          planner: architect
+          reviewers:
+            - validator
+            - spec-critic
+          max_rounds: 3
+          on_exhausted: fix-failed
+      - id: ask-plan-questions
+        if: ${{ steps.plan.result.status == 'blocked' }}
+        actions:
+          - post_comment:
+              kind: plan_summary
+      - id: stop-plan-blocked
+        if: ${{ steps.plan.result.status == 'blocked' }}
+        fail:   # GAP RS-29, SN-13
+          reason: needs_input
       - id: approve-plan
         if: ${{ steps.plan.result.risk == 'high' }}
         punch_out: fix-plan-approval
@@ -334,7 +333,7 @@ Notes on the shape:
 | `synthesize` | three artifacts | `verdict`, review text | `escalate`, `approve`, `request_changes` |
 | `audit-review` | PR, review text | `pass` or `fail` | `fail` exhausts the loop into `review-audit-failed` |
 | `escalate-review`, `confirm-approval` | n/a | pause | on verdict |
-| `normalize` | review comments | standard fix request, `contested` | `blocked` pauses for answers; `contested` pauses for a decision |
+| `normalize` | review comments | standard fix request, `contested` | `blocked` or `contested` posts the details and ends the run (`needs_input`, `needs_decision`) |
 | `plan` and `execute` | the standard fix request | commits per accepted task | as in workflow 2 |
 | `resolution-audit` | fix request, worktree | one row per comment | `pass` ends the loop and enables the push |
 | `confirm-push` | n/a | pause | always before a push |
@@ -346,9 +345,10 @@ Notes on the shape:
 | `untrusted-code-approval` | untrusted author | With an untrusted classification, confirm no reviewer runs (and so no gate runs) before approval. Confirm `untrusted` cannot be set by PR text (classifier eval 2). |
 | `review-audit-failed`, `review-escalation` | audit `fail`, `escalate` | Confirm no review is published before approval. |
 | `confirm-approval` | verdict `approve` | Confirm an approving review is never posted without the label removal. Confirm Argonyx never merges. |
-| `fix-needs-clarification`, `fix-contested` | blocked, contested | Confirm planning does not start with unanswered questions or a contested comment. |
 | `fix-plan-approval`, `fix-failed` | risk `high`, exhausted limits | As in workflow 2. |
 | `confirm-push` | always before a push | Confirm `commit_and_push` does not run without approval, and that rejecting leaves the remote unchanged. |
+
+Questions and contested comments are not punch-outs. The run ends with `needs_input` or `needs_decision`, the engine has posted the details, and the person answers in the tracker and re-triggers, which starts a new run (spec 13 D9). Bypass test to write: confirm planning never starts from a `blocked` or `contested` normalization.
 
 ## Rough spots
 
@@ -363,7 +363,7 @@ This workflow cannot run on the current specs. Items 1 to 4 are blockers.
 7. **Coverage comes from the issue standard (RS-13, Major).** The planner's coverage rule traces acceptance criteria, scope entries and constraints from a standard issue. Review comments are none of those, so `review-normalizer` rewrites them into one, and `update_issue` makes that the body for later steps (the run input is patched, spec 09). It works, and it overwrites the companion issue's body (the original is preserved as a comment first, spec 15).
 8. **If-blocks and single comparisons (RS-8, Major).** Two wrapper loops stand in for an `if` block. Three steps rely on skipped-step-false behavior. `untrusted == true` and `contested == true` are the only boolean conditions in any of the three workflows; they work because the spec allows booleans.
 9. **No fan-out and no parallel reviewers (RS-17).** Three reviewers run in sequence. That is fine for correctness (each is a fresh session) and costs wall-clock time. Per-comment work happens inside one `plan` rather than one run per comment.
-10. **Human decisions carry no result (RS-10).** `fix-contested` asks the human to decide in a comment which comments to apply. The decision is not a field, so nothing deterministic acts on it; the planner reads the comment as run input and has to interpret it.
+10. **Ending a run with a reason (RS-29, SN-13).** Contested comments and blocked questions end the run through a `fail` step that does not exist. A person's answer to "which comments should apply" returns through a new run and its comments, so a deterministic "human decided X" value is still missing (RS-10), and the planner has to interpret it.
 11. **Evidence (RS-18).** Sixteen agents, all `never_evaluated`; no punch-out bypass tests exist in any plan; no human verdict recording.
 
 Not rough: the confidence ladder fits the engine's primitives well. Nine layers use existing guard kinds, the review policy, plan rules, and punch-outs. The missing pieces are all at the PR boundary, not in the workflow model.

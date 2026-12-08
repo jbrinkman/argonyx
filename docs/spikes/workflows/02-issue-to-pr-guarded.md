@@ -37,7 +37,7 @@ What would justify separation is reuse: executing a spec that a human or another
 | S3.1 and S3.2 | Existing agents keep their spec 16 prompts. Three new adversarial agents have prompt outlines and eval criteria below. |
 | S4.1 | Eight agents wired in one workflow. Handoffs and branching tabulated below. |
 | S4.2 | Deterministic: `schema`, `scope`, `no_binaries`, `gates.after_each_task`, `gates: final` (from the default branch). Adversarial: `spec-critic`, `task-critic`, `change-critic`. All sit between steps. |
-| S4.3 | Seven punch-outs, each with a bypass test to write. Budget exhaustion punches out and approval grants a fresh budget (spec 09 D9). |
+| S4.3 | Five punch-outs, each a decision point with a bypass test to write. Budget exhaustion punches out and approval grants a fresh budget (spec 09 D9). Questions are never a punch-out (README design rule D-1). |
 | S4.4 | The run outcome and cost per workflow are recorded. The human verdict for the end-to-end number has no recording mechanism in the specs (RS-18). |
 | S4.5 | Per-step model, tokens and cost; guard verdicts with evidence; `originStepId` on failure. |
 | S5 (aspirational) | Adversarial reviewers have fresh sessions (spec 12 D2), read-only tools, and never see the builder's messages. Each agent has a minimal tool list. No punch-out is auto-approved. |
@@ -65,12 +65,6 @@ All three share: *Role.* You are an adversary. Your lens is what the producer go
 ```yaml
 name: issue-to-pr-guarded
 punch_outs:
-  intake-needs-input:
-    message: The issue is missing information. Answer the questions in comments, then remove needs-human.
-  intake-failed:
-    message: The issue could not be standardized in the allowed turns. Edit the issue and approve to retry, or reject to stop.
-  plan-needs-input:
-    message: The architect has blocking questions. Answer them in comments, then remove needs-human.
   plan-approval:
     message: This plan is high risk. Review the plan comment and approve to build, or reject to stop.
   plan-failed:
@@ -88,58 +82,52 @@ on_failure:
     - post_comment:
         kind: failure
 steps:
-  # Prelude, copied from spec 16 issue-to-pr (RS-12: no way to include it by reference).
+  # Prelude adapted from spec 16 issue-to-pr (RS-12: no way to include it by reference). Spec 16 asks
+  # its questions through punch-outs. Here a blocked result ends the run with a reason, the engine posts
+  # what is missing, and the person re-triggers after answering, which starts a new run (RS-29).
   - id: check-issue
     check: issue_standard
-  - loop: intake
+  - id: standardize
     if: ${{ steps.check-issue.result.status == 'nonconforming' }}
-    max_iterations: 3
-    until: ${{ steps.standardize.result.status == 'ok' }}
-    on_exhausted: intake-failed
-    steps:
-      - id: standardize
-        agent: intake
-        inputs:
-          findings: ${{ steps.check-issue.artifact }}
-        guards:
-          post:
-            - schema
-            - issue_body
-      - id: ask-for-details
-        if: ${{ steps.standardize.result.status == 'blocked' }}
-        actions:
-          - post_comment:
-              kind: intake_questions
-      - id: intake-needs-input
-        if: ${{ steps.standardize.result.status == 'blocked' }}
-        punch_out: intake-needs-input
+    agent: intake
+    inputs:
+      findings: ${{ steps.check-issue.artifact }}
+    guards:
+      post:
+        - schema
+        - issue_body
+  - id: ask-for-details
+    if: ${{ steps.standardize.result.status == 'blocked' }}
+    actions:
+      - post_comment:
+          kind: intake_questions
+  - id: stop-intake-blocked
+    if: ${{ steps.standardize.result.status == 'blocked' }}
+    fail:   # GAP RS-29, SN-13: no terminal step with a reason exists
+      reason: needs_input
   - id: update-issue
-    if: ${{ steps.check-issue.result.status == 'nonconforming' }}
+    if: ${{ steps.standardize.result.status == 'ok' }}
     actions:
       - update_issue:
           from: standardize
   # Phase 1: the spec and plan. The plan step is the engine's guarantee of a completed spec.
-  - loop: planning
-    max_iterations: 3
-    until: ${{ steps.plan.result.status == 'ok' }}
-    on_exhausted: plan-failed
-    steps:
-      - id: plan
-        plan:
-          planner: architect
-          reviewers:
-            - validator
-            - spec-critic
-          max_rounds: 3
-          on_exhausted: plan-failed
-      - id: ask-questions
-        if: ${{ steps.plan.result.status == 'blocked' }}
-        actions:
-          - post_comment:
-              kind: plan_summary
-      - id: plan-questions
-        if: ${{ steps.plan.result.status == 'blocked' }}
-        punch_out: plan-needs-input
+  - id: plan
+    plan:
+      planner: architect
+      reviewers:
+        - validator
+        - spec-critic
+      max_rounds: 3
+      on_exhausted: plan-failed
+  - id: ask-questions
+    if: ${{ steps.plan.result.status == 'blocked' }}
+    actions:
+      - post_comment:
+          kind: plan_summary
+  - id: stop-plan-blocked
+    if: ${{ steps.plan.result.status == 'blocked' }}
+    fail:   # GAP RS-29, SN-13
+      reason: needs_input
   - id: announce-plan
     actions:
       - post_comment:
@@ -250,9 +238,9 @@ steps:
 
 | Step | Consumes | Produces | Branch |
 |---|---|---|---|
-| `check-issue` | run input | `conforming` or `nonconforming` | `nonconforming` runs `intake` and `update-issue` |
-| `intake` loop | issue, findings | standardized body, or questions | `blocked` posts and punches out; `ok` ends the loop |
-| `plan` | standardized issue, agent catalog | spec file, stored plan, `status`, `risk` | `blocked` posts questions and pauses; `ok` ends the loop |
+| `check-issue` | run input | `conforming` or `nonconforming` | `nonconforming` runs `standardize`, then `update-issue` |
+| `standardize` | issue, findings | standardized body, or questions | `blocked` posts the questions and ends the run with `needs_input`; `ok` continues |
+| `plan` | standardized issue, agent catalog | spec file, stored plan, `status`, `risk` | `blocked` posts the questions and ends the run with `needs_input`; `ok` continues |
 | `approve-plan` | n/a | pause | runs only when `risk == 'high'` |
 | `execute` | stored plan | one commit per accepted task | exhaustion punches out to `build-failed`; a task `replan` returns to the architect |
 | `challenge` | plan, worktree | `pass` or `fail`, findings | `fail` runs `fix-challenge` |
@@ -266,10 +254,11 @@ Automated failure and human decision stay separate. A guard that keeps failing e
 
 | Punch-out | Reached by | Bypass test to write |
 |---|---|---|
-| `intake-needs-input`, `plan-needs-input` | agent returns `blocked` | Confirm the loop cannot proceed to the next step without the label removal. |
 | `plan-approval` | `risk == 'high'` | Reach `execute` with a high-risk plan without approval and confirm no task starts. Remove the trigger and confirm the run ends `failed` with reason `rejected`. |
 | `plan-failed`, `build-failed`, `qa-failed` | limit exhausted | Confirm no further attempts run until approval, then that approval grants exactly one fresh budget (a `budget_granted` event with actor). |
 | `pre-delivery-signoff` | `final-challenge` returns `fail` | Confirm `commit_and_push` and `open_pull_request` do not run before approval. |
+
+Missing information is not a punch-out. When intake or the architect returns `blocked`, the run ends with the reason `needs_input` and the engine has posted the questions. The person answers in the tracker and re-adds the trigger, which starts a new run with those comments in its input (spec 13 D9). Bypass test to write: confirm planning and execution never start from a `blocked` result. Reporting such a run as a failure would distort the Stage 4 end-to-end rate, so the reason must be reported separately (SN-13).
 
 Deterministic guards, in the order they apply to a build task: `schema` (result envelope), `scope` (changed paths against the task's globs and the project's protected paths, a protected-path hit fails the run), `no_binaries`, `gates.after_each_task` (the project's commands, read from the default branch). `validate` runs `gates: final` and the engine will not accept `pass` over a failing gate (spec 16 validator prompt).
 
@@ -281,8 +270,9 @@ Deterministic guards, in the order they apply to a build task: `schema` (result 
 4. **High-risk approval cannot carry feedback (RS-10, Major).** A human can approve or reject `plan-approval`. "Approve, but change X" appears only as comments in the run input. Nothing re-runs the planner with them, so the plan stays as accepted. Considered and rejected: a loop of plan, approval, and an agent that interprets the comments. It cannot work because the interpreter's `accept` or `revise` must be set in every iteration (a skipped step makes `until` false), it cannot tell which comments are new, and the plan's own revision would not see the interpreter's output across iterations (RS-4). The clean fix is a `decision` field on a punch-out result, so a condition can read `approved` or `changes_requested`.
 5. **A validator `replan` has no route (new, listed as RS-23).** In `qa`, the validator may return `replan` (spec 16). Neither `fix` nor `until` handles it, and spec 12 handles `replan` only inside `execute_plan`. The loop would just burn iterations until `qa-failed`. Spec 16's own workflow has the same hole.
 6. **The loop can test one thing (RS-8, Major).** The QA loop wants "validate passes and the critic is clear". `until` allows one comparison, so it tests `validate` and the critic runs first, with a final critic pass afterwards. A fix made after the last `challenge` is covered by the post-loop `final-challenge`, at the cost of one more critic call per run. With `and`, the loop could end exactly when both hold. The same limit forced one approval condition (`risk == 'high'`) where "medium or high" is the more natural rule, and a medium-risk plan is only guarded by its reviewers.
-7. **Prelude copied (RS-12, Minor).** The intake loop is a verbatim copy of spec 16's. Any change to intake handling means editing every workflow that includes it, and forked workflows record `forked_from` but do not track drift.
+7. **Prelude copied (RS-12, Minor).** The intake steps are adapted from spec 16's, not included by reference. Any change to intake handling means editing every workflow that has them, and forked workflows record `forked_from` but do not track drift.
 8. **`done` marker ownership (RS-20, Minor).** Spec 15 D5 says delivery sets `done`, spec 13 D8 says the workflow's actions do, and spec 16's `deliver` has no `set_marker`. The workflow sets it explicitly, which is safe because the canonical key is idempotent.
-9. **Stage 3 and 4 evidence (RS-18).** Eight agents are `never_evaluated` until evals ship. Bypass tests for the punch-outs in the table are not part of any current spec's test plan, and the human verdict for the end-to-end success number has no recording action I could find in specs 13 to 16.
+9. **Spec 16 asks questions through punch-outs, and a workflow cannot end deliberately (RS-29, SN-13, Major).** Spec 16's `issue-to-pr` pauses at `intake-needs-input` and `plan-needs-input` so a person can answer in comments. That is a conversation through a punch-out, which the design rule forbids. This workflow ends the run instead, with a reason, and relies on re-triggering. No step does that today: the only way to end a run on purpose is to fail a step. It needs a terminal `fail` step with a reason, a distinct terminal reason that is not counted as a failure in the success rate, and an amendment to spec 16.
+10. **Stage 3 and 4 evidence (RS-18).** Eight agents are `never_evaluated` until evals ship. Bypass tests for the punch-outs in the table are not part of any current spec's test plan, and the human verdict for the end-to-end success number has no recording action I could find in specs 13 to 16.
 
 What fits well: the plan, execute and QA structure, the per-task `review` policy as the native adversarial mechanism, budget grants at exhaustion punch-outs, and gates read from the default branch. Everything above except items 1 and 2 is a refinement.
