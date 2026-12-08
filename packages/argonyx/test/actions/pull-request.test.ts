@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { prTitle } from "../../src/actions/pull-request.js";
 import { validateCommitMessage } from "../../src/gates/commit-message.js";
+import { workflow } from "../support/engine/harness.js";
 import { actionRig, seedGateRun, seedPlan } from "./rig.js";
 
 describe("pull request title (D6)", () => {
@@ -109,6 +110,36 @@ describe("open_pull_request (R4)", () => {
     expect(body).toContain("test: fail (34.0s)");
     expect(lines).toContain("Closes #" + rig.key);
     expect(lines.at(-1)).toBe(`argonyx-run: ${rig.runId}/pr`);
+  });
+
+  test("task statuses come from the execute_plan step that ran, not the first one declared", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, { completed: ["build"] });
+    const action = rig.registry.resolve("open_pull_request");
+    if (!action) throw new Error("no open_pull_request action");
+    // `fast` is declared first and was skipped (no recorded result); `build` ran.
+    const ctx = {
+      ...rig.ctx,
+      workflow: workflow(
+        `name: t
+steps:
+  - id: plan
+    plan:
+      planner: architect
+      reviewers: []
+      max_rounds: 3
+      on_exhausted: fail
+  - id: fast
+    if: \${{ steps.plan.result.risk == 'high' }}
+    execute_plan: plan
+  - id: build
+    execute_plan: plan
+`,
+        "build",
+      ),
+    };
+    await action.run(ctx, rig.deps, { from: "plan" });
+    expect(rig.host.opened[0]?.body).toContain("build: implement the export (completed)");
   });
 
   test("with no gate results the Validation section says so", async () => {

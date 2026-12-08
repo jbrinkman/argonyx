@@ -4,7 +4,7 @@ import { loadPlan } from "../plan/handler.js";
 import { withIntent } from "../runs/intents.js";
 import { PR_KEY } from "./keys.js";
 import { buildPrBody, type GateLine } from "./pr-body.js";
-import { asStrings, executeStepOf, planStepId, storedResult } from "./stored.js";
+import { asStrings, executeStepsOf, planStepId, storedResult } from "./stored.js";
 import type { ActionEnv } from "./types.js";
 import { failure } from "./types.js";
 
@@ -45,8 +45,10 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
       const planResult = storedResult(deps.store, ctx.runId, stepId);
       const commitType =
         typeof planResult?.commit_type === "string" ? planResult.commit_type : "chore";
-      const executeId = executeStepOf(ctx, stepId);
-      const executed = executeId ? storedResult(deps.store, ctx.runId, executeId) : undefined;
+      // Of the `execute_plan` steps for this plan, the one that ran has a recorded result.
+      const executed = executeStepsOf(ctx, stepId)
+        .map((id) => storedResult(deps.store, ctx.runId, id))
+        .find((result) => result !== undefined);
 
       // The latest recorded result of each gate is the one the reader needs.
       const latest = new Map<string, GateLine>();

@@ -49,10 +49,21 @@ export function fromStep(args: Record<string, unknown>, fallback: string): strin
 export const asStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 
-/** The id of the `execute_plan` step that runs the plan of step `planStepId`, if the workflow has one. */
-export function executeStepOf(ctx: RunContext, planStepId: string): string | undefined {
-  return findStep(
+function collectSteps(steps: readonly Step[], match: (step: Step) => boolean): Step[] {
+  return steps.flatMap((step) => [
+    ...(match(step) ? [step] : []),
+    ...(step.kind === "loop" ? collectSteps(step.steps, match) : []),
+  ]);
+}
+
+/**
+ * The ids of every `execute_plan` step that runs the plan of step `planStepId`, in workflow order.
+ * A workflow may declare several (for example conditional ones), so a reader picks the one that
+ * has a recorded result.
+ */
+export function executeStepsOf(ctx: RunContext, planStepId: string): string[] {
+  return collectSteps(
     ctx.workflow.steps,
     (s) => s.kind === "execute_plan" && s.executePlan === planStepId,
-  )?.id;
+  ).map((s) => s.id);
 }
