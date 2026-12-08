@@ -112,7 +112,10 @@ export function nodeGit(): Git {
       );
     },
     async push(cwd, remote, branch) {
-      return outcome(await run(cwd, ["push", remote, branch]));
+      // An explicit, non-forced refspec: a bare branch name would follow the user's
+      // `remote.<name>.push` mapping (and its force flag) to another ref.
+      const ref = `refs/heads/${branch}`;
+      return outcome(await run(cwd, ["push", remote, `${ref}:${ref}`]));
     },
     async isAncestor(cwd, ancestor, descendant) {
       return exit(await run(cwd, ["merge-base", "--is-ancestor", ancestor, descendant]));
