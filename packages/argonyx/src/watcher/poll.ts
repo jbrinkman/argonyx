@@ -1,4 +1,4 @@
-import type { ProjectSettings } from "../config/project-settings.js";
+import { type ProjectSettings, validateProjectSettings } from "../config/project-settings.js";
 import { defaultBranchName, readProjectSettings } from "../config/project-settings-reader.js";
 import type { ProjectRecord } from "../config/registry.js";
 import type { UserSettings } from "../config/user-settings.js";
@@ -64,6 +64,9 @@ export async function prepareProject(
   const read = await readProjectSettings({ repoPath: project.repoPath, git });
   if (!read.ok) return fail(`project settings: ${read.errors.join("; ")}`);
   const settings = read.settings;
+  // The file alone cannot know the user's ceilings and polling limits; check them together.
+  const problems = validateProjectSettings(settings, project.userSettings);
+  if (problems.length > 0) return fail(`project settings: ${problems.join("; ")}`);
   const polling = effectivePolling(project.userSettings, settings);
 
   const providers = project.providers(settings);

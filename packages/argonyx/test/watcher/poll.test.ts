@@ -100,3 +100,15 @@ test("a project that was unavailable at startup is swept when it first becomes r
   // The sweep ran first, so the issue was re-admitted as a new run.
   expect(rig.store.lastRunForIssue("p1", rig.key)?.run_id).not.toBe(lost.runId);
 });
+
+test("project settings the user's settings do not allow make the project unavailable, so failures never poll faster than successes", async () => {
+  // A 20-minute interval against the inherited 15-minute maximum backoff.
+  const rig = await makeWatchRig({
+    settingsYaml: "routing:\n  default: flow\npolling:\n  poll_interval_minutes: 20\n",
+  });
+  await rig.poll();
+  expect(rig.store.projectStatus("p1")).toBe("unavailable");
+  expect(rig.store.projectUnavailableReason("p1")).toContain("poll_max_backoff_minutes");
+  expect(rig.settled).toHaveLength(0);
+  expect(rig.store.lastRunForIssue("p1", rig.key)).toBeUndefined();
+});
