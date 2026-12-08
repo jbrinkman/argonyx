@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { RunOutcome } from "../../src/db/types.js";
+import { isNewerThan } from "../../src/watcher/eligibility.js";
 import { makeWatchRig, type WatchRig } from "./rig.js";
 
 /** Records a finished earlier run for the rig's issue, as the manager would have left it. */
@@ -83,4 +84,14 @@ test("a new trigger application resets the interruption count", async () => {
   await rig.poll();
   expect(rig.settled.map((s) => s.outcome)).toEqual(["success"]);
   expect(await rig.comments()).toEqual([]);
+});
+
+test("trigger times compare as instants, not strings (second precision against milliseconds)", () => {
+  // GitHub omits milliseconds; the store always has them. "Z" sorts after ".", so a string
+  // comparison calls the earlier trigger newer.
+  expect(isNewerThan("2026-12-01T00:03:00Z", "2026-12-01T00:03:00.500Z")).toBe(false);
+  expect(isNewerThan("2026-12-01T00:03:01Z", "2026-12-01T00:03:00.500Z")).toBe(true);
+  expect(isNewerThan("2026-12-01T00:03:00.501Z", "2026-12-01T00:03:00.500Z")).toBe(true);
+  expect(isNewerThan("not a time", "2026-12-01T00:03:00.500Z")).toBe(false);
+  expect(isNewerThan("2026-12-01T00:03:00Z", "")).toBe(false);
 });

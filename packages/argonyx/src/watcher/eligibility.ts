@@ -7,6 +7,13 @@ export type Eligibility =
   | { eligible: true; previousRunId?: string }
   | { eligible: false; reason: string };
 
+/** True when `a` is a later instant than `b`. An unparsable time is never newer. */
+export function isNewerThan(a: string, b: string): boolean {
+  const left = Date.parse(a);
+  const right = Date.parse(b);
+  return !Number.isNaN(left) && !Number.isNaN(right) && left > right;
+}
+
 export interface EligibilityInput {
   store: Store;
   source: IssueSource;
@@ -29,7 +36,7 @@ export async function checkEligibility(input: EligibilityInput): Promise<Eligibi
   // The fresh read is only needed when a rule depends on when the trigger was applied.
   const triggerIsNewer = async (): Promise<boolean> => {
     const issue = await source.getIssue(summary.key);
-    return issue?.triggerAppliedAt !== undefined && issue.triggerAppliedAt > finishedAt;
+    return issue?.triggerAppliedAt !== undefined && isNewerThan(issue.triggerAppliedAt, finishedAt);
   };
 
   if (outcome === "interrupted") {
