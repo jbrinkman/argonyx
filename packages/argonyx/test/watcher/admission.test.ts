@@ -110,3 +110,25 @@ test("a cap refusal lists only the issues waiting for capacity, and later issues
   expect(await rig.markers(bad)).toContain("failed");
   await rig.manager.shutdown(1000);
 });
+
+test("the limit event records which settings supplied the cap that refused the run", async () => {
+  const fromProject = await makeWatchRig({
+    perProjectCap: 1,
+    perProjectCapSource: "project_settings",
+    script: { worker: [{ hang: true }] },
+  });
+  await fromProject.fx.advanceTime();
+  await fromProject.fx.human.createIssue({ title: "w", body: "x", markers: ["trigger"] });
+  await fromProject.pollNow();
+  expect(fromProject.store.recentLimitEvents("p1").map((e) => e.source)).toEqual([
+    "project_settings",
+  ]);
+  await fromProject.manager.shutdown(1000);
+
+  const fromUser = await makeWatchRig({ perProjectCap: 1, script: { worker: [{ hang: true }] } });
+  await fromUser.fx.advanceTime();
+  await fromUser.fx.human.createIssue({ title: "w", body: "x", markers: ["trigger"] });
+  await fromUser.pollNow();
+  expect(fromUser.store.recentLimitEvents("p1").map((e) => e.source)).toEqual(["user_settings"]);
+  await fromUser.manager.shutdown(1000);
+});

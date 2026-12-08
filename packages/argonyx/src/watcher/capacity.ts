@@ -55,7 +55,7 @@ export class CapacityTracker {
       key,
       scope: `project ${projectId}; waiting for capacity: ${waiting.map((w) => `#${w}`).join(", ")}`,
       value: limit.value,
-      source: "user_settings",
+      source: limit.source,
       locator: limit.setting,
       effect: `${limit.running} of ${limit.value} runs are active. The waiting issues start on a later poll once a run finishes or pauses. Nothing is written to the tracker.`,
       adjust: [],

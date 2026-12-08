@@ -14,13 +14,17 @@ export function updateProjectCap(
 
 /**
  * The cap the scheduler applies to a project: its own override, never above the user's
- * `concurrency.per_project` (a project may only lower it). The scheduler also clamps against
- * the global cap.
+ * `concurrency.per_project` (a project may only lower it), and whose settings supplied it. The
+ * scheduler also clamps against the global cap.
  */
-export function effectiveProjectCap(
+export function resolveProjectCap(
   caps: ReadonlyMap<string, number>,
   projectId: string,
   userPerProject: number,
-): number {
-  return Math.min(caps.get(projectId) ?? userPerProject, userPerProject);
+): { value: number; source: "user_settings" | "project_settings" } {
+  const override = caps.get(projectId);
+  if (override !== undefined && override < userPerProject) {
+    return { value: override, source: "project_settings" };
+  }
+  return { value: userPerProject, source: "user_settings" };
 }

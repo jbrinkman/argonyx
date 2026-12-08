@@ -71,6 +71,8 @@ export interface RigOptions {
   script?: Record<string, Reply[]>;
   globalCap?: number;
   perProjectCap?: number;
+  /** Where the per-project cap comes from; default the user settings. */
+  perProjectCapSource?: "project_settings";
   /** Replaces the scripted agent runner. */
   runAgent?: Scripted["run"];
   /**
@@ -154,7 +156,10 @@ export async function makeRig(options: RigOptions = {}) {
   const scripted = scriptedAgents(options.script ?? { worker: [{ ok: { status: "pass" } }] });
   const scheduler = new RunScheduler({
     globalCap: options.globalCap ?? 4,
-    perProjectCap: () => options.perProjectCap ?? 4,
+    perProjectCap: () =>
+      options.perProjectCapSource
+        ? { value: options.perProjectCap ?? 4, source: options.perProjectCapSource }
+        : (options.perProjectCap ?? 4),
   });
   const actions: ActionRegistry = {
     resolve(name): EngineAction | undefined {

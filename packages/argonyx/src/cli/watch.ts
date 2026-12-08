@@ -16,7 +16,7 @@ import type { ExecFn } from "../providers/registry.js";
 import { RunManager } from "../runs/manager.js";
 import { RunScheduler } from "../runs/scheduler.js";
 import { CapacityTracker } from "../watcher/capacity.js";
-import { effectiveProjectCap, updateProjectCap } from "../watcher/caps.js";
+import { resolveProjectCap, updateProjectCap } from "../watcher/caps.js";
 import { acquireWatchLock } from "../watcher/lock.js";
 import type { WatchedProject } from "../watcher/poll.js";
 import { Watcher } from "../watcher/watch.js";
@@ -93,7 +93,7 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
       scheduler: new RunScheduler({
         globalCap: user.settings.concurrency.global,
         perProjectCap: (id) =>
-          effectiveProjectCap(projectCaps, id, user.settings.concurrency.per_project),
+          resolveProjectCap(projectCaps, id, user.settings.concurrency.per_project),
       }),
       runAgent,
       builtIn: new FsSource(deps.builtInDir ?? shippedLibraryDir()),

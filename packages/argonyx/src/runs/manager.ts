@@ -65,6 +65,8 @@ export interface CapacityLimit {
   value: number;
   /** The setting that sets the cap. */
   setting: string;
+  /** Whose settings supplied it. */
+  source: "user_settings" | "project_settings";
 }
 
 export type StartResult =
@@ -128,8 +130,15 @@ function capacityLimit(slot: {
   running: number;
   value: number;
   setting: string;
+  source: "user_settings" | "project_settings";
 }): CapacityLimit {
-  return { cap: slot.cap, running: slot.running, value: slot.value, setting: slot.setting };
+  return {
+    cap: slot.cap,
+    running: slot.running,
+    value: slot.value,
+    setting: slot.setting,
+    source: slot.source,
+  };
 }
 
 const emptyActions: ActionRegistry = { resolve: () => undefined };
@@ -203,7 +212,7 @@ export class RunManager {
       limitKey: slot.cap === "global" ? "concurrency_global" : "concurrency_per_project",
       scope: `project ${projectId}, issue ${issueKey}`,
       value: String(slot.value),
-      source: "user_settings",
+      source: slot.source,
       locator: slot.setting,
       consequence: "the run was not started; the watcher admits it when a slot frees",
       notice: detail,
