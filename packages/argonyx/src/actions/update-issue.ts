@@ -36,6 +36,15 @@ export function updateIssueAction(env: ActionEnv): EngineAction {
       const detail = { beforeHash: sha256(current.body), afterHash: sha256(artifact) };
       if (same(current.body, artifact)) return { ok: true, detail, inputPatch: { body: artifact } };
 
+      // A person edited the issue after admission: the original comment below would preserve stale
+      // text and the write would discard their edit, so stop and let a human decide.
+      if (!same(current.body, ctx.input.body)) {
+        return failure("issue_body_changed", {
+          beforeHash: sha256(ctx.input.body),
+          currentHash: detail.beforeHash,
+        });
+      }
+
       await postCommentIntent({
         store: deps.store,
         runId: ctx.runId,

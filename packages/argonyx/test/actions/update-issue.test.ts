@@ -55,6 +55,17 @@ describe("update_issue (R5b)", () => {
     expect((await rig.fx.source.getIssue(rig.key))?.body.trim()).toBe(GOOD_ISSUE.trim());
   });
 
+  test("an issue edited after admission is not overwritten and nothing is written", async () => {
+    const rig = await rigWithIntake();
+    const edited = "A person rewrote this while intake ran.\n";
+    await rig.fx.source.updateBody(rig.key, edited);
+    const out = await rig.run("update_issue", { from: "intake" });
+    expect(out).toMatchObject({ ok: false, detail: { reason: "issue_body_changed" } });
+    expect((await rig.fx.source.getIssue(rig.key))?.body.trim()).toBe(edited.trim());
+    expect(await rig.comments()).toEqual([]);
+    expect(rig.intents()).toEqual([]);
+  });
+
   test("a standardized body that fails final-mode validation is rejected and the issue is not changed", async () => {
     const rig = await rigWithIntake("# Too thin\n\nNothing else.\n");
     const out = await rig.run("update_issue", { from: "intake" });
