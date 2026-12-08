@@ -130,6 +130,15 @@ test("[worktrees] AC4 a failed fetch is a warning and the local branch is used",
   expect(plan.baseSha).toBe(fake.branchSha("main"));
 });
 
+test("[worktrees] AC4 a fetch that cannot run (a timeout) is a warning and the local branch is used", async () => {
+  git.failOn("fetch", "timed out after 120000ms", { throws: true });
+  const plan = await planWorktree({ ...base(), defaultBranch: "main", git });
+  expect(plan.warnings).toHaveLength(1);
+  expect(plan.warnings[0]).toContain("timed out");
+  expect(plan.baseRef).toBe("main");
+  expect(plan.baseSha).toBe(fake.branchSha("main"));
+});
+
 test("[worktrees] a failed fetch with no local branch uses the stale remote ref", async () => {
   fake.failFetch("origin");
   fake.refs.delete("refs/heads/main");

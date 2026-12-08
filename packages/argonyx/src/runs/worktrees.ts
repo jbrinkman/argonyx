@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { ensureExcluded } from "../git/exclude.js";
-import type { Git } from "../git/types.js";
+import { type Git, GitError } from "../git/types.js";
 
 /** `<repo>/.argonyx/worktrees`, where every run's worktree lives. */
 export function worktreesDir(repoPath: string): string {
@@ -48,11 +48,17 @@ export async function planWorktree(input: PlanWorktreeInput): Promise<WorktreePl
   let baseRef = defaultBranch;
   if ((await git.remoteUrl(repoPath, "origin")) !== undefined) {
     // An explicit refspec updates the tracking ref whatever `remote.origin.fetch` is set to.
-    const fetched = await git.fetch(
-      repoPath,
-      "origin",
-      `+refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`,
-    );
+    // A fetch that cannot run (a timeout, a missing binary) is a failed fetch like a refused one.
+    const fetched = await git
+      .fetch(
+        repoPath,
+        "origin",
+        `+refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`,
+      )
+      .catch((error: unknown) => {
+        if (!(error instanceof GitError)) throw error;
+        return { ok: false as const, error: error.message };
+      });
     if (fetched.ok) baseRef = remote;
     else {
       warnings.push(
