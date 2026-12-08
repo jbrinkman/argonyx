@@ -50,6 +50,8 @@ export class Watcher {
       if (prepared?.ok) runtimes.push(prepared.runtime);
     }
     await this.deps.manager.sweep(runtimes);
+    // A project that could not be prepared is swept by its first successful poll instead.
+    for (const runtime of runtimes) this.deps.swept.add(runtime.record.project_id);
   }
 
   private isDue(project: WatchedProject): boolean {

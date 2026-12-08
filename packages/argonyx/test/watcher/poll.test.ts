@@ -80,3 +80,23 @@ test("a project path that is not a repository is unavailable, and the other proj
   expect(rig.store.projectUnavailableReason("p2")).toContain("not a git repository");
   expect(rig.settled).toHaveLength(1); // the healthy project admitted its issue
 });
+
+test("a project that was unavailable at startup is swept when it first becomes ready, before admission", async () => {
+  const rig = await makeWatchRig();
+  // A run a crash left `running`, with nothing driving it.
+  const lost = rig.store.createRun({
+    projectId: "p1",
+    issueProvider: "file",
+    issueRef: rig.key,
+    workflow: "flow",
+  });
+  if (!lost.ok) throw new Error("seed failed");
+  rig.override.preflight = async () => ({ ok: false, reason: "down at startup" });
+  await rig.watcher.sweep();
+  expect(rig.store.getRunState(lost.runId)).toBe("running");
+  delete rig.override.preflight;
+  await rig.poll();
+  expect(rig.store.getRunState(lost.runId)).toBe("interrupted");
+  // The sweep ran first, so the issue was re-admitted as a new run.
+  expect(rig.store.lastRunForIssue("p1", rig.key)?.run_id).not.toBe(lost.runId);
+});

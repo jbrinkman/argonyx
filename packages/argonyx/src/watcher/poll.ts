@@ -133,6 +133,12 @@ export async function pollProject(deps: WatcherDeps, project: WatchedProject): P
 
   if (!prepared.ok) return markUnavailable(prepared.reason);
   const { runtime, ref } = prepared;
+  // A project that could not be prepared at startup was not swept; close its lost runs before
+  // anything is admitted, or their active claims would block new runs.
+  if (!deps.swept.has(projectId)) {
+    await deps.manager.sweep([runtime]);
+    deps.swept.add(projectId);
+  }
 
   deps.capacity.beginPoll(projectId);
   try {

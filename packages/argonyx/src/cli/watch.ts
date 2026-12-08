@@ -98,6 +98,7 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
         builtIn: new FsSource(deps.builtInDir ?? shippedLibraryDir()),
         now: () => new Date(),
         capacity: new CapacityTracker(store, rootLogger),
+        swept: new Set(),
       },
       watched,
     );

@@ -17,4 +17,6 @@ export interface WatcherDeps {
   builtIn: DefinitionSource;
   now: () => Date;
   capacity: CapacityTracker;
+  /** Project ids whose lost runs this process has already swept (spec 13 D6). */
+  swept: Set<string>;
 }
