@@ -105,7 +105,11 @@ export function nodeGit(): Git {
       return r.code === 0 ? text(r).trim() : undefined;
     },
     async lsRemoteHead(cwd, remote, branch) {
-      return exit(await run(cwd, ["ls-remote", "--exit-code", "--heads", remote, branch]));
+      // `ls-remote` matches a pattern against the end of each ref name, so the short name would
+      // also find `team/<branch>`. The full ref name finds exactly this branch.
+      return exit(
+        await run(cwd, ["ls-remote", "--exit-code", "--heads", remote, `refs/heads/${branch}`]),
+      );
     },
     async push(cwd, remote, branch) {
       return outcome(await run(cwd, ["push", remote, branch]));

@@ -274,6 +274,18 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
       expect(found.stdout?.split(/\s+/)[0]).toBe(await git.resolveCommit(root, "feature"));
     });
 
+    test("lsRemoteHead names an exact branch: a branch under a prefix is not a match", async () => {
+      const { git, root, base } = await repo();
+      remote.attachOrigin(git, root);
+      const path = join(tmp(), "wt");
+      expect(
+        (await git.worktreeAdd(root, { branch: "team/feature", path, startPoint: base })).ok,
+      ).toBe(true);
+      expect(await git.push(root, "origin", "team/feature")).toEqual({ ok: true });
+      expect((await git.lsRemoteHead(root, "origin", "team/feature")).exitCode).toBe(0);
+      expect((await git.lsRemoteHead(root, "origin", "feature")).exitCode).toBe(2);
+    });
+
     test("a push of a branch that does not exist locally is refused, not thrown", async () => {
       const { git, root } = await repo();
       remote.attachOrigin(git, root);
