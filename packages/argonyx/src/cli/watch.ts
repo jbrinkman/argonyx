@@ -50,7 +50,16 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
   if (user.errors.length > 0) return fail(deps, user.errors.join("; "));
   for (const warning of user.warnings) deps.write(`warning: ${warning}`);
 
-  const lock = await acquireWatchLock(dataDir(env));
+  const controller = new AbortController();
+  const lock = await acquireWatchLock(dataDir(env), {
+    // A watcher that lost its lock must stop: another one may be running now. Aborting runs the
+    // normal shutdown, which closes the store and releases what is left.
+    onCompromised: (error) => {
+      deps.write(`error: lost the watch lock (${error.message}); shutting down`);
+      process.exitCode = 1;
+      controller.abort();
+    },
+  });
   if (!lock.ok) return fail(deps, lock.message);
   const store = (deps.openStore ?? (() => openStore(dbPath(env))))();
   try {
@@ -107,7 +116,6 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
       await watcher.runOnce();
       return;
     }
-    const controller = new AbortController();
     let signals = 0;
     const onSignal = (): void => {
       signals += 1;

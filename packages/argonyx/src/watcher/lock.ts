@@ -13,10 +13,25 @@ interface LockInfo {
   started_at: string;
 }
 
+function defaultOnCompromised(error: Error): never {
+  throw error;
+}
+
 /** One watcher per installation (spec 14, D12): a lock file in the data directory. */
 export async function acquireWatchLock(
   dataDir: string,
-  options: { now?: () => Date; staleMs?: number; pid?: number } = {},
+  options: {
+    now?: () => Date;
+    staleMs?: number;
+    /** How often the holder refreshes the lock. Default: half of `staleMs`. */
+    updateMs?: number;
+    pid?: number;
+    /**
+     * Called when the lock is lost while held (it could not be refreshed, or was removed).
+     * proper-lockfile's default throws from a timer, which would skip every cleanup.
+     */
+    onCompromised?: (error: Error) => void;
+  } = {},
 ): Promise<WatchLock> {
   const file = join(dataDir, WATCH_LOCK_FILE);
   await mkdir(dirname(file), { recursive: true });
@@ -26,8 +41,10 @@ export async function acquireWatchLock(
   try {
     release = await lockfile.lock(file, {
       stale: options.staleMs ?? STALE_MS,
+      ...(options.updateMs !== undefined ? { update: options.updateMs } : {}),
       realpath: false,
       retries: 0,
+      onCompromised: options.onCompromised ?? defaultOnCompromised,
     });
   } catch (error) {
     if ((error as { code?: string }).code !== "ELOCKED") throw error;
@@ -46,5 +63,11 @@ export async function acquireWatchLock(
     started_at: (options.now?.() ?? new Date()).toISOString(),
   };
   await writeFile(file, `${JSON.stringify(info)}\n`);
-  return { ok: true, release };
+  return {
+    ok: true,
+    async release() {
+      // A lock that was lost has nothing left to release.
+      await release().catch(() => {});
+    },
+  };
 }
