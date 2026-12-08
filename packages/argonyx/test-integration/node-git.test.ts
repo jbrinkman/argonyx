@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 const tmp = (): string => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "argonyx-nodegit-")));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "argonyx-nodegit-")));
   dirs.push(dir);
   return dir;
 };

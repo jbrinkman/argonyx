@@ -16,7 +16,8 @@ export function gitContract(name: string, makeGit: () => Git): void {
   });
 
   const tmp = (): string => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "argonyx-contract-")));
+    // `.native` expands Windows 8.3 short names (RUNNER~1), which git never prints.
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "argonyx-contract-")));
     dirs.push(dir);
     return dir;
   };
