@@ -90,14 +90,18 @@ export class Watcher {
     const polled: string[] = [];
     const n = this.projects.length;
     const start = this.lastServed;
+    let first: number | undefined;
     for (let step = 1; step <= n; step++) {
       const index = (start + step) % n;
       const project = this.projects[index] as WatchedProject;
       if (!this.isDue(project)) continue;
-      this.lastServed = index;
+      first ??= index;
       await this.pollSafely(project);
       polled.push(project.record.alias);
     }
+    // The next tick starts after the first project served now, so the project that goes first
+    // rotates even when every project is due every time.
+    if (first !== undefined) this.lastServed = first;
     return polled;
   }
 

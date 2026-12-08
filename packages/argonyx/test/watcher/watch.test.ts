@@ -33,6 +33,24 @@ test("projects are served round-robin from the one after the last served, and a 
   expect(await watcher.tick()).toEqual(["cc", "aa", "bb"]);
 });
 
+test("the first project served rotates across ticks when every project is due, so none is always last", async () => {
+  const rig = await makeWatchRig();
+  const [a, b, c] = extraProjects(rig, ["aa", "bb", "cc"]) as [
+    WatchRig["watched"],
+    WatchRig["watched"],
+    WatchRig["watched"],
+  ];
+  const watcher = new Watcher(rig.deps, [a, b, c]);
+  const firsts: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    rig.clock.advanceMinutes(60);
+    const polled = await watcher.tick();
+    expect(polled).toHaveLength(3);
+    firsts.push(polled[0] as string);
+  }
+  expect(firsts).toEqual(["aa", "bb", "cc", "aa"]);
+});
+
 test("run() ticks until the signal aborts, then shuts the manager down", async () => {
   const rig = await makeWatchRig();
   const shutdown = vi.spyOn(rig.manager, "shutdown");
