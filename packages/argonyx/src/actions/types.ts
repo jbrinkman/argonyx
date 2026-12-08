@@ -17,11 +17,6 @@ export interface ActionEnv {
   remote?: string;
 }
 
-export interface Detailed {
-  reason: string;
-  [key: string]: unknown;
-}
-
 /** An action failure: an expected outcome returned as a value, never thrown. */
 export const failure = (reason: string, extra: Record<string, unknown> = {}) =>
   ({ ok: false, detail: { reason, ...extra } }) as const;
