@@ -2,6 +2,7 @@ import type { ActionOutcome, EngineAction } from "../engine/registries.js";
 import type { EngineDeps, RunContext } from "../engine/types.js";
 import { loadPlan } from "../plan/handler.js";
 import { commentKey, postCommentIntent } from "../runs/projection.js";
+import { bodyTitle } from "./create-issues.js";
 import { contentCommentKey, followUpKey, hash12 } from "./keys.js";
 import { asStrings, fromStep, planStepId, storedResult } from "./stored.js";
 import type { ActionEnv } from "./types.js";
@@ -90,7 +91,7 @@ function followUpsComment(
     const done = intents.find(
       (i) => i.action_key === followUpKey(stepId, f.key) && i.state === "done",
     );
-    if (done?.effect_ref) lines.push(`- #${done.effect_ref}: ${f.title}`);
+    if (done?.effect_ref) lines.push(`- #${done.effect_ref}: ${bodyTitle(f.body) ?? f.title}`);
   }
   if (lines.length === 0) return "none";
   return {

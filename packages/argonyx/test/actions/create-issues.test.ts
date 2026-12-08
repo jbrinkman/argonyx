@@ -159,6 +159,20 @@ on_failure:
     expect(rig.intents().map((i) => i.action_key)).toContain("comment:follow_ups");
   });
 
+  test("the follow_ups comment lists the title the issue was created with, not the plan's title field", async () => {
+    const rig = await actionRig();
+    const item = {
+      ...followUp("docs", "Export documentation"),
+      body: bodyOf("Document CSV export"),
+    };
+    seedPlan(rig, { plan: withFollowUps([item]) });
+    await rig.run("create_issues", { from: "plan" });
+    await rig.run("post_comment", { kind: "follow_ups", from: "plan" });
+    const [body = ""] = await rig.comments();
+    expect(body).toContain("Document CSV export");
+    expect(body).not.toContain("Export documentation");
+  });
+
   test("a plan that is missing is an action failure", async () => {
     const rig = await actionRig();
     expect(await rig.run("create_issues", { from: "plan" })).toMatchObject({
