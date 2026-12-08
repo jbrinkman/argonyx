@@ -48,7 +48,7 @@ Dependency waits and concurrency waits write nothing to the tracker. The watcher
 
 - **Blocked on a dependency.** An INFO line names the open dependencies and the next check time, and repeats only when that set changes. A `blocked` event is recorded in `provider_events`.
 - **Waiting for capacity.** One WARN line when a project enters the limited state, naming the cap, its value, its source, the setting to change and the waiting issues. A `limit_events` row is recorded. One INFO line when capacity frees.
-- **Admission failure.** A bad `Dependencies:` line (two lines, a bare number, a missing issue, itself, a cycle), a route naming a missing workflow, or a crash loop gets a WARN line, one tracker comment ending in `argonyx-admission: <reason>:<key>`, the `failed` (or `needs-human`) marker, and an `admission_failed` event. The issue is skipped until it changes.
+- **Admission failure.** A bad `Dependencies:` line (two lines, a bare number, a missing issue, itself, a cycle), a route naming a missing workflow, or a crash loop gets a WARN line, one tracker comment ending in `argonyx-admission: <reason>:<key>`, the `failed` (or `needs-human`) marker, and an `admission_failed` event. Each of those two writes goes through an admission intent (`admission_intents`), so a crash never posts a notice twice. The issue is skipped until it changes.
 - **Unavailable project.** A WARN line with the reason on the transition, an INFO line on recovery, and `unavailable` and `available` project events.
 
 A prose phrase such as "depends on issue #3" without a `Dependencies:` line blocks nothing; one `dependency_hint` event is recorded per issue body.

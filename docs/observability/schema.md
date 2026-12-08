@@ -19,7 +19,7 @@ Every audit table has `BEFORE UPDATE` and `BEFORE DELETE` triggers that abort wi
 | Steps | `steps`, `step_events` |
 | Model activity | `llm_calls`, `messages`, `tool_calls`, `prompt_versions`, `pricing` |
 | Checks | `guard_results`, `gate_runs`, `plan_revisions` |
-| External writes | `intents`, `intent_events` |
+| External writes | `intents`, `intent_events` (a run's writes); `admission_intents`, `admission_intent_events` (writes made before any run exists, such as an admission notice, keyed by project, issue and action) |
 | Limits and providers | `limit_events`, `provider_events` |
 | Content | `payloads` (content-addressed; `INSERT OR IGNORE`) |
 

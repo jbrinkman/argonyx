@@ -60,6 +60,7 @@ export type ReadOnlyStore = Pick<
   | "getPayload"
   | "getIntent"
   | "pendingIntents"
+  | "admissionIntents"
   | "recentLimitEvents"
   | "priceFor"
   | "exportRun"

@@ -202,6 +202,16 @@ export interface PlanRevisionRow {
   at: string;
 }
 
+export interface AdmissionIntentRow {
+  intent_id: string;
+  project_id: string;
+  issue_ref: string;
+  action_key: string;
+  kind: string;
+  state: IntentEventKind;
+  effect_ref: string | null;
+}
+
 export interface IntentRow {
   intent_id: string;
   run_id: string;

@@ -2,6 +2,7 @@ import { sha256 } from "../db/hash.js";
 import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
 import type { Issue, IssueSource } from "../providers/types.js";
+import { withAdmissionIntent } from "../runs/intents.js";
 import type { StructuredLogger } from "./types.js";
 
 export type NoticeReason = "bad_dependency" | "missing_workflow" | "crash_loop";
@@ -46,13 +47,44 @@ export async function admissionNotice(input: NoticeInput): Promise<void> {
   const noticeKey = `${reason}:${input.keySuffix ?? bodyHash(issue)}`;
   const line = `argonyx-admission: ${noticeKey}`;
   const detail = redact(input.detail);
-  if ((await source.findComment(issue.key, line)) === null) {
-    await source.postComment(
-      issue.key,
-      `${NOTICE_TITLE[reason]}\n\n${detail}\n\n${NEXT_STEP[reason]}\n\n${line}`,
-    );
-  }
-  await source.setMarker(issue.key, reason === "crash_loop" ? "needs-human" : "failed");
+  const scope = { projectId: input.projectId, issueRef: issue.key };
+  // One comment per notice, ever: its intent is keyed by the notice.
+  await withAdmissionIntent(store, scope, `comment:${noticeKey}`, "post_comment", {
+    async probe() {
+      const found = await source.findComment(issue.key, line);
+      return found === null ? { done: false } : { done: true, effectRef: found.id };
+    },
+    async perform() {
+      const posted = await source.postComment(
+        issue.key,
+        `${NOTICE_TITLE[reason]}\n\n${detail}\n\n${NEXT_STEP[reason]}\n\n${line}`,
+      );
+      return { effectRef: posted.id };
+    },
+  });
+  // The marker is set again whenever the notice recurs (a human may have cleared it), so each
+  // occurrence is its own intent.
+  const marker = reason === "crash_loop" ? "needs-human" : "failed";
+  const occurrence = store
+    .providerEvents(input.projectId, { issueRef: issue.key, kind: "admission_failed" })
+    .filter((e) => e.detail !== null && JSON.parse(e.detail).notice_key === noticeKey).length;
+  await withAdmissionIntent(
+    store,
+    scope,
+    `marker:${marker}:${noticeKey}:${occurrence}`,
+    "set_marker",
+    {
+      async probe() {
+        return (await source.getIssue(issue.key))?.markers.has(marker)
+          ? { done: true }
+          : { done: false };
+      },
+      async perform() {
+        await source.setMarker(issue.key, marker);
+        return {};
+      },
+    },
+  );
   const after = await source.getIssue(issue.key);
   store.recordProviderEvent({
     projectId: input.projectId,
