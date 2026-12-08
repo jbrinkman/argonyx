@@ -112,3 +112,14 @@ test("project settings the user's settings do not allow make the project unavail
   expect(rig.settled).toHaveLength(0);
   expect(rig.store.lastRunForIssue("p1", rig.key)).toBeUndefined();
 });
+
+test("a failed fetch is logged without any secret the remote's error echoed", async () => {
+  const rig = await makeWatchRig();
+  // A made-up, obviously fake token in the shape the redaction filter knows.
+  const fake = `ghp_${"A".repeat(30)}`;
+  rig.git.failOn("fetch", `fatal: unable to access 'https://user:${fake}@example.invalid/r.git'`);
+  await rig.poll();
+  const line = rig.lines.warn.find((l) => l.includes("git fetch origin"));
+  expect(line).toBeDefined();
+  expect(line).not.toContain(fake);
+});

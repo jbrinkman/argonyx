@@ -2,6 +2,7 @@ import { type ProjectSettings, validateProjectSettings } from "../config/project
 import { defaultBranchName, readProjectSettings } from "../config/project-settings-reader.js";
 import type { ProjectRecord } from "../config/registry.js";
 import type { UserSettings } from "../config/user-settings.js";
+import { redact } from "../db/redact.js";
 import { GitError } from "../git/types.js";
 import { isProviderError, type ProviderError } from "../providers/errors.js";
 import type { CodeHost, IssueSource } from "../providers/types.js";
@@ -63,7 +64,7 @@ export async function prepareProject(
     if (!fetched.ok) {
       logger.warn(
         { project_id: projectId },
-        `git fetch origin ${branch} failed: ${fetched.error.split("\n")[0]}`,
+        `git fetch origin ${branch} failed: ${redact(fetched.error).split("\n")[0]}`,
       );
     }
   }
