@@ -25,7 +25,7 @@ None of these is stated in a spec; each is needed to write the workflow at all.
 |---|---|
 | S3.1 and S3.2 | Prompt outlines and four to five eval criteria per new agent. Reused agents keep their spec 16 prompts. |
 | S4.1 | Sixteen agents (nine new, seven reused), tabulated handoffs. |
-| S4.2 | Confidence ladder below: deterministic checks first, adversarial agents second, all between steps. |
+| S4.2 | Confidence ladder below: deterministic checks first (now including a traceability guard from review comment to test), adversarial agents second, all between steps. |
 | S4.3 | Seven punch-outs, all decisions; each has a bypass test to write. Questions and contested comments end the run instead (README design rule D-1). |
 | S4.5 | Per-step model, tokens, cost, and origin step. |
 | S5 (aspirational) | Each reviewer runs in its own fresh session, so a reviewer never sees another reviewer's reasoning, and the auditor never sees any reviewer's. No agent holds a tool it does not need. |
@@ -37,12 +37,13 @@ None of these is stated in a spec; each is needed to write the workflow at all.
 | 1 | `schema` guard on every agent result | Deterministic | Malformed or off-schema results |
 | 2 | `issue_body` guard on the normalized fix request | Deterministic | A fix request that breaks the issue standard |
 | 3 | `scope` and `no_binaries` guards, plus the project's protected paths | Deterministic | Fix tasks touching files outside the plan or protected paths; binaries |
-| 4 | Project gates from the default branch (`gates.after_each_task`, `gates: final`) | Deterministic | Build, lint, type, and test failures; the PR cannot weaken the checks it is judged by |
-| 5 | Plan rules and `spec-critic` | Deterministic, then adversarial | A fix plan that skips a comment or a requirement |
-| 6 | `task-critic` review policy per task | Adversarial | Vacuous tests, scope creep, dropped behavior |
-| 7 | `change-critic` and `resolution-auditor` over the whole change | Adversarial | A review comment not resolved; a requirement with no change |
-| 8 | `review-auditor` over a review | Adversarial | False positives, missed defects, unsupported claims in a review |
-| 9 | Human punch-outs | Human | Anything contested, high-risk, escalated, or about to be pushed or approved |
+| 4 | `traceability` guard on each build task (SN-15) | Deterministic | A review comment with no real, changed, tagged test; an untested comment nobody accepted |
+| 5 | Project gates from the default branch (`gates.after_each_task`, `gates: final`) | Deterministic | Build, lint, type, and test failures; the PR cannot weaken the checks it is judged by |
+| 6 | Plan rules and `spec-critic` | Deterministic, then adversarial | A fix plan that skips a comment or a requirement |
+| 7 | `task-critic` review policy per task | Adversarial | Vacuous tests, scope creep, dropped behavior |
+| 8 | `change-critic` and `resolution-auditor` over the whole change | Adversarial | A review comment not resolved; a requirement with no change |
+| 9 | `review-auditor` over a review | Adversarial | False positives, missed defects, unsupported claims in a review |
+| 10 | Human punch-outs | Human | Anything contested, high-risk, escalated, or about to be pushed or approved |
 
 ## Agents
 
@@ -239,6 +240,7 @@ steps:
                 - schema
                 - scope
                 - no_binaries
+                - traceability   # GAP SN-15: a new built-in guard
                 - gates.after_each_task
             review:
               agent: task-critic
@@ -258,6 +260,7 @@ steps:
             agent: change-critic
             inputs:
               plan: ${{ steps.plan.artifact }}
+              matrix: ${{ run.traceability }}   # GAP SN-4, SN-15
             guards:
               post:
                 - schema
@@ -272,6 +275,7 @@ steps:
                 - schema
                 - scope
                 - no_binaries
+                - traceability
                 - gates.after_each_task
           - id: validate
             agent: validator
@@ -292,11 +296,13 @@ steps:
                 - schema
                 - scope
                 - no_binaries
+                - traceability
                 - gates.after_each_task
       - id: resolution-audit
         agent: resolution-auditor
         inputs:
           request: ${{ steps.normalize.artifact }}
+          matrix: ${{ run.traceability }}   # GAP SN-4, SN-15
         guards:
           post:
             - schema
@@ -374,4 +380,4 @@ This workflow cannot run on the current specs. Items 1 to 4 are blockers.
 10. **Ending a run with a reason (RS-29, SN-13).** Contested comments and blocked questions end the run through a `fail` step that does not exist. A person's answer to "which comments should apply" returns through a new run and its comments, so a deterministic "human decided X" value is still missing (RS-10), and the planner has to interpret it.
 11. **Evidence (RS-18).** Sixteen agents, all `never_evaluated`; no punch-out bypass tests exist in any plan; no human verdict recording.
 
-Not rough: the confidence ladder fits the engine's primitives well. Nine layers use existing guard kinds, the review policy, plan rules, and punch-outs. The missing pieces are all at the PR boundary, not in the workflow model.
+Not rough: the confidence ladder fits the engine's primitives well. Ten layers use existing guard kinds (one of them new, SN-15), the review policy, plan rules, and punch-outs. The missing pieces are all at the PR boundary, not in the workflow model.

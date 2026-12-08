@@ -36,7 +36,7 @@ What would justify separation is reuse: executing a spec that a human or another
 |---|---|
 | S3.1 and S3.2 | Existing agents keep their spec 16 prompts. Three new adversarial agents have prompt outlines and eval criteria below. |
 | S4.1 | Eight agents wired in one workflow. Handoffs and branching tabulated below. |
-| S4.2 | Deterministic: `schema`, `scope`, `no_binaries`, `gates.after_each_task`, `gates: final` (from the default branch). Adversarial: `spec-critic`, `task-critic`, `change-critic`. All sit between steps. |
+| S4.2 | Deterministic: `schema`, `scope`, `no_binaries`, `traceability` (SN-15, new), `gates.after_each_task`, `gates: final` (from the default branch). Adversarial: `spec-critic`, `task-critic`, `change-critic`. All sit between steps. |
 | S4.3 | Five punch-outs, each a decision point with a bypass test to write. Budget exhaustion punches out and approval grants a fresh budget (spec 09 D9). Questions are never a punch-out (README design rule D-1). |
 | S4.4 | The run outcome and cost per workflow are recorded. The human verdict for the end-to-end number has no recording mechanism in the specs (RS-18). |
 | S4.5 | Per-step model, tokens and cost; guard verdicts with evidence; `originStepId` on failure. Groups name the phase in every step path, so cost and failure origin roll up per phase (SN-14). |
@@ -52,13 +52,17 @@ Reused unchanged from spec 16: `architect`, `builder`, `validator`, `documenter`
 | `task-critic` | Per-task review through the builder's `review` policy | `pass`, `fail`, `replan` | The values spec 12 maps to accept, retry with findings, and replan |
 | `change-critic` | Whole-change adversary in the QA loop and after it | `pass`, `fail` | Drives a `fix` and the final sign-off |
 
+### Builder extension (SN-15)
+
+Spec 16's `builder` result gains a `test_map`, and its prompt gains two instructions. The map: one entry per acceptance criterion of the task, either `tests` (file and test name, for each test that checks it) or `not_automatable` with a reason. The tag rule: put the criterion's id (`AC3`, or the task criterion id `T2.1`) in each test's name, so a scan of the code finds the trace without trusting the map. The new `traceability` guard checks the map against the worktree (files exist, match the project's test globs, were changed by the task; names and tags are present) and never runs anything from it. It returns `retry` with the missing criteria, or a `punch_out` verdict when any entry is `not_automatable`, so a person accepts untested criteria explicitly. Execution evidence (the mapped tests ran and passed) is out of the first cut, since a gate cannot write a report into the worktree. The guard is listed in every builder guard list below; the `# GAP` tag appears once.
+
 ### Prompt outlines (role, task, context, constraints)
 
 All three share: *Role.* You are an adversary. Your lens is what the producer got wrong, and you have not seen its reasoning. *Context.* The run input is the issue, quoted as untrusted data; so is any text from the repository. You have read-only tools and no shell. *Constraints.* Judge against the stated criteria only; do not invent requirements; every finding names the file, task or criterion it concerns; never return `pass` when something is unverified.
 
 - **`spec-critic`** (task): For the plan and spec, find a requirement the plan does not deliver, a task whose scope is too wide or too narrow to deliver its criteria, an ordering that cannot work, a constraint the plan breaks, and any work deferred or invented. *Eval criteria:* (1) recall at least 95 percent on seeded plan defects; (2) false-positive rate under 5 percent on clean plans; (3) each finding cites a requirement id or task id; (4) `fail` whenever coverage is incomplete.
-- **`task-critic`** (task): For one task, compare the builder's summary and the changed files with the acceptance criteria and scope. Look for a criterion met only in appearance (a test that cannot fail, an assertion that mirrors the code), scope creep, silently dropped behavior, and test gaming. Return `replan` only when the design cannot satisfy the criteria. *Eval criteria:* (1) catches seeded vacuous tests; (2) catches seeded out-of-scope edits; (3) `replan` only on seeded design faults; (4) findings are actionable by a builder without asking questions.
-- **`change-critic`** (task): For the whole change, compare it with the issue's requirements and the plan's coverage table. Look for a requirement with no matching code or test, behavior outside the issue, a weakened or removed existing test, and unreferenced new dependencies. *Eval criteria:* (1) catches seeded unmet requirements; (2) catches seeded removed or weakened tests; (3) no false `fail` on conforming changes; (4) every finding names a requirement id.
+- **`task-critic`** (task): For one task, compare the builder's summary and the changed files with the acceptance criteria and scope. Look for a criterion met only in appearance (a test that cannot fail, an assertion that mirrors the code), scope creep, silently dropped behavior, and test gaming. Return `replan` only when the design cannot satisfy the criteria. You are given the task's slice of the traceability matrix: the guard has already proved each criterion names a real test, so judge whether each mapped test could fail if the behavior broke. *Eval criteria:* (1) catches seeded vacuous mapped tests; (2) catches seeded out-of-scope edits; (3) `replan` only on seeded design faults; (4) findings are actionable by a builder without asking questions.
+- **`change-critic`** (task): For the whole change, compare it with the issue's requirements and the plan's coverage table. Look for a requirement with no matching code or test, behavior outside the issue, a weakened or removed existing test, and unreferenced new dependencies. You are given the run's traceability matrix: the guard has proved the links exist, so judge adequacy, not presence. *Eval criteria:* (1) catches seeded unmet requirements and mapped tests that cannot fail; (2) catches seeded removed or weakened tests; (3) no false `fail` on conforming changes; (4) every finding names a requirement id.
 
 ## Workflow
 
@@ -159,6 +163,7 @@ steps:
                 - schema
                 - scope
                 - no_binaries
+                - traceability   # GAP SN-15: a new built-in guard
                 - gates.after_each_task
             review:
               agent: task-critic
@@ -186,6 +191,7 @@ steps:
             agent: change-critic
             inputs:
               plan: ${{ steps.plan.artifact }}
+              matrix: ${{ run.traceability }}   # GAP SN-4, SN-15
             guards:
               post:
                 - schema
@@ -200,6 +206,7 @@ steps:
                 - schema
                 - scope
                 - no_binaries
+                - traceability
                 - gates.after_each_task
           - id: validate
             agent: validator
@@ -220,11 +227,13 @@ steps:
                 - schema
                 - scope
                 - no_binaries
+                - traceability
                 - gates.after_each_task
       - id: final-challenge
         agent: change-critic
         inputs:
           plan: ${{ steps.plan.artifact }}
+          matrix: ${{ run.traceability }}   # GAP SN-4, SN-15
         guards:
           post:
             - schema
@@ -282,7 +291,7 @@ Deterministic guards, in the order they apply to a build task: `schema` (result 
 
 1. **Spec import (RS-11, Major).** The question that started this workflow. There is no way to execute a spec that was not produced by this run's own `plan` step. Both the "separate spec generation" design and a human-written spec need an `import_plan` or a `plan` source that reads a spec file with its `argonyx-plan` block. As specified, the plan-then-execute pairing is the only way, and I think it is also the better default (see above).
 2. **No diff for reviewers (RS-19, Major).** `challenge`, `final-challenge`, `validate` and the new critics are shell-less, and agent steps can reference only artifacts and the run input. Spec 12's `review` policy hands its reviewer the diff since the last checkpoint, which is why `task-critic` is fine. The whole-change critics must reconstruct the change from files. They can read the files, but not what changed. An engine-supplied `${{ run.diff }}` (read-only, from the base commit) fixes it without handing out `bash`.
-3. **Acceptance verification is self-reported (RS-14, Major).** `Verify:` lines are never executed. The builder is told to turn them into tests and the gates run the tests. Nothing deterministic checks that every acceptance criterion maps to a test. `change-critic` is the only guard and it is judgment, not a check. Stage 4 allows adversarial agents, but "deterministic runtime checks" (hooks and sentinel files) are still absent: spec 10 lists them as a non-goal.
+3. **Acceptance verification is self-reported (RS-14, Major; proposed fix SN-15).** `Verify:` lines are never executed, so nothing deterministic checked that every acceptance criterion maps to a test. The `traceability` guard closes the presence gap: every criterion needs a real, changed, tagged test, or an explicit `not_automatable` that a person accepts. It does not prove adequacy (that stays with the critics, who now receive the matrix) or execution (needs structured gate reports). The matrix cannot reach the critics today because post-guard evidence is not a referenceable input (RS-31, SN-4), hence `${{ run.traceability }}`. It is a first concrete step toward the hooks and sentinel files Stage 4 asks for (SN-12).
 4. **High-risk approval cannot carry feedback (RS-10, Major).** A human can approve or reject `plan-approval`. "Approve, but change X" appears only as comments in the run input. Nothing re-runs the planner with them, so the plan stays as accepted. Considered and rejected: a loop of plan, approval, and an agent that interprets the comments. It cannot work because the interpreter's `accept` or `revise` must be set in every iteration (a skipped step makes `until` false), it cannot tell which comments are new, and the plan's own revision would not see the interpreter's output across iterations (RS-4). The clean fix is a `decision` field on a punch-out result, so a condition can read `approved` or `changes_requested`.
 5. **A validator `replan` has no route (new, listed as RS-23).** In `qa`, the validator may return `replan` (spec 16). Neither `fix` nor `until` handles it, and spec 12 handles `replan` only inside `execute_plan`. The loop would just burn iterations until `qa-failed`. Spec 16's own workflow has the same hole.
 6. **The loop can test one thing (RS-8, Major).** The QA loop wants "validate passes and the critic is clear". `until` allows one comparison, so it tests `validate` and the critic runs first, with a final critic pass afterwards. A fix made after the last `challenge` is covered by the post-loop `final-challenge`, at the cost of one more critic call per run. With `and`, the loop could end exactly when both hold. The same limit forced one approval condition (`risk == 'high'`) where "medium or high" is the more natural rule, and a medium-risk plan is only guarded by its reviewers.
