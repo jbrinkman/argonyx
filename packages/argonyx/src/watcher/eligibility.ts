@@ -50,11 +50,14 @@ export async function checkEligibility(input: EligibilityInput): Promise<Eligibi
     }
     const issue = await source.getIssue(summary.key);
     if (!issue) return { eligible: false, reason: "issue no longer exists" };
-    const noticeLine = `argonyx-admission: crash_loop:${last.run_id}`;
-    if ((await source.findComment(summary.key, noticeLine)) !== null) {
-      // The notice was posted and needs-human is gone: a human cleared it. The count starts over.
-      return { eligible: true };
-    }
+    // The hold counts as released only if it was confirmed applied: the notice comment can
+    // succeed while setting needs-human fails, and then nobody has released anything.
+    const holdPrefix = `marker:needs-human:crash_loop:${last.run_id}:`;
+    const holdApplied = store
+      .admissionIntents(projectId, summary.key)
+      .some((i) => i.action_key.startsWith(holdPrefix) && i.state === "done");
+    // needs-human is gone after a confirmed hold: a human cleared it. The count starts over.
+    if (holdApplied) return { eligible: true };
     await admissionNotice({
       store,
       source,

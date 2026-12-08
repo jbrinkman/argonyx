@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { RunOutcome } from "../../src/db/types.js";
+import { ProviderError } from "../../src/providers/errors.js";
 import { isNewerThan } from "../../src/watcher/eligibility.js";
 import { makeWatchRig, type WatchRig } from "./rig.js";
 
@@ -94,4 +95,30 @@ test("trigger times compare as instants, not strings (second precision against m
   expect(isNewerThan("2026-12-01T00:03:00.501Z", "2026-12-01T00:03:00.500Z")).toBe(true);
   expect(isNewerThan("not a time", "2026-12-01T00:03:00.500Z")).toBe(false);
   expect(isNewerThan("2026-12-01T00:03:00Z", "")).toBe(false);
+});
+
+test("a crash-loop hold that was never applied is retried, not mistaken for a human release", async () => {
+  const rig = await makeWatchRig();
+  let previous: string | undefined;
+  for (let i = 0; i < 3; i++) previous = seedRun(rig, "interrupted", previous);
+  await rig.fx.advanceTime();
+  // The notice comment is posted but setting needs-human fails.
+  rig.override.setMarker = async () => {
+    throw new ProviderError("transient", "network blip");
+  };
+  await rig.poll();
+  delete rig.override.setMarker;
+  expect(await rig.comments()).toHaveLength(1);
+  expect(await rig.markers()).not.toContain("needs-human");
+  // The comment exists and the marker is absent, but nobody released anything.
+  rig.clock.advanceMinutes(5);
+  await rig.poll();
+  expect(rig.settled).toHaveLength(0);
+  expect(await rig.markers()).toContain("needs-human");
+  expect(await rig.comments()).toHaveLength(1);
+  // A human removing the confirmed hold still starts a new run with a fresh count.
+  await rig.fx.advanceTime();
+  await rig.fx.human.removeMarker(rig.key, "needs-human");
+  await rig.poll();
+  expect(rig.settled.map((s) => s.outcome)).toEqual(["success"]);
 });
