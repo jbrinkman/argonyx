@@ -45,10 +45,10 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
       const planResult = storedResult(deps.store, ctx.runId, stepId);
       const commitType =
         typeof planResult?.commit_type === "string" ? planResult.commit_type : "chore";
-      // Of the `execute_plan` steps for this plan, the one that ran has a recorded result.
+      // Of the `execute_plan` steps for this plan, the latest one that ran has the result that counts.
       const executed = executeStepsOf(ctx, stepId)
         .map((id) => storedResult(deps.store, ctx.runId, id))
-        .find((result) => result !== undefined);
+        .findLast((result) => result !== undefined);
 
       // The latest recorded result of each gate is the one the reader needs.
       const latest = new Map<string, GateLine>();

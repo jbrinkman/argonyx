@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { prTitle } from "../../src/actions/pull-request.js";
 import { validateCommitMessage } from "../../src/gates/commit-message.js";
 import { workflow } from "../support/engine/harness.js";
-import { actionRig, seedGateRun, seedPlan } from "./rig.js";
+import { actionRig, recordStep, seedGateRun, seedPlan } from "./rig.js";
 
 describe("pull request title (D6)", () => {
   test.each([
@@ -140,6 +140,43 @@ steps:
     };
     await action.run(ctx, rig.deps, { from: "plan" });
     expect(rig.host.opened[0]?.body).toContain("build: implement the export (completed)");
+  });
+
+  test("when two execute_plan steps both ran, the statuses come from the later one", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, { completed: ["build"] });
+    // The second step ran after the first and finished the other task of the (revised) plan.
+    recordStep(rig.store, rig.runId, "finish", "execute_plan", {
+      status: "ok",
+      completed: ["validate"],
+      replans: 1,
+      revisions: 2,
+    });
+    const action = rig.registry.resolve("open_pull_request");
+    if (!action) throw new Error("no open_pull_request action");
+    const ctx = {
+      ...rig.ctx,
+      workflow: workflow(
+        `name: t
+steps:
+  - id: plan
+    plan:
+      planner: architect
+      reviewers: []
+      max_rounds: 3
+      on_exhausted: fail
+  - id: build
+    execute_plan: plan
+  - id: finish
+    execute_plan: plan
+`,
+        "build",
+      ),
+    };
+    await action.run(ctx, rig.deps, { from: "plan" });
+    const body = rig.host.opened[0]?.body ?? "";
+    expect(body).toContain("validate: verify the export (completed)");
+    expect(body).toContain("build: implement the export (not completed)");
   });
 
   test("with no gate results the Validation section says so", async () => {
