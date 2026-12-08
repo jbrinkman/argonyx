@@ -25,6 +25,13 @@ export function gitContract(name: string, makeGit: () => Git): void {
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, content);
   };
+  /** Git for Windows prints forward slashes; compare paths in one separator form. */
+  const samePath = (actual: string | undefined, expected: string): void => {
+    const norm = (p: string | undefined) => p?.replaceAll("\\", "/");
+    expect(norm(actual)).toBe(norm(expected));
+  };
+  /** A checked-out file may have CRLF endings under `core.autocrlf`; blob bytes stay exact. */
+  const checkedOut = (path: string): string => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
   const commit = (git: Git, cwd: string, message: string) =>
     git.commit(cwd, { message, timeoutMs: 60_000 });
 
@@ -55,7 +62,7 @@ export function gitContract(name: string, makeGit: () => Git): void {
     test("init, commit and read refs", async () => {
       const { git, root, base } = await repo();
       expect(await git.isRepository(root)).toBe(true);
-      expect(await git.topLevel(join(root, "dir"))).toBe(root);
+      samePath(await git.topLevel(join(root, "dir")), root);
       expect(await git.resolveCommit(root, "main")).toBe(base);
       expect(await git.resolveCommit(root, "refs/heads/main")).toBe(base);
       expect(await git.resolveCommit(root, "refs/heads/nope")).toBeUndefined();
@@ -174,7 +181,7 @@ export function gitContract(name: string, makeGit: () => Git): void {
       put(root, "new.txt", "n\n");
       put(root, "ignored/keep.txt", "k\n");
       expect((await git.resetHard(root)).ok).toBe(true);
-      expect(readFileSync(join(root, "a.txt"), "utf8")).toBe("a\n");
+      expect(checkedOut(join(root, "a.txt"))).toBe("a\n");
       expect((await git.clean(root)).ok).toBe(true);
       expect(await git.statusPaths(root)).toEqual([]);
       expect(readFileSync(join(root, "ignored", "keep.txt"), "utf8")).toBe("k\n");
@@ -203,7 +210,7 @@ export function gitContract(name: string, makeGit: () => Git): void {
       const path = join(tmp(), "wt");
       const added = await git.worktreeAdd(root, { branch: "feature/x", path, startPoint: base });
       expect(added).toEqual({ ok: true });
-      expect(readFileSync(join(path, "dir", "b.txt"), "utf8")).toBe("b\n");
+      expect(checkedOut(join(path, "dir", "b.txt"))).toBe("b\n");
       expect(await git.resolveCommit(root, "refs/heads/feature/x")).toBe(base);
       expect(await git.resolveCommit(path, "HEAD")).toBe(base);
       const again = await git.worktreeAdd(root, {
