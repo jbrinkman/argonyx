@@ -107,17 +107,16 @@ steps:
     guards:
       post:
         - schema
-  - id: skip-note
+  # Each mode is a group (SN-14, RS-30): one condition, a block of steps.
+  - group: skip-mode   # GAP SN-14
     if: ${{ steps.classify.result.mode == 'skip' }}
-    actions:
-      - post_comment:
-          kind: text   # GAP RS-5: the skip reason is agent output; `text` is a workflow literal
-  # ---- Review mode: an if-block expressed as a one-iteration loop (RS-8) ----
-  - loop: review-mode
+    steps:
+      - id: skip-note
+        actions:
+          - post_comment:
+              kind: text   # GAP RS-5: the skip reason is agent output; `text` is a workflow literal
+  - group: review-mode
     if: ${{ steps.classify.result.mode == 'review' }}
-    max_iterations: 1
-    until: ${{ steps.audit-review.result.status == 'pass' }}
-    on_exhausted: review-audit-failed
     steps:
       - id: approve-untrusted-run
         if: ${{ steps.classify.result.untrusted == true }}
@@ -154,23 +153,22 @@ steps:
         guards:
           post:
             - schema
-  - id: escalate-review
-    if: ${{ steps.synthesize.result.verdict == 'escalate' }}
-    punch_out: review-escalation
-  - id: confirm-approval
-    if: ${{ steps.synthesize.result.verdict == 'approve' }}
-    punch_out: confirm-approval
-  - id: publish-review
-    if: ${{ steps.synthesize.result.verdict != 'escalate' }}
-    actions:
-      - post_review:   # GAP RS-15 and RS-5: no action posts a review; it must also carry the reviewed commit (RS-24)
-          from: synthesize
-  # ---- Fix mode ----
-  - loop: fix-mode
+      - id: review-audit-failed
+        if: ${{ steps.audit-review.result.status == 'fail' }}
+        punch_out: review-audit-failed
+      - id: escalate-review
+        if: ${{ steps.synthesize.result.verdict == 'escalate' }}
+        punch_out: review-escalation
+      - id: confirm-approval
+        if: ${{ steps.synthesize.result.verdict == 'approve' }}
+        punch_out: confirm-approval
+      - id: publish-review
+        if: ${{ steps.synthesize.result.verdict != 'escalate' }}
+        actions:
+          - post_review:   # GAP RS-15 and RS-5: no action posts a review; it must also carry the reviewed commit (RS-24)
+              from: synthesize
+  - group: fix-mode
     if: ${{ steps.classify.result.mode == 'fix' }}
-    max_iterations: 1
-    until: ${{ steps.resolution-audit.result.status == 'pass' }}
-    on_exhausted: fix-failed
     steps:
       - id: normalize
         agent: review-normalizer
@@ -178,24 +176,26 @@ steps:
           post:
             - schema
             - issue_body
-      - id: ask-clarification
+      - group: needs-clarification
         if: ${{ steps.normalize.result.status == 'blocked' }}
-        actions:
-          - post_comment:
-              kind: intake_questions   # GAP RS-5
-      - id: stop-needs-clarification
-        if: ${{ steps.normalize.result.status == 'blocked' }}
-        fail:   # GAP RS-29, SN-13
-          reason: needs_input
-      - id: report-contested
+        steps:
+          - id: ask-clarification
+            actions:
+              - post_comment:
+                  kind: intake_questions   # GAP RS-5
+          - id: stop-needs-clarification
+            fail:   # GAP RS-29, SN-13
+              reason: needs_input
+      - group: contested
         if: ${{ steps.normalize.result.contested == true }}
-        actions:
-          - post_comment:
-              kind: text   # GAP RS-5: the list of contested comments is agent output
-      - id: stop-contested
-        if: ${{ steps.normalize.result.contested == true }}
-        fail:   # GAP RS-29, SN-13
-          reason: needs_decision
+        steps:
+          - id: report-contested
+            actions:
+              - post_comment:
+                  kind: text   # GAP RS-5: the list of contested comments is agent output
+          - id: stop-contested
+            fail:   # GAP RS-29, SN-13
+              reason: needs_decision
       - id: update-request
         if: ${{ steps.normalize.result.status == 'ok' }}
         actions:
@@ -209,15 +209,16 @@ steps:
             - spec-critic
           max_rounds: 3
           on_exhausted: fix-failed
-      - id: ask-plan-questions
+      - group: plan-blocked
         if: ${{ steps.plan.result.status == 'blocked' }}
-        actions:
-          - post_comment:
-              kind: plan_summary
-      - id: stop-plan-blocked
-        if: ${{ steps.plan.result.status == 'blocked' }}
-        fail:   # GAP RS-29, SN-13
-          reason: needs_input
+        steps:
+          - id: ask-plan-questions
+            actions:
+              - post_comment:
+                  kind: plan_summary
+          - id: stop-plan-blocked
+            fail:   # GAP RS-29, SN-13
+              reason: needs_input
       - id: approve-plan
         if: ${{ steps.plan.result.risk == 'high' }}
         punch_out: fix-plan-approval
@@ -294,23 +295,24 @@ steps:
         guards:
           post:
             - schema
-  - id: write-replies
-    if: ${{ steps.resolution-audit.result.status == 'pass' }}
-    agent: reply-writer
-    inputs:
-      resolution: ${{ steps.resolution-audit.artifact }}
-    guards:
-      post:
-        - schema
-  - id: confirm-push
-    if: ${{ steps.resolution-audit.result.status == 'pass' }}
-    punch_out: confirm-push
-  - id: deliver-fix
-    if: ${{ steps.resolution-audit.result.status == 'pass' }}
-    actions:
-      - commit_and_push   # GAP RS-15: pushes the run branch, not the PR head branch
-      - reply_to_threads:   # GAP RS-15 and RS-5: no action replies to a review thread
-          from: write-replies
+      - id: stop-unresolved
+        if: ${{ steps.resolution-audit.result.status == 'fail' }}
+        fail:   # GAP RS-29, SN-13
+          reason: unresolved_comments
+      - id: write-replies
+        agent: reply-writer
+        inputs:
+          resolution: ${{ steps.resolution-audit.artifact }}
+        guards:
+          post:
+            - schema
+      - id: confirm-push
+        punch_out: confirm-push
+      - id: deliver-fix
+        actions:
+          - commit_and_push   # GAP RS-15: pushes the run branch, not the PR head branch
+          - reply_to_threads:   # GAP RS-15 and RS-5: no action replies to a review thread
+              from: write-replies
   - id: finish
     actions:
       - set_marker:
@@ -319,8 +321,9 @@ steps:
 
 Notes on the shape:
 
-- Each mode is a one-iteration loop because a group of steps cannot share an `if` (RS-8). `until` and `on_exhausted` give the wrapper a use: an audit failure becomes the named punch-out.
-- Steps after the loops use one condition on a result that exists only if its mode ran. A skipped or never-run step makes both `==` and `!=` false, so `steps.synthesize.result.verdict != 'escalate'` is false in fix mode. That behavior is in the implemented `conditions.ts` and is not stated in spec 04 (RS-8). The workflow depends on it.
+- Each mode is a `group`, one condition for a block of steps, which spec 04 does not have (SN-14). An earlier draft used a one-iteration `loop` with an `until` and an `on_exhausted` that meant nothing, and repeated skipped-step conditions on the steps after it.
+- Inside a group the later conditions can rely on results that exist. `steps.synthesize.result.verdict != 'escalate'` is safe in `review-mode`, because `synthesize` has run by then. The workflow no longer depends on the skipped-step rule that spec 04 does not state (C-3). A skipped group runs none of its steps.
+- A failed review audit is now an ordinary punch-out step, and a failed resolution audit is an automated `fail` (the run cannot push a fix that the audit says leaves comments unresolved). Neither needs an `until` or an exhaustion rule.
 - There is no `resolve_threads` action by design. Whether a thread is resolved is the reviewer's decision.
 
 ## Handoffs and branching
@@ -331,11 +334,11 @@ Notes on the shape:
 | `approve-untrusted-run` | n/a | pause | only when `untrusted == true` |
 | three reviewers | PR in worktree, gate results (first) | findings and `status` | none; all run in order |
 | `synthesize` | three artifacts | `verdict`, review text | `escalate`, `approve`, `request_changes` |
-| `audit-review` | PR, review text | `pass` or `fail` | `fail` exhausts the loop into `review-audit-failed` |
+| `audit-review` | PR, review text | `pass` or `fail` | `fail` runs the `review-audit-failed` punch-out |
 | `escalate-review`, `confirm-approval` | n/a | pause | on verdict |
 | `normalize` | review comments | standard fix request, `contested` | `blocked` or `contested` posts the details and ends the run (`needs_input`, `needs_decision`) |
 | `plan` and `execute` | the standard fix request | commits per accepted task | as in workflow 2 |
-| `resolution-audit` | fix request, worktree | one row per comment | `pass` ends the loop and enables the push |
+| `resolution-audit` | fix request, worktree | one row per comment | `fail` ends the run (`unresolved_comments`); `pass` continues to the replies and the push confirmation |
 | `confirm-push` | n/a | pause | always before a push |
 
 ## Guards and punch-outs
@@ -361,7 +364,7 @@ This workflow cannot run on the current specs. Items 1 to 4 are blockers.
 5. **No diff for reviewers (RS-19, Major).** The reviewers have no shell and no diff input. For a review run, the worktree is at the PR head with no engine-supplied base to compare. A `${{ run.diff }}` input is needed; without it the reviewers read whole files and guess what changed.
 6. **Stale reviews (new, listed as RS-24, Major).** A review is a statement about one commit. Nothing stops the author pushing while the run is in progress, and `post_review` has nothing to bind a review to a head SHA or to check it is still current. Needs a head-SHA check before publishing.
 7. **Coverage comes from the issue standard (RS-13, Major).** The planner's coverage rule traces acceptance criteria, scope entries and constraints from a standard issue. Review comments are none of those, so `review-normalizer` rewrites them into one, and `update_issue` makes that the body for later steps (the run input is patched, spec 09). It works, and it overwrites the companion issue's body (the original is preserved as a comment first, spec 15).
-8. **If-blocks and single comparisons (RS-8, Major).** Two wrapper loops stand in for an `if` block. Three steps rely on skipped-step-false behavior. `untrusted == true` and `contested == true` are the only boolean conditions in any of the three workflows; they work because the spec allows booleans.
+8. **Grouping and single comparisons (RS-30, RS-8).** The modes are `group` steps, which do not exist (SN-14). The single-comparison `if` is still enough here, because each condition tests one enum or boolean. `untrusted == true` and `contested == true` are the only boolean conditions in any of the three workflows, and they work because the spec allows booleans.
 9. **No fan-out and no parallel reviewers (RS-17).** Three reviewers run in sequence. That is fine for correctness (each is a fresh session) and costs wall-clock time. Per-comment work happens inside one `plan` rather than one run per comment.
 10. **Ending a run with a reason (RS-29, SN-13).** Contested comments and blocked questions end the run through a `fail` step that does not exist. A person's answer to "which comments should apply" returns through a new run and its comments, so a deterministic "human decided X" value is still missing (RS-10), and the planner has to interpret it.
 11. **Evidence (RS-18).** Sixteen agents, all `never_evaluated`; no punch-out bypass tests exist in any plan; no human verdict recording.

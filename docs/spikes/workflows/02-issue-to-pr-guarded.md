@@ -39,7 +39,7 @@ What would justify separation is reuse: executing a spec that a human or another
 | S4.2 | Deterministic: `schema`, `scope`, `no_binaries`, `gates.after_each_task`, `gates: final` (from the default branch). Adversarial: `spec-critic`, `task-critic`, `change-critic`. All sit between steps. |
 | S4.3 | Five punch-outs, each a decision point with a bypass test to write. Budget exhaustion punches out and approval grants a fresh budget (spec 09 D9). Questions are never a punch-out (README design rule D-1). |
 | S4.4 | The run outcome and cost per workflow are recorded. The human verdict for the end-to-end number has no recording mechanism in the specs (RS-18). |
-| S4.5 | Per-step model, tokens and cost; guard verdicts with evidence; `originStepId` on failure. |
+| S4.5 | Per-step model, tokens and cost; guard verdicts with evidence; `originStepId` on failure. Groups name the phase in every step path, so cost and failure origin roll up per phase (SN-14). |
 | S5 (aspirational) | Adversarial reviewers have fresh sessions (spec 12 D2), read-only tools, and never see the builder's messages. Each agent has a minimal tool list. No punch-out is auto-approved. |
 
 ## Agents
@@ -82,157 +82,175 @@ on_failure:
     - post_comment:
         kind: failure
 steps:
-  # Prelude adapted from spec 16 issue-to-pr (RS-12: no way to include it by reference). Spec 16 asks
-  # its questions through punch-outs. Here a blocked result ends the run with a reason, the engine posts
-  # what is missing, and the person re-triggers after answering, which starts a new run (RS-29).
-  - id: check-issue
-    check: issue_standard
-  - id: standardize
-    if: ${{ steps.check-issue.result.status == 'nonconforming' }}
-    agent: intake
-    inputs:
-      findings: ${{ steps.check-issue.artifact }}
-    guards:
-      post:
-        - schema
-        - issue_body
-  - id: ask-for-details
-    if: ${{ steps.standardize.result.status == 'blocked' }}
-    actions:
-      - post_comment:
-          kind: intake_questions
-  - id: stop-intake-blocked
-    if: ${{ steps.standardize.result.status == 'blocked' }}
-    fail:   # GAP RS-29, SN-13: no terminal step with a reason exists
-      reason: needs_input
-  - id: update-issue
-    if: ${{ steps.standardize.result.status == 'ok' }}
-    actions:
-      - update_issue:
-          from: standardize
-  # Phase 1: the spec and plan. The plan step is the engine's guarantee of a completed spec.
-  - id: plan
-    plan:
-      planner: architect
-      reviewers:
-        - validator
-        - spec-critic
-      max_rounds: 3
-      on_exhausted: plan-failed
-  - id: ask-questions
-    if: ${{ steps.plan.result.status == 'blocked' }}
-    actions:
-      - post_comment:
-          kind: plan_summary
-  - id: stop-plan-blocked
-    if: ${{ steps.plan.result.status == 'blocked' }}
-    fail:   # GAP RS-29, SN-13
-      reason: needs_input
-  - id: announce-plan
-    actions:
-      - post_comment:
-          kind: plan_summary
-  - id: approve-plan
-    if: ${{ steps.plan.result.risk == 'high' }}
-    punch_out: plan-approval
-  # Phase 2: execute the plan's tasks.
-  - id: execute
-    execute_plan: plan
-    max_replans: 2
-    on_exhausted: build-failed
-    policies:
-      builder:
-        max_attempts: 3
-        guards:
-          post:
-            - schema
-            - scope
-            - no_binaries
-            - gates.after_each_task
-        review:
-          agent: task-critic
-          max_iterations: 2
-      documenter:
-        max_attempts: 2
-        guards:
-          post:
-            - schema
-            - scope
-      validator:
-        max_attempts: 2
-        guards:
-          post:
-            - schema
-  # Phase 3: whole-change checks. The worktree carries state between iterations.
-  - loop: qa
-    max_iterations: 3
-    until: ${{ steps.validate.result.status == 'pass' }}
-    on_exhausted: qa-failed
+  # Groups are a new step kind (SN-14, RS-30). A group has a name, an optional `if`, and steps; it runs
+  # once and its inner results stay visible to later steps, like a loop body without iteration.
+  - group: intake   # GAP SN-14
     steps:
-      - id: challenge
+      - id: check-issue
+        check: issue_standard
+      # Adapted from spec 16 issue-to-pr (RS-12: no way to include it by reference). Spec 16 asks its
+      # questions through punch-outs. Here a blocked result ends the run with a reason, the engine posts
+      # what is missing, and the person re-triggers after answering, which starts a new run (RS-29).
+      - group: standardize-issue
+        if: ${{ steps.check-issue.result.status == 'nonconforming' }}
+        steps:
+          - id: standardize
+            agent: intake
+            inputs:
+              findings: ${{ steps.check-issue.artifact }}
+            guards:
+              post:
+                - schema
+                - issue_body
+          - group: intake-blocked
+            if: ${{ steps.standardize.result.status == 'blocked' }}
+            steps:
+              - id: ask-for-details
+                actions:
+                  - post_comment:
+                      kind: intake_questions
+              - id: stop-intake-blocked
+                fail:   # GAP RS-29, SN-13: no terminal step with a reason exists
+                  reason: needs_input
+          - id: update-issue
+            if: ${{ steps.standardize.result.status == 'ok' }}
+            actions:
+              - update_issue:
+                  from: standardize
+  # Phase 1: the spec and plan. The plan step is the engine's guarantee of a completed spec.
+  - group: planning
+    steps:
+      - id: plan
+        plan:
+          planner: architect
+          reviewers:
+            - validator
+            - spec-critic
+          max_rounds: 3
+          on_exhausted: plan-failed
+      - group: plan-blocked
+        if: ${{ steps.plan.result.status == 'blocked' }}
+        steps:
+          - id: ask-questions
+            actions:
+              - post_comment:
+                  kind: plan_summary
+          - id: stop-plan-blocked
+            fail:   # GAP RS-29, SN-13
+              reason: needs_input
+      - id: announce-plan
+        actions:
+          - post_comment:
+              kind: plan_summary
+      - id: approve-plan
+        if: ${{ steps.plan.result.risk == 'high' }}
+        punch_out: plan-approval
+  # Phase 2: execute the plan's tasks.
+  - group: build
+    steps:
+      - id: execute
+        execute_plan: plan
+        max_replans: 2
+        on_exhausted: build-failed
+        policies:
+          builder:
+            max_attempts: 3
+            guards:
+              post:
+                - schema
+                - scope
+                - no_binaries
+                - gates.after_each_task
+            review:
+              agent: task-critic
+              max_iterations: 2
+          documenter:
+            max_attempts: 2
+            guards:
+              post:
+                - schema
+                - scope
+          validator:
+            max_attempts: 2
+            guards:
+              post:
+                - schema
+  # Phase 3: whole-change checks. The worktree carries state between iterations.
+  - group: verify
+    steps:
+      - loop: qa
+        max_iterations: 3
+        until: ${{ steps.validate.result.status == 'pass' }}
+        on_exhausted: qa-failed
+        steps:
+          - id: challenge
+            agent: change-critic
+            inputs:
+              plan: ${{ steps.plan.artifact }}
+            guards:
+              post:
+                - schema
+          - id: fix-challenge
+            if: ${{ steps.challenge.result.status == 'fail' }}
+            agent: builder
+            commit: true
+            inputs:
+              findings: ${{ steps.challenge.artifact }}
+            guards:
+              post:
+                - schema
+                - scope
+                - no_binaries
+                - gates.after_each_task
+          - id: validate
+            agent: validator
+            gates: final
+            inputs:
+              plan: ${{ steps.plan.artifact }}
+            guards:
+              post:
+                - schema
+          - id: fix
+            if: ${{ steps.validate.result.status == 'fail' }}
+            agent: builder
+            commit: true
+            inputs:
+              findings: ${{ steps.validate.artifact }}
+            guards:
+              post:
+                - schema
+                - scope
+                - no_binaries
+                - gates.after_each_task
+      # The loop ends on validate. One last adversarial pass covers changes made by fix steps.
+      - id: final-challenge
         agent: change-critic
         inputs:
           plan: ${{ steps.plan.artifact }}
         guards:
           post:
             - schema
-      - id: fix-challenge
-        if: ${{ steps.challenge.result.status == 'fail' }}
-        agent: builder
-        commit: true
-        inputs:
-          findings: ${{ steps.challenge.artifact }}
-        guards:
-          post:
-            - schema
-            - scope
-            - no_binaries
-            - gates.after_each_task
-      - id: validate
-        agent: validator
-        gates: final
-        inputs:
-          plan: ${{ steps.plan.artifact }}
-        guards:
-          post:
-            - schema
-      - id: fix
-        if: ${{ steps.validate.result.status == 'fail' }}
-        agent: builder
-        commit: true
-        inputs:
-          findings: ${{ steps.validate.artifact }}
-        guards:
-          post:
-            - schema
-            - scope
-            - no_binaries
-            - gates.after_each_task
-  # The loop ends on validate. One last adversarial pass covers changes made by fix steps.
-  - id: final-challenge
-    agent: change-critic
-    inputs:
-      plan: ${{ steps.plan.artifact }}
-    guards:
-      post:
-        - schema
-  - id: pre-delivery-signoff
-    if: ${{ steps.final-challenge.result.status == 'fail' }}
-    punch_out: pre-delivery-signoff
+      - id: pre-delivery-signoff
+        if: ${{ steps.final-challenge.result.status == 'fail' }}
+        punch_out: pre-delivery-signoff
   # Phase 4: deliver.
-  - id: deliver
-    actions:
-      - commit_and_push
-      - open_pull_request
-      - create_issues:
-          from: plan
-      - post_comment:
-          kind: pull_request
-      - post_comment:
-          kind: follow_ups
-      - set_marker:
-          marker: done
+  - group: delivery
+    steps:
+      - id: deliver
+        actions:
+          - commit_and_push
+          - open_pull_request
+          - create_issues:
+              from: plan
+          - post_comment:
+              kind: pull_request
+          - post_comment:
+              kind: follow_ups
+          - set_marker:
+              marker: done
 ```
+
+Phases are groups: `intake`, `planning`, `build`, `verify`, `delivery`. Two things follow. The nested `if` on `standardize-issue`, `intake-blocked` and `plan-blocked` replaces the same condition copied onto each step they hold (the earlier draft carried seven such conditions). And each phase is a name in the step path, so a failure reads as `verify/qa/2/validate`, and cost and time can be rolled up per phase for Stage 4 (S4.5).
 
 ## Handoffs and branching
 
@@ -276,3 +294,4 @@ Deterministic guards, in the order they apply to a build task: `schema` (result 
 10. **Stage 3 and 4 evidence (RS-18).** Eight agents are `never_evaluated` until evals ship. Bypass tests for the punch-outs in the table are not part of any current spec's test plan, and the human verdict for the end-to-end success number has no recording action I could find in specs 13 to 16.
 
 What fits well: the plan, execute and QA structure, the per-task `review` policy as the native adversarial mechanism, budget grants at exhaustion punch-outs, and gates read from the default branch. Everything above except items 1 and 2 is a refinement.
+11. **No grouping construct (RS-30, SN-14, Minor).** The phases above are `group` steps, which spec 04 does not have. Without them the phases are comments, a skipped branch needs its condition copied onto every step, and a failure path shows only a flat step id. `loop` is the only container, and using it as an `if` block means inventing an `until` and an `on_exhausted` that mean nothing (workflow 3 did this in an earlier draft).
