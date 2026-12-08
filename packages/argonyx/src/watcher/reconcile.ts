@@ -48,7 +48,16 @@ export async function reconcileRuns(deps: WatcherDeps, project: ProjectRuntime):
     const events = await project.issueSource.markerEvents(run.issue_ref, since);
     if (trigger) {
       const removal = latest(events, "needs-human");
-      const actor = removal?.actor;
+      if (removal === undefined) {
+        // No recorded removal: the marker may never have been set, or the provider lags. Absence
+        // alone is not a human decision, so wait for the next poll.
+        deps.logger.info(
+          { project_id: projectId, issue: run.issue_ref },
+          `issue #${run.issue_ref}: paused run has no needs-human marker and no recorded removal, waiting`,
+        );
+        continue;
+      }
+      const actor = removal.actor;
       await recordAction(
         deps,
         projectId,
@@ -56,7 +65,7 @@ export async function reconcileRuns(deps: WatcherDeps, project: ProjectRuntime):
         "needs-human",
         actor,
         "approve",
-        removal?.at,
+        removal.at,
       );
       const result = await manager.resume(project, run.run_id, {
         kind: "approved",

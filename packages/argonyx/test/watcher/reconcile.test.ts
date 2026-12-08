@@ -143,3 +143,18 @@ test("a provider failure while reading a run's issue backs the project off and s
   // Admission re-reads each candidate with getIssue; the only call is the failing reconcile read.
   expect((rig.calls.get("getIssue") ?? 0) - before).toBe(1);
 });
+
+test("paused, needs-human absent with no removal on record: not treated as approval", async () => {
+  const { rig, runId } = await paused();
+  await rig.fx.advanceTime();
+  await rig.fx.human.removeMarker(rig.key, "needs-human");
+  // The provider reports no removal (lag, or the marker was never set): absence alone proves nothing.
+  rig.override.markerEvents = async () => [];
+  await rig.poll();
+  expect(rig.store.getRunState(runId)).toBe("paused");
+  const actions = rig.store.providerEvents("p1", { issueRef: rig.key, kind: "marker_changed" });
+  expect(actions.map((a) => JSON.parse(a.detail ?? "{}").action)).not.toContain("approve");
+  delete rig.override.markerEvents;
+  await rig.poll();
+  expect(rig.store.getRunState(runId)).toBe("success");
+});
