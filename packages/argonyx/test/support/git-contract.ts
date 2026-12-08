@@ -5,11 +5,23 @@ import { afterEach, describe, expect, test } from "vitest";
 import { type Git, GitError } from "../../src/git/types.js";
 
 /**
+ * How a contract run gives a repository a remote. The `Git` interface cannot create one, so each
+ * implementation supplies its own setup (a bare repository for `nodeGit`, an in-memory remote for
+ * `FakeGit`); the cases themselves stay written against the interface only.
+ */
+export interface RemoteFixture {
+  /** Gives the repository at `root` a reachable `origin` that holds no branches yet. */
+  attachOrigin(git: Git, root: string): void;
+  /** Makes the repository's `origin` unreachable. */
+  breakOrigin(git: Git, root: string): void;
+}
+
+/**
  * The behavior every `Git` must show, written against the interface only. The unit suite runs it
  * on `FakeGit` (so the fake cannot drift from what the application relies on) and the integration
  * suite runs the same cases on `nodeGit` against a real temporary repository.
  */
-export function gitContract(name: string, makeGit: () => Git): void {
+export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixture): void {
   const dirs: string[] = [];
   afterEach(() => {
     while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
@@ -246,6 +258,34 @@ export function gitContract(name: string, makeGit: () => Git): void {
       expect(await git.resolveCommit(root, "main")).toBe(base);
       expect(await git.resolveCommit(root, "work")).not.toBe(base);
       expect((await git.isAncestor(root, base, "work")).exitCode).toBe(0);
+    });
+
+    test("push sends a branch and lsRemoteHead prints its sha, or exit 2 when the remote lacks it", async () => {
+      const { git, root, base } = await repo();
+      remote.attachOrigin(git, root);
+      const path = join(tmp(), "wt");
+      expect((await git.worktreeAdd(root, { branch: "feature", path, startPoint: base })).ok).toBe(
+        true,
+      );
+      expect((await git.lsRemoteHead(root, "origin", "feature")).exitCode).toBe(2);
+      expect(await git.push(root, "origin", "feature")).toEqual({ ok: true });
+      const found = await git.lsRemoteHead(root, "origin", "feature");
+      expect(found.exitCode).toBe(0);
+      expect(found.stdout?.split(/\s+/)[0]).toBe(await git.resolveCommit(root, "feature"));
+    });
+
+    test("a push of a branch that does not exist locally is refused, not thrown", async () => {
+      const { git, root } = await repo();
+      remote.attachOrigin(git, root);
+      expect((await git.push(root, "origin", "missing")).ok).toBe(false);
+    });
+
+    test("an unreachable remote refuses a push and fails lsRemoteHead", async () => {
+      const { git, root } = await repo();
+      remote.attachOrigin(git, root);
+      remote.breakOrigin(git, root);
+      expect((await git.push(root, "origin", "main")).ok).toBe(false);
+      expect((await git.lsRemoteHead(root, "origin", "main")).exitCode).not.toBe(0);
     });
 
     test("gitPath names the exclude file under the repository", async () => {

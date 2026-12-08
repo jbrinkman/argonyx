@@ -7,7 +7,16 @@ import { nodeGit } from "../src/git/node-git.js";
 import { gitContract } from "../test/support/git-contract.js";
 
 // The same contract the unit suite runs on FakeGit, here on the real implementation.
-gitContract("nodeGit", () => nodeGit());
+gitContract("nodeGit", () => nodeGit(), {
+  attachOrigin: (_git, root) => {
+    const bare = join(tmp(), "origin.git");
+    raw(root, "init", "-q", "--bare", "-b", "main", bare);
+    raw(root, "remote", "add", "origin", bare);
+  },
+  breakOrigin: (_git, root) => {
+    rmSync(raw(root, "remote", "get-url", "origin"), { recursive: true, force: true });
+  },
+});
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -61,21 +70,6 @@ describe("nodeGit against a local bare remote", () => {
     expect((await git.fetch(root, "origin", "+refs/heads/main:refs/remotes/origin/main")).ok).toBe(
       false,
     );
-  });
-
-  test("push sends a branch, ls-remote prints its sha, and a refused push is a typed failure", async () => {
-    const git = nodeGit();
-    const { root, remote } = seededRepo();
-    raw(root, "branch", "feature");
-    expect((await git.lsRemoteHead(root, "origin", "feature")).exitCode).toBe(2);
-    expect(await git.push(root, "origin", "feature")).toEqual({ ok: true });
-    const found = await git.lsRemoteHead(root, "origin", "feature");
-    expect(found.exitCode).toBe(0);
-    expect(found.stdout?.split(/\s+/)[0]).toBe(await git.resolveCommit(root, "feature"));
-    // A branch that does not exist locally, and a remote that is gone, are refusals, not throws.
-    expect((await git.push(root, "origin", "missing")).ok).toBe(false);
-    rmSync(remote, { recursive: true, force: true });
-    expect((await git.push(root, "origin", "feature")).ok).toBe(false);
   });
 
   test("origin/HEAD is read as a short symbolic ref", async () => {
