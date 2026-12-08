@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import { ProviderError } from "../../src/providers/errors.js";
+import type { Issue, IssueSource } from "../../src/providers/types.js";
+import { checkDependencies, MAX_CYCLE_FETCHES } from "../../src/watcher/dependencies.js";
 import { makeWatchRig, type WatchRig } from "./rig.js";
 
 async function issue(rig: WatchRig, body: string, title = "child") {
@@ -146,4 +148,36 @@ test("a legacy phrase without a Dependencies line records one dependency_hint pe
   expect(rig.store.providerEvents("p1", { issueRef: child, kind: "dependency_hint" })).toHaveLength(
     1,
   );
+});
+
+test("the cycle search fetches at most MAX_CYCLE_FETCHES issues and a wide graph simply waits", async () => {
+  const rig = await makeWatchRig();
+  const refs = Array.from({ length: 60 }, (_, i) => 100 + i);
+  const base = {
+    title: "t",
+    updatedAt: "2026-03-01T12:00:00.000Z",
+    createdAt: "2026-03-01T12:00:00.000Z",
+    markers: new Set(["trigger"]),
+    attributes: { labels: [] },
+    state: "open",
+    comments: [],
+  } as const;
+  let fetches = 0;
+  const source = {
+    getIssueStates: async (keys: readonly string[]) => new Map(keys.map((k) => [k, "open"])),
+    getIssue: async (key: string): Promise<Issue> => {
+      fetches += 1;
+      return { ...base, key, body: "Dependencies: none" } as unknown as Issue;
+    },
+  } as unknown as IssueSource;
+  const child = { ...base, key: "1", body: `Dependencies: ${refs.map((r) => `#${r}`).join(", ")}` };
+  const verdicts = await checkDependencies({
+    store: rig.store,
+    source,
+    logger: rig.deps.logger,
+    projectId: "p1",
+    issues: [child as unknown as Issue],
+  });
+  expect(fetches).toBeLessThanOrEqual(MAX_CYCLE_FETCHES);
+  expect(verdicts.get("1")?.kind).toBe("waiting");
 });

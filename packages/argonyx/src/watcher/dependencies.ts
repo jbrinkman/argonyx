@@ -10,6 +10,12 @@ import type { Issue, IssueSource, IssueState } from "../providers/types.js";
 import type { StructuredLogger } from "./types.js";
 
 const MAX_DEPTH = 20;
+/**
+ * The most issues one cycle search may fetch. With `gh` each fetch is an API call, and the search
+ * runs for every waiting issue on every recheck. Past the cap the answer is "no cycle found":
+ * the issue just waits, as it would anyway.
+ */
+export const MAX_CYCLE_FETCHES = 50;
 
 export type DependencyVerdict =
   | { kind: "admit" }
@@ -30,11 +36,14 @@ async function reachesOrigin(
 ): Promise<boolean> {
   const seen = new Set<string>([origin]);
   let frontier = start;
+  let fetches = 0;
   for (let depth = 0; depth < MAX_DEPTH && frontier.length > 0; depth++) {
     const next: string[] = [];
     for (const key of frontier) {
       if (seen.has(key)) continue;
       seen.add(key);
+      if (fetches >= MAX_CYCLE_FETCHES) return false;
+      fetches += 1;
       const dep = await source.getIssue(key);
       if (!dep) continue;
       const parsed = parseDependenciesLine(dep.body);
