@@ -42,8 +42,10 @@ export async function reconcileRuns(deps: WatcherDeps, project: ProjectRuntime):
     const trigger = issue.markers.has("trigger");
     if (state === "running") {
       if (!trigger) {
-        await recordAction(deps, projectId, run.issue_ref, "trigger", undefined, "cancel");
-        await manager.cancel(run.run_id, "trigger_removed");
+        const events = await project.issueSource.markerEvents(run.issue_ref, run.at);
+        const actor = latest(events, "trigger")?.actor;
+        await recordAction(deps, projectId, run.issue_ref, "trigger", actor, "cancel");
+        await manager.cancel(run.run_id, "trigger_removed", actor);
       }
       continue;
     }

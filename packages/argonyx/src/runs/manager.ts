@@ -112,6 +112,8 @@ interface ActiveRun {
   controller: AbortController;
   /** Set by `shutdown`: the engine's `cancelled` is recorded as `interrupted` instead. */
   shutdown: boolean;
+  /** Set by `cancel`: why and by whom, recorded on the run's `finished` event. */
+  cancellation?: { reason: string; actor?: string };
   finalized: boolean;
   /** Frees the scheduler slot; safe to call more than once. */
   releaseSlot(): void;
@@ -553,10 +555,20 @@ export class RunManager {
     const { store } = this;
     return {
       ...store,
-      appendRunEvent: (input) =>
-        active.shutdown && input.kind === "finished" && input.outcome === "cancelled"
-          ? store.appendRunEvent({ ...input, outcome: "interrupted", reason: "shutdown" })
-          : store.appendRunEvent(input),
+      appendRunEvent: (input) => {
+        if (input.kind !== "finished" || input.outcome !== "cancelled") {
+          return store.appendRunEvent(input);
+        }
+        if (active.shutdown) {
+          return store.appendRunEvent({ ...input, outcome: "interrupted", reason: "shutdown" });
+        }
+        const { cancellation } = active;
+        return store.appendRunEvent({
+          ...input,
+          ...(cancellation ? { reason: cancellation.reason } : {}),
+          ...(cancellation?.actor !== undefined ? { actor: cancellation.actor } : {}),
+        });
+      },
     };
   }
 
@@ -686,7 +698,14 @@ export class RunManager {
   private async concludeCancelled(active: ActiveRun): Promise<void> {
     const state = this.store.getRunState(active.runId);
     if (state === "running" || state === "paused") {
-      this.store.appendRunEvent({ runId: active.runId, kind: "finished", outcome: "cancelled" });
+      const { cancellation } = active;
+      this.store.appendRunEvent({
+        runId: active.runId,
+        kind: "finished",
+        outcome: "cancelled",
+        ...(cancellation ? { reason: cancellation.reason } : {}),
+        ...(cancellation?.actor !== undefined ? { actor: cancellation.actor } : {}),
+      });
     }
     active.releaseSlot();
     const epoch = this.phase(active.runId);
@@ -976,12 +995,14 @@ export class RunManager {
 
   // ---- cancel, shutdown, sweep ---------------------------------------------------------------
 
-  async cancel(runId: string, rawReason: string): Promise<void> {
+  /** `actor` is who asked for the cancellation, when the provider can say. */
+  async cancel(runId: string, rawReason: string, actor?: string): Promise<void> {
     // The reason is operator text: redact it once, before it is logged, thrown or stored.
     const reason = redact(rawReason);
     const active = this.active.get(runId);
     if (active) {
       this.deps.logger.info({ run_id: runId }, `cancelling run ${runId}: ${reason}`);
+      active.cancellation = { reason, ...(actor !== undefined ? { actor } : {}) };
       active.controller.abort(new Error(reason));
       await active.done;
       return;
@@ -989,7 +1010,13 @@ export class RunManager {
     const run = this.store.getRun(runId);
     const project = run ? this.projects.get(run.project_id) : undefined;
     if (!run || this.store.getRunState(runId) !== "paused") return;
-    this.store.appendRunEvent({ runId, kind: "finished", outcome: "cancelled", reason });
+    this.store.appendRunEvent({
+      runId,
+      kind: "finished",
+      outcome: "cancelled",
+      reason,
+      ...(actor !== undefined ? { actor } : {}),
+    });
     if (!project) return;
     const stub = this.stubActive(project, run);
     const epoch = this.phase(runId);

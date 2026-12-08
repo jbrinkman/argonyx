@@ -98,3 +98,32 @@ test("a resume that finds no capacity changes nothing and is retried on the next
   expect(rig.lines.warn.some((l) => l.includes("LIMIT HIT"))).toBe(true);
   await rig.manager.shutdown(1000);
 });
+
+test("cancelling a running run records who removed the trigger and why", async () => {
+  const rig = await makeWatchRig({ script: { worker: [{ hang: true }] } });
+  await rig.manager.start(rig.project, await rig.admission());
+  const runId = rig.store.lastRunForIssue("p1", rig.key)?.run_id as string;
+  await rig.fx.human.removeMarker(rig.key, "trigger");
+  rig.override.markerEvents = async () => [
+    { marker: "trigger", change: "removed", at: "2026-03-01T12:00:00.000Z", actor: "alice" },
+  ];
+  await rig.poll();
+  const finished = rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
+  expect(finished?.outcome).toBe("cancelled");
+  expect(finished?.reason).toBe("trigger_removed");
+  expect(finished?.actor).toBe("alice");
+  const action = rig.store.providerEvents("p1", { issueRef: rig.key, kind: "marker_changed" });
+  expect(action.map((a) => a.actor)).toEqual(["alice"]);
+});
+
+test("an approval records the actor who removed needs-human on the approved event", async () => {
+  const { rig, runId } = await paused();
+  await rig.fx.advanceTime();
+  await rig.fx.human.removeMarker(rig.key, "needs-human");
+  rig.override.markerEvents = async () => [
+    { marker: "needs-human", change: "removed", at: "2026-03-01T12:00:00.000Z", actor: "bob" },
+  ];
+  await rig.poll();
+  const approved = rig.store.exportRun(runId)?.events.filter((e) => e.kind === "approved");
+  expect(approved?.at(-1)?.actor).toBe("bob");
+});
