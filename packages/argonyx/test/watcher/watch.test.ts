@@ -148,3 +148,33 @@ test("an unexpected exception is logged without any secret its message carried",
   expect(line).toBeDefined();
   expect(line).not.toContain(fake);
 });
+
+test("runOnce stops waiting for runs and shuts the manager down when the signal aborts", async () => {
+  const rig = await makeWatchRig();
+  const shutdown = vi.spyOn(rig.manager, "shutdown");
+  // A run that never finishes by itself: the wait is entered, then the signal aborts.
+  let waiting: () => void = () => {};
+  const entered = new Promise<void>((resolve) => {
+    waiting = resolve;
+  });
+  vi.spyOn(rig.manager, "whenIdle").mockImplementation(() => {
+    waiting();
+    return new Promise<void>(() => {});
+  });
+  const controller = new AbortController();
+  const done = rig.watcher.runOnce(controller.signal);
+  await entered;
+  controller.abort();
+  await done;
+  expect(shutdown).toHaveBeenCalled();
+});
+
+test("runOnce admits nothing once the signal has aborted", async () => {
+  const rig = await makeWatchRig();
+  const shutdown = vi.spyOn(rig.manager, "shutdown");
+  const controller = new AbortController();
+  controller.abort();
+  await rig.watcher.runOnce(controller.signal);
+  expect(rig.calls.get("listAdmittable") ?? 0).toBe(0);
+  expect(shutdown).toHaveBeenCalled();
+});

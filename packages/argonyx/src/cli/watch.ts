@@ -116,7 +116,7 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
     );
     await watcher.sweep();
     if (options.once) {
-      await watcher.runOnce();
+      await watcher.runOnce(controller.signal);
       return;
     }
     let signals = 0;

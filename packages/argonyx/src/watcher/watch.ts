@@ -106,10 +106,17 @@ export class Watcher {
     return polled;
   }
 
-  /** `--once`: poll every project once, ignoring the schedule, and wait for the runs it started. */
-  async runOnce(): Promise<void> {
-    for (const project of this.projects) await this.pollSafely(project);
-    await this.deps.manager.whenIdle();
+  /**
+   * `--once`: poll every project once, ignoring the schedule, and wait for the runs it started.
+   * An aborted `signal` (a lost watch lock) stops further admissions and ends the wait, so the
+   * manager shuts down instead of letting runs continue without the lock.
+   */
+  async runOnce(signal?: AbortSignal): Promise<void> {
+    for (const project of this.projects) {
+      if (signal?.aborted) break;
+      await this.pollSafely(project);
+    }
+    await Promise.race([this.deps.manager.whenIdle(), aborted(signal)]);
     await this.deps.manager.shutdown(this.options.shutdownGraceMs ?? SHUTDOWN_GRACE_MS);
   }
 
@@ -122,4 +129,13 @@ export class Watcher {
     }
     await this.deps.manager.shutdown(this.options.shutdownGraceMs ?? SHUTDOWN_GRACE_MS);
   }
+}
+
+/** Resolves when `signal` aborts; never resolves without one. Its listener is left to the signal. */
+function aborted(signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) return new Promise<void>(() => {});
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve) =>
+    signal.addEventListener("abort", () => resolve(), { once: true }),
+  );
 }
