@@ -82,16 +82,13 @@ on_failure:
     - post_comment:
         kind: failure
 steps:
-  # Groups are a new step kind (SN-14, RS-30). A group has a name, an optional `if`, and steps; it runs
-  # once and its inner results stay visible to later steps, like a loop body without iteration.
   - group: intake   # GAP SN-14
+    description: Check the issue against the standard, and standardize it when it does not conform.
     steps:
       - id: check-issue
         check: issue_standard
-      # Adapted from spec 16 issue-to-pr (RS-12: no way to include it by reference). Spec 16 asks its
-      # questions through punch-outs. Here a blocked result ends the run with a reason, the engine posts
-      # what is missing, and the person re-triggers after answering, which starts a new run (RS-29).
       - group: standardize-issue
+        description: Rewrite a non-standard issue, or stop and ask for what is missing.
         if: ${{ steps.check-issue.result.status == 'nonconforming' }}
         steps:
           - id: standardize
@@ -103,6 +100,7 @@ steps:
                 - schema
                 - issue_body
           - group: intake-blocked
+            description: Post the missing-information questions and end the run.
             if: ${{ steps.standardize.result.status == 'blocked' }}
             steps:
               - id: ask-for-details
@@ -117,8 +115,8 @@ steps:
             actions:
               - update_issue:
                   from: standardize
-  # Phase 1: the spec and plan. The plan step is the engine's guarantee of a completed spec.
   - group: planning
+    description: Produce the spec and task plan, and get a human decision on high-risk plans.
     steps:
       - id: plan
         plan:
@@ -129,6 +127,7 @@ steps:
           max_rounds: 3
           on_exhausted: plan-failed
       - group: plan-blocked
+        description: Post the architect's questions and end the run.
         if: ${{ steps.plan.result.status == 'blocked' }}
         steps:
           - id: ask-questions
@@ -145,8 +144,8 @@ steps:
       - id: approve-plan
         if: ${{ steps.plan.result.risk == 'high' }}
         punch_out: plan-approval
-  # Phase 2: execute the plan's tasks.
   - group: build
+    description: Execute the plan's tasks in dependency order.
     steps:
       - id: execute
         execute_plan: plan
@@ -175,8 +174,8 @@ steps:
             guards:
               post:
                 - schema
-  # Phase 3: whole-change checks. The worktree carries state between iterations.
   - group: verify
+    description: Check the whole change adversarially and against the project's gates, then run a last adversarial pass.
     steps:
       - loop: qa
         max_iterations: 3
@@ -222,7 +221,6 @@ steps:
                 - scope
                 - no_binaries
                 - gates.after_each_task
-      # The loop ends on validate. One last adversarial pass covers changes made by fix steps.
       - id: final-challenge
         agent: change-critic
         inputs:
@@ -233,8 +231,8 @@ steps:
       - id: pre-delivery-signoff
         if: ${{ steps.final-challenge.result.status == 'fail' }}
         punch_out: pre-delivery-signoff
-  # Phase 4: deliver.
   - group: delivery
+    description: Push the branch, open the pull request, create follow-up issues, and mark the issue done.
     steps:
       - id: deliver
         actions:
@@ -250,7 +248,7 @@ steps:
               marker: done
 ```
 
-Phases are groups: `intake`, `planning`, `build`, `verify`, `delivery`. Two things follow. The nested `if` on `standardize-issue`, `intake-blocked` and `plan-blocked` replaces the same condition copied onto each step they hold (the earlier draft carried seven such conditions). And each phase is a name in the step path, so a failure reads as `verify/qa/2/validate`, and cost and time can be rolled up per phase for Stage 4 (S4.5).
+Phases are groups: `intake`, `planning`, `build`, `verify`, `delivery`. Each carries a `description`, so the YAML needs no phase comments. The intake steps are adapted from spec 16, which asks its questions through punch-outs; here a blocked result ends the run with a reason, the engine posts what is missing, and the person re-triggers (RS-12, RS-29). Two more things follow. The nested `if` on `standardize-issue`, `intake-blocked` and `plan-blocked` replaces the same condition copied onto each step they hold (the earlier draft carried seven such conditions). And each phase is a name in the step path, so a failure reads as `verify/qa/2/validate`, and cost and time can be rolled up per phase for Stage 4 (S4.5).
 
 ## Handoffs and branching
 

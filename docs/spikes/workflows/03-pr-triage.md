@@ -107,8 +107,8 @@ steps:
     guards:
       post:
         - schema
-  # Each mode is a group (SN-14, RS-30): one condition, a block of steps.
   - group: skip-mode   # GAP SN-14
+    description: Nothing to do for this PR; say why.
     if: ${{ steps.classify.result.mode == 'skip' }}
     steps:
       - id: skip-note
@@ -116,6 +116,7 @@ steps:
           - post_comment:
               kind: text   # GAP RS-5: the skip reason is agent output; `text` is a workflow literal
   - group: review-mode
+    description: Review a new PR with independent reviewers, audit the review, and publish it after the required human decisions.
     if: ${{ steps.classify.result.mode == 'review' }}
     steps:
       - id: approve-untrusted-run
@@ -168,6 +169,7 @@ steps:
           - post_review:   # GAP RS-15 and RS-5: no action posts a review; it must also carry the reviewed commit (RS-24)
               from: synthesize
   - group: fix-mode
+    description: Turn review comments into a verified fix and push it after a human confirms.
     if: ${{ steps.classify.result.mode == 'fix' }}
     steps:
       - id: normalize
@@ -177,6 +179,7 @@ steps:
             - schema
             - issue_body
       - group: needs-clarification
+        description: Post the questions and end the run.
         if: ${{ steps.normalize.result.status == 'blocked' }}
         steps:
           - id: ask-clarification
@@ -187,6 +190,7 @@ steps:
             fail:   # GAP RS-29, SN-13
               reason: needs_input
       - group: contested
+        description: Report review comments that contradict each other or the project's rules, and end the run.
         if: ${{ steps.normalize.result.contested == true }}
         steps:
           - id: report-contested
@@ -210,6 +214,7 @@ steps:
           max_rounds: 3
           on_exhausted: fix-failed
       - group: plan-blocked
+        description: Post the architect's questions and end the run.
         if: ${{ steps.plan.result.status == 'blocked' }}
         steps:
           - id: ask-plan-questions
