@@ -81,3 +81,46 @@ test("[e2e-and-docs] a failing delivery action fails the run and the on_failure 
     expect.arrayContaining(["marker:set:failed", "comment:failure"]),
   );
 });
+
+test("[cancellation] a cancel during a delivery action stops the later actions and ends the run cancelled", async () => {
+  const rig = await actionRig();
+  seedPlan(rig, { commitType: "feat" });
+  // The person cancels while the first action is still running.
+  const registry = {
+    resolve(name: string) {
+      const found = rig.registry.resolve(name);
+      if (!found || name !== "post_comment") return found;
+      return {
+        ...found,
+        async run(...args: Parameters<typeof found.run>) {
+          const out = await found.run(...args);
+          rig.controller.abort();
+          return out;
+        },
+      };
+    },
+  };
+  const out = await executeRun(
+    { ...rig.deps, actions: registry },
+    {
+      ...rig.ctx,
+      workflow: workflow(
+        `name: t
+steps:
+  - id: deliver
+    actions:
+      - post_comment: { kind: text, text: hello }
+      - commit_and_push: {}
+      - open_pull_request: { from: plan }
+      - set_marker: { marker: done }
+`,
+        "deliver",
+      ),
+    },
+  );
+  expect(out).toEqual({ state: "cancelled" });
+  expect(await rig.comments()).toHaveLength(1);
+  expect(rig.git.calls.filter((c) => c.method === "push")).toHaveLength(0);
+  expect(rig.host.opened).toHaveLength(0);
+  expect(await rig.markers()).not.toContain("done");
+});

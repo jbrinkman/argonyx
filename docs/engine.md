@@ -131,7 +131,9 @@ budget. `LIMIT_KEYS` is exhaustive, and a table-driven test fails if a key lacks
 ## Cancellation
 
 The `AbortSignal` is checked before each step and passed to the runner. On abort the step in
-progress is finished with outcome `cancelled` and the run finishes `cancelled`.
+progress is finished with outcome `cancelled` and the run finishes `cancelled`. An `actions` step
+also checks it before each action, so a cancel stops the later writes; the effects already made
+keep their intents and results.
 
 ## Failure
 

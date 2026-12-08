@@ -128,6 +128,12 @@ async function runStep(
     case "actions": {
       const outcomes: Array<{ name: string; ok: boolean; detail?: unknown }> = [];
       for (const [index, ref] of step.actions.entries()) {
+        // A cancel stops delivery before the next write; effects already made stay on record.
+        if (ctx.signal.aborted) {
+          const hash = storeResult(r, step.id, { actions: outcomes }, undefined);
+          finishStep(r, stepId, "cancelled", { resultHash: hash });
+          return stop({ state: "cancelled" });
+        }
         const action = deps.actions.resolve(ref.name);
         if (!action) return fail(`unknown_action:${ref.name}`);
         const out = await action.run(ctx, deps, ref.args ?? {}, { stepId: step.id, index });
