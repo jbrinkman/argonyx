@@ -82,6 +82,8 @@ export interface RigOptions {
   /** A git config repo path; when `dirty`, an uncommitted file is left in it. */
   configRepo?: "clean" | "dirty";
   actions?: Record<string, EngineAction["run"]>;
+  /** The manager's `reportCapacity` option (the watcher turns it off). */
+  reportCapacity?: boolean;
 }
 
 export async function makeRig(options: RigOptions = {}) {
@@ -218,6 +220,7 @@ export async function makeRig(options: RigOptions = {}) {
     actions,
     ...(options.modelRuntime === "default" ? {} : { modelRuntime: options.modelRuntime ?? null }),
     newId: () => `id-${++n}`,
+    ...(options.reportCapacity === undefined ? {} : { reportCapacity: options.reportCapacity }),
   });
   const settled: Array<{ runId: string; outcome: string }> = [];
   manager.onSettled((runId, outcome) => void settled.push({ runId, outcome }));

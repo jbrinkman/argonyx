@@ -70,6 +70,15 @@ export function runsRepo(ctx: Ctx) {
     return latest.kind === "paused" ? "paused" : "running";
   }
 
+  /** When the run's latest state event (started, resumed, paused, finished) was recorded. */
+  function runStateAt(runId: string): string | undefined {
+    return db.get<{ at: string }>(
+      `SELECT at FROM run_events WHERE run_id = :runId AND kind IN ${STATE_KINDS}
+       ORDER BY rowid DESC LIMIT 1`,
+      { runId },
+    )?.at;
+  }
+
   function countRunEvents(runId: string, kinds: readonly RunEventKind[]): number {
     if (kinds.length === 0) return 0;
     const params: Record<string, string> = { runId };
@@ -110,6 +119,7 @@ export function runsRepo(ctx: Ctx) {
   return {
     getRun,
     getRunState,
+    runStateAt,
     countRunEvents,
     lastRunForIssue,
 

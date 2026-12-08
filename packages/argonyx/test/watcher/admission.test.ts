@@ -1,0 +1,66 @@
+import { expect, test } from "vitest";
+import { makeWatchRig } from "./rig.js";
+
+test("candidates are admitted oldest trigger first, after a fresh getIssue each", async () => {
+  const rig = await makeWatchRig({ perProjectCap: 1, script: { worker: [{ hang: true }] } });
+  // The rig's own issue is the oldest trigger; a newer one is created after it.
+  await rig.fx.advanceTime();
+  const newer = await rig.fx.human.createIssue({ title: "newer", body: "x", markers: ["trigger"] });
+  await rig.pollNow();
+  expect(rig.store.lastRunForIssue("p1", rig.key)).toBeDefined();
+  expect(rig.store.lastRunForIssue("p1", newer)).toBeUndefined();
+  expect(rig.calls.get("getIssue")).toBeGreaterThanOrEqual(2);
+  await rig.manager.shutdown(1000);
+});
+
+test("no_capacity stops admission for the project without error, logs one WARN and records one limit event, and no tracker comment is written", async () => {
+  const rig = await makeWatchRig({ perProjectCap: 1, script: { worker: [{ hang: true }] } });
+  await rig.fx.advanceTime();
+  const waiting = await rig.fx.human.createIssue({
+    title: "waits",
+    body: "x",
+    markers: ["trigger"],
+  });
+  rig.manager.onSettled(() => {});
+  await rig.pollNow();
+  rig.clock.advanceMinutes(1);
+  await rig.pollNow();
+  rig.clock.advanceMinutes(1);
+  await rig.pollNow();
+  const warns = rig.lines.warn.filter((l) => l.includes("LIMIT HIT"));
+  expect(warns).toHaveLength(1);
+  expect(warns[0]).toContain("concurrency.per_project");
+  expect(warns[0]).toContain(`#${waiting}`);
+  expect(warns[0]).toContain("1");
+  expect(
+    rig.store.recentLimitEvents("p1").filter((e) => e.limit_key === "concurrency_per_project"),
+  ).toHaveLength(1);
+  expect(await rig.comments(waiting)).toEqual([]);
+  expect(await rig.markers(waiting)).toEqual(["trigger"]);
+  await rig.manager.shutdown(1000);
+});
+
+test("capacity freeing logs one INFO line and the waiting issue starts", async () => {
+  const rig = await makeWatchRig({
+    perProjectCap: 1,
+    script: { worker: [{ ok: { status: "pass" } }] },
+  });
+  // Hold the slot with a run started directly, then release it.
+  const slot = rig.scheduler.tryAcquire("p1");
+  expect(slot.ok).toBe(true);
+  await rig.poll();
+  expect(rig.settled).toHaveLength(0);
+  rig.scheduler.release("p1");
+  rig.clock.advanceMinutes(1);
+  await rig.poll();
+  expect(rig.settled).toHaveLength(1);
+  expect(rig.lines.info.filter((l) => l.includes("capacity is available again"))).toHaveLength(1);
+});
+
+test("active_run_exists is ignored", async () => {
+  const rig = await makeWatchRig({ script: { worker: [{ hang: true }] } });
+  await rig.manager.start(rig.project, await rig.admission());
+  await rig.pollNow();
+  expect(rig.lines.warn).toEqual([]);
+  await rig.manager.shutdown(1000);
+});

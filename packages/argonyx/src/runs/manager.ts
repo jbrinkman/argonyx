@@ -50,6 +50,21 @@ export interface ManagerDeps {
   profile?: { flag?: string; env?: string };
   now?: () => Date;
   newId?: () => string;
+  /**
+   * Whether the manager itself logs and records a limit event each time a cap refuses a run.
+   * Default true. The watcher sets false: it reports a cap wait once per transition (spec 14).
+   */
+  reportCapacity?: boolean;
+}
+
+/** The cap that refused a start or resume, as structured data. */
+export interface CapacityLimit {
+  cap: "global" | "project";
+  /** Runs counted against the cap. */
+  running: number;
+  value: number;
+  /** The setting that sets the cap. */
+  setting: string;
 }
 
 export type StartResult =
@@ -63,6 +78,8 @@ export type StartResult =
         | "worktree_failed"
         | "provider_unavailable";
       detail?: string;
+      /** Present when `reason` is `no_capacity`. */
+      limit?: CapacityLimit;
     };
 
 export type ResumeResult =
@@ -77,6 +94,8 @@ export type ResumeResult =
         | "definitions_invalid"
         | "provider_unavailable";
       detail?: string;
+      /** Present when `reason` is `no_capacity`. */
+      limit?: CapacityLimit;
     };
 
 export interface Resolution {
@@ -100,6 +119,15 @@ interface ActiveRun {
   finish(outcome: SettledOutcome): void;
   /** Drops the tracking of a run that never started: frees the slot and `done`, tells no listener. */
   abandon(): void;
+}
+
+function capacityLimit(slot: {
+  cap: "global" | "project";
+  running: number;
+  value: number;
+  setting: string;
+}): CapacityLimit {
+  return { cap: slot.cap, running: slot.running, value: slot.value, setting: slot.setting };
 }
 
 const emptyActions: ActionRegistry = { resolve: () => undefined };
@@ -139,7 +167,7 @@ export class RunManager {
     const slot = this.deps.scheduler.tryAcquire(projectId);
     if (!slot.ok) {
       const detail = this.noCapacity(project, admission.issue.key, slot);
-      return { ok: false, reason: "no_capacity", detail };
+      return { ok: false, reason: "no_capacity", detail, limit: capacityLimit(slot) };
     }
     let held = true;
     const release = () => {
@@ -166,6 +194,7 @@ export class RunManager {
     const which = slot.cap === "global" ? "global" : "per-project";
     const detail = `${which} concurrency cap reached: ${slot.running} of ${slot.value} runs active (set by ${slot.setting}); issue ${issueKey} waits for the next poll`;
     const projectId = project.record.project_id;
+    if (this.deps.reportCapacity === false) return detail;
     this.deps.logger.warn({ project_id: projectId, issue: issueKey }, detail);
     this.store.recordLimitEvent({
       projectId,
@@ -813,6 +842,7 @@ export class RunManager {
         ok: false,
         reason: "no_capacity",
         detail: this.noCapacity(project, run.issue_ref, slot),
+        limit: capacityLimit(slot),
       };
     }
     let held = true;
