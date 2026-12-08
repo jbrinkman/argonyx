@@ -379,9 +379,16 @@ export class FakeGit implements Git {
     return false;
   }
 
-  /** The non-ignored files on disk under the worktree, by relative posix path. */
+  /**
+   * The files on disk under the worktree, by relative posix path. Ignore rules hide only untracked
+   * files: a path the index tracks (or marked intent-to-add) stays visible, as in git.
+   */
   private disk(repo: FakeRepo, wt: Worktree): Tree {
     const out: Tree = new Map();
+    const index = this.indexTree(repo, wt);
+    const tracked = (rel: string): boolean => index.has(rel) || wt.intent.has(rel);
+    const trackedUnder = (rel: string): boolean =>
+      [...index.keys(), ...wt.intent].some((p) => p.startsWith(`${rel}/`));
     const walk = (dir: string): void => {
       if (!existsSync(dir)) return;
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -389,8 +396,8 @@ export class FakeGit implements Git {
         const full = join(dir, entry.name);
         const rel = posix(relative(wt.path, full));
         if (entry.isDirectory()) {
-          if (!this.isIgnored(repo, wt, `${rel}/`)) walk(full);
-        } else if (entry.isFile() && !this.isIgnored(repo, wt, rel))
+          if (!this.isIgnored(repo, wt, `${rel}/`) || trackedUnder(rel)) walk(full);
+        } else if (entry.isFile() && (tracked(rel) || !this.isIgnored(repo, wt, rel)))
           out.set(rel, readFileSync(full));
       }
     };

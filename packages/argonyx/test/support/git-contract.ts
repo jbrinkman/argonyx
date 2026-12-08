@@ -119,6 +119,16 @@ export function gitContract(name: string, makeGit: () => Git): void {
       expect(await git.statusPaths(root)).toEqual(["a.txt"]);
     });
 
+    test("a tracked file stays tracked after a matching ignore rule is added", async () => {
+      const { git, root } = await repo();
+      put(root, ".gitignore", "ignored/\na.txt\n");
+      expect(await git.statusPaths(root)).toEqual([".gitignore"]);
+      expect((await git.addAll(root)).ok).toBe(true);
+      expect(await commit(git, root, "chore: ignore a.txt")).toEqual({ ok: true });
+      const head = (await git.resolveCommit(root, "HEAD")) as string;
+      expect(await git.lsTree(root, head)).toContain("a.txt");
+    });
+
     test("hashFiles gives the same hash for the same content", async () => {
       const { git, root } = await repo();
       put(root, "x.txt", "same\n");
