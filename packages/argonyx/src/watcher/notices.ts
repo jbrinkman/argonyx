@@ -85,7 +85,17 @@ export async function admissionNotice(input: NoticeInput): Promise<void> {
       },
     },
   );
+  // Suppress the issue only for the revision that was validated. If a human changed the body or
+  // the markers (beyond the one this notice set) since, that revision was never checked, so no
+  // timestamp is stored and the next poll evaluates it. The notice's own writes move `updatedAt`
+  // and are expected.
   const after = await source.getIssue(issue.key);
+  const expected = new Set([...issue.markers, marker]);
+  const validated =
+    after !== null &&
+    after.body === issue.body &&
+    after.markers.size === expected.size &&
+    [...after.markers].every((m) => expected.has(m));
   store.recordProviderEvent({
     projectId: input.projectId,
     issueRef: issue.key,
@@ -94,7 +104,7 @@ export async function admissionNotice(input: NoticeInput): Promise<void> {
       reason,
       notice_key: noticeKey,
       message: detail,
-      updated_at: after?.updatedAt ?? issue.updatedAt,
+      updated_at: validated ? after.updatedAt : null,
     },
   });
   input.logger.warn(

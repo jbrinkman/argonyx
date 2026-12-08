@@ -86,3 +86,31 @@ test("a crash after the comment was posted but before the intent was marked done
   expect((await rig.comments(key))[0]).toContain(marker);
   expect(intents(rig, key)).toContainEqual({ kind: "post_comment", state: "done" });
 });
+
+test("an issue fixed while its notice was being written is checked again, not suppressed", async () => {
+  const rig = await makeWatchRig();
+  const key = await badIssue(rig);
+  // Between the validation and the notice's final read, a human fixes the body.
+  const realSet = rig.fx.source.setMarker.bind(rig.fx.source);
+  rig.override.setMarker = async (k: string, m: never) => {
+    await realSet(k, m);
+    await rig.fx.source.updateBody(k, "Dependencies: none");
+  };
+  await rig.poll();
+  delete rig.override.setMarker;
+  expect(rig.settled).toHaveLength(0);
+  // The next poll evaluates the corrected revision instead of skipping it.
+  rig.clock.advanceMinutes(1);
+  await rig.poll();
+  expect(rig.settled.map((s) => s.outcome)).toEqual(["success"]);
+});
+
+test("a notice with no change in between still suppresses the issue until it changes", async () => {
+  const rig = await makeWatchRig();
+  const key = await badIssue(rig);
+  await rig.poll();
+  await rig.poll();
+  expect(rig.store.providerEvents("p1", { issueRef: key, kind: "admission_failed" })).toHaveLength(
+    1,
+  );
+});
