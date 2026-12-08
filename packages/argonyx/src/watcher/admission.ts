@@ -1,4 +1,5 @@
 import type { Issue, IssueSummary } from "../providers/types.js";
+import type { CapacityLimit } from "../runs/manager.js";
 import type { ProjectRuntime } from "../runs/types.js";
 import { checkDependencies } from "./dependencies.js";
 import { checkEligibility } from "./eligibility.js";
@@ -81,7 +82,9 @@ export async function admitCandidates(
     issues: fresh.map((f) => f.issue),
   });
 
-  for (const [index, { issue, previousRunId }] of fresh.entries()) {
+  let limit: CapacityLimit | undefined;
+  const waitingForCapacity: string[] = [];
+  for (const { issue, previousRunId } of fresh) {
     const verdict = verdicts.get(issue.key) ?? { kind: "admit" as const };
     if (verdict.kind === "bad") {
       store.clearWaitingIssue(projectId, issue.key);
@@ -135,6 +138,11 @@ export async function admitCandidates(
       continue;
     }
 
+    if (limit) {
+      // A cap already refused an earlier issue this poll; this one waits for capacity too.
+      waitingForCapacity.push(issue.key);
+      continue;
+    }
     const result = await manager.start(project, {
       issue,
       workflowName: route.workflow,
@@ -149,9 +157,11 @@ export async function admitCandidates(
     }
     if (result.reason === "active_run_exists") continue;
     if (result.reason === "no_capacity" && result.limit) {
-      const waiting = fresh.slice(index).map((f) => f.issue.key);
-      deps.capacity.refused(projectId, result.limit, waiting);
-      return; // the rest wait for a later poll
+      // The rest of the issues still get their dependency and routing handling; only the
+      // start is skipped. The cap is reported once, after the loop, with who is waiting.
+      limit = result.limit;
+      waitingForCapacity.push(issue.key);
+      continue;
     }
     logger.warn(
       { project_id: projectId, issue: issue.key },
@@ -164,6 +174,7 @@ export async function admitCandidates(
       detail: { reason: result.reason, message: result.detail ?? "" },
     });
   }
+  if (limit) deps.capacity.refused(projectId, limit, waitingForCapacity);
 }
 
 /** One `blocked` event and one INFO line per change of the open-dependency set. */

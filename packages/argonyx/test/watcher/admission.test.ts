@@ -79,3 +79,34 @@ test("an issue that lost its trigger between the poll list and the fresh read is
   expect(rig.settled).toHaveLength(0);
   expect(rig.store.lastRunForIssue("p1", rig.key)).toBeUndefined();
 });
+
+test("a cap refusal lists only the issues waiting for capacity, and later issues still get their dependency handling", async () => {
+  const rig = await makeWatchRig({ perProjectCap: 1, script: { worker: [{ hang: true }] } });
+  const dep = await rig.fx.human.createIssue({ title: "dep", body: "x" });
+  // Oldest first: the rig's own issue takes the only slot, then one that must wait for it, then
+  // one held by an open dependency and one with a bad Dependencies line.
+  await rig.fx.advanceTime();
+  const waiting = await rig.fx.human.createIssue({ title: "w", body: "x", markers: ["trigger"] });
+  await rig.fx.advanceTime();
+  const blocked = await rig.fx.human.createIssue({
+    title: "b",
+    body: `Dependencies: #${dep}`,
+    markers: ["trigger"],
+  });
+  await rig.fx.advanceTime();
+  const bad = await rig.fx.human.createIssue({
+    title: "x",
+    body: "Dependencies: 12",
+    markers: ["trigger"],
+  });
+  await rig.pollNow();
+  const warns = rig.lines.warn.filter((l) => l.includes("LIMIT HIT"));
+  expect(warns).toHaveLength(1);
+  expect(warns[0]).toContain(`#${waiting}`);
+  expect(warns[0]).not.toContain(`#${blocked}`);
+  expect(warns[0]).not.toContain(`#${bad}`);
+  // The issues after the refusal were still handled in the same poll.
+  expect(rig.store.providerEvents("p1", { issueRef: blocked, kind: "blocked" })).toHaveLength(1);
+  expect(await rig.markers(bad)).toContain("failed");
+  await rig.manager.shutdown(1000);
+});
