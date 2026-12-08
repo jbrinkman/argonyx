@@ -76,7 +76,10 @@ export function createIssuesAction(env: ActionEnv): EngineAction {
           effect: `the plan has ${followUps.length} follow-ups; none was created and the run fails`,
           adjust: [],
         });
-        return failure("follow_up_limit_exceeded", { count: followUps.length, notice });
+        return {
+          ...failure("follow_up_limit_exceeded", { count: followUps.length, notice }),
+          notices: [notice],
+        };
       }
 
       const real = new Map<string, string>();

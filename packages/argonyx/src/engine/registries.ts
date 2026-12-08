@@ -20,6 +20,8 @@ export interface ActionOutcome {
   detail?: unknown;
   /** The standardized issue body replaces the original for every later step. */
   inputPatch?: { body?: string };
+  /** Limit notices the action emitted; a failing action's reach the run's failure comment. */
+  notices?: string[];
 }
 
 export interface FailureInfo {

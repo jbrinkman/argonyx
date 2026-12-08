@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { executeRun } from "../../src/engine/interpreter.js";
 import { GOOD_ISSUE, REPLACE } from "../issues/fixtures.js";
+import { workflow } from "../support/engine/harness.js";
 import { actionRig, PLAN, seedPlan } from "./rig.js";
 
 const bodyOf = (title: string, deps = "none") =>
@@ -114,6 +116,34 @@ describe("create_issues (R5)", () => {
     expect(rig.store.exportRun(rig.runId)?.limit_events.map((e) => e.limit_key)).toContain(
       "follow_up_limit",
     );
+  });
+
+  test("the follow_up_limit notice reaches the failure comment posted by on_failure", async () => {
+    const rig = await actionRig({ followUpLimit: 1 });
+    seedPlan(rig, {
+      plan: withFollowUps([followUp("one", "First one"), followUp("two", "Second one")]),
+    });
+    const out = await executeRun(
+      { ...rig.deps, actions: rig.registry },
+      {
+        ...rig.ctx,
+        workflow: workflow(
+          `name: t
+steps:
+  - id: deliver
+    actions:
+      - create_issues: { from: plan }
+on_failure:
+  actions:
+    - post_comment: { kind: failure }
+`,
+          "deliver",
+        ),
+      },
+    );
+    expect(out).toMatchObject({ state: "failed", reason: "action_failed:create_issues" });
+    const [body = ""] = await rig.comments();
+    expect(body).toContain("LIMIT HIT: follow-up tasks (follow_up_limit)");
   });
 
   test("the follow_ups comment lists the created issue keys and titles", async () => {

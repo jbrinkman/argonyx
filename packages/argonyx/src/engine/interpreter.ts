@@ -148,6 +148,7 @@ async function runStep(
             },
           });
         }
+        if (out.notices) r.notices.push(...out.notices);
         if (!out.ok) {
           const hash = storeResult(r, step.id, { actions: outcomes }, undefined);
           finishStep(r, stepId, "failed", {
