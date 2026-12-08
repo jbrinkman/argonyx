@@ -64,8 +64,8 @@ const indexEnv = (indexFile: string | undefined): { env?: Record<string, string>
 
 /**
  * The real `Git`: one command per method, argument arrays, typed results. It holds no logic and
- * is not covered by unit tests; `test-integration/git.test.ts` runs it against a temporary
- * repository on the scheduled integration run.
+ * is not covered by unit tests; `test-integration/node-git.test.ts` runs the shared Git contract
+ * against it on a temporary repository (nightly, on demand, and on pull requests that touch it).
  */
 export function nodeGit(): Git {
   return {
