@@ -145,6 +145,16 @@ describe("open_pull_request (R4)", () => {
     expect(rig.host.opened[0]?.body).not.toContain("hunter2hunter2");
   });
 
+  test("a secret in the issue title never reaches the PR title", async () => {
+    const rig = await actionRig();
+    seedPlan(rig);
+    const action = rig.registry.resolve("open_pull_request");
+    if (!action) throw new Error("no open_pull_request action");
+    const ctx = { ...rig.ctx, input: { ...rig.ctx.input, title: "Fix password=hunter2hunter2" } };
+    await action.run(ctx, rig.deps, { from: "plan" });
+    expect(rig.host.opened[0]?.title).not.toContain("hunter2hunter2");
+  });
+
   test("a run with no accepted plan is an action failure", async () => {
     const rig = await actionRig();
     expect(await rig.run("open_pull_request", { from: "plan" })).toMatchObject({

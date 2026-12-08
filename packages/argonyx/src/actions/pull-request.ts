@@ -1,3 +1,4 @@
+import { redact } from "../db/redact.js";
 import type { EngineAction } from "../engine/registries.js";
 import { loadPlan } from "../plan/handler.js";
 import { withIntent } from "../runs/intents.js";
@@ -55,7 +56,7 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
         });
       }
 
-      const title = prTitle(commitType, ctx.input.title, ctx.input.issueKey);
+      const title = prTitle(commitType, redact(ctx.input.title), ctx.input.issueKey);
       const body = buildPrBody({
         plan: loaded.plan,
         completed: new Set(asStrings(executed?.completed)),
