@@ -43,8 +43,9 @@ export async function reconcileRuns(deps: WatcherDeps, project: ProjectRuntime):
     if (state === "running") {
       if (!trigger) {
         const events = await project.issueSource.markerEvents(run.issue_ref, run.at);
-        const actor = latest(events, "trigger")?.actor;
-        await recordAction(deps, projectId, run.issue_ref, "trigger", actor, "cancel");
+        const removal = latest(events, "trigger");
+        const actor = removal?.actor;
+        await recordAction(deps, projectId, run.issue_ref, "trigger", actor, "cancel", removal?.at);
         await manager.cancel(run.run_id, "trigger_removed", actor);
       }
       continue;
@@ -55,16 +56,26 @@ export async function reconcileRuns(deps: WatcherDeps, project: ProjectRuntime):
     const since = store.runStateAt(run.run_id) ?? run.at;
     const events = await project.issueSource.markerEvents(run.issue_ref, since);
     if (trigger) {
-      const actor = latest(events, "needs-human")?.actor;
-      await recordAction(deps, projectId, run.issue_ref, "needs-human", actor, "approve");
+      const removal = latest(events, "needs-human");
+      const actor = removal?.actor;
+      await recordAction(
+        deps,
+        projectId,
+        run.issue_ref,
+        "needs-human",
+        actor,
+        "approve",
+        removal?.at,
+      );
       const result = await manager.resume(project, run.run_id, {
         kind: "approved",
         ...(actor !== undefined ? { actor } : {}),
       });
       noteResume(deps, projectId, run.issue_ref, result);
     } else {
-      const actor = (latest(events, "trigger") ?? latest(events, "needs-human"))?.actor;
-      await recordAction(deps, projectId, run.issue_ref, "trigger", actor, "reject");
+      const removal = latest(events, "trigger") ?? latest(events, "needs-human");
+      const actor = removal?.actor;
+      await recordAction(deps, projectId, run.issue_ref, "trigger", actor, "reject", removal?.at);
       const result = await manager.resume(project, run.run_id, {
         kind: "rejected",
         ...(actor !== undefined ? { actor } : {}),
@@ -98,6 +109,8 @@ async function recordAction(
   marker: string,
   actor: string | undefined,
   action: "approve" | "reject" | "cancel",
+  /** The provider's own time for the marker removal, when it reports one. */
+  markerAt?: string,
 ): Promise<void> {
   deps.store.recordProviderEvent({
     projectId,
@@ -105,7 +118,7 @@ async function recordAction(
     kind: "marker_changed",
     marker,
     ...(actor !== undefined ? { actor } : {}),
-    detail: { action },
+    detail: { action, ...(markerAt !== undefined ? { marker_at: markerAt } : {}) },
   });
   deps.logger.info(
     { project_id: projectId, issue: issueRef },

@@ -36,7 +36,7 @@ A tick runs every 5 seconds. It polls each project whose next poll time has come
 | Close the issue | Cancels the run |
 | Re-add the trigger after a failure or rejection | A new run starts |
 
-The actor and time of each action are recorded.
+The actor is recorded when the provider reports who removed the marker (the file provider has no actor for edits made by hand). Each action is recorded when the watcher observes it; the provider's own time for the removal is kept as `marker_at` in the `marker_changed` event's detail.
 
 An issue is admitted oldest trigger first. It is admitted only when it has the trigger, has no active run, is eligible to re-enter (a failed or finished run with a `failed` or `done` marker needs the trigger re-applied), and has no open dependency.
 

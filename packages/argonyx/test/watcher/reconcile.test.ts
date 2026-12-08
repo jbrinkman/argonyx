@@ -114,6 +114,8 @@ test("cancelling a running run records who removed the trigger and why", async (
   expect(finished?.actor).toBe("alice");
   const action = rig.store.providerEvents("p1", { issueRef: rig.key, kind: "marker_changed" });
   expect(action.map((a) => a.actor)).toEqual(["alice"]);
+  // The provider's own time for the removal is kept next to the time it was recorded.
+  expect(JSON.parse(action[0]?.detail ?? "{}").marker_at).toBe("2026-03-01T12:00:00.000Z");
 });
 
 test("an approval records the actor who removed needs-human on the approved event", async () => {
