@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { GOOD_ISSUE, REPLACE } from "../issues/fixtures.js";
 import { workflow } from "../support/engine/harness.js";
-import { actionRig, PLAN, seedPlan } from "./rig.js";
+import { actionRig, PLAN, recordStep, seedPlan } from "./rig.js";
 
 const bodyOf = (title: string, deps = "none") =>
   REPLACE("# Add CSV export to the report page", `# ${title}`).replace(
@@ -116,6 +116,34 @@ describe("create_issues (R5)", () => {
     expect(rig.store.exportRun(rig.runId)?.limit_events.map((e) => e.limit_key)).toContain(
       "follow_up_limit",
     );
+  });
+
+  test("follow_up_limit holds across plan steps: a second plan's follow-up is refused, a retry of the first still succeeds", async () => {
+    const rig = await actionRig({ followUpLimit: 1 });
+    seedPlan(rig, { plan: withFollowUps([followUp("one", "First one")]) });
+    expect((await rig.run("create_issues", { from: "plan" })).ok).toBe(true);
+
+    const second = recordStep(rig.store, rig.runId, "plan2", "plan", {
+      status: "ok",
+      risk: "low",
+      summary: "second plan",
+    });
+    rig.store.recordPlanRevision({
+      stepId: second,
+      revision: 1,
+      specText: "# spec",
+      planText: JSON.stringify(withFollowUps([followUp("two", "Second one")])),
+    });
+    const refused = await rig.run("create_issues", { from: "plan2" });
+    expect(refused).toMatchObject({ ok: false, detail: { reason: "follow_up_limit_exceeded" } });
+    expect(JSON.stringify(refused.detail)).toContain(
+      "LIMIT HIT: follow-up tasks (follow_up_limit)",
+    );
+    expect(await rig.fx.source.getIssue("3")).toBeNull();
+
+    // An unchanged retry of the first batch creates nothing new and still succeeds.
+    expect((await rig.run("create_issues", { from: "plan" })).ok).toBe(true);
+    expect(await rig.fx.source.getIssue("3")).toBeNull();
   });
 
   test("the follow_up_limit notice reaches the failure comment posted by on_failure", async () => {

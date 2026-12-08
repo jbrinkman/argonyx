@@ -65,7 +65,17 @@ export function createIssuesAction(env: ActionEnv): EngineAction {
       if (followUps.length === 0) return { ok: true, detail: { created: [] } };
 
       const limit = deps.limits.follow_up_limit;
-      if (followUps.length > limit.value) {
+      // The limit is per run: follow-ups already created by any plan step count, and so do this
+      // batch's not-yet-created ones. Keys already done stay out of the additional count, so an
+      // unchanged retry of a partly created batch still succeeds.
+      const doneKeys = new Set(
+        (deps.store.exportRun(ctx.runId)?.intents ?? [])
+          .filter((i) => i.action_key.startsWith("follow_up:") && i.state === "done")
+          .map((i) => i.action_key),
+      );
+      const pending = followUps.filter((f) => !doneKeys.has(followUpKey(stepId, f.key))).length;
+      const total = doneKeys.size + pending;
+      if (total > limit.value) {
         const notice = emitLimitNotice(deps, ctx, {
           key: "follow_up_limit",
           scope: `run ${ctx.runId}, step ${stepId}`,
@@ -73,11 +83,11 @@ export function createIssuesAction(env: ActionEnv): EngineAction {
           source: limit.source,
           locator: limit.locator,
           ...(limit.ceiling !== undefined ? { ceiling: limit.ceiling } : {}),
-          effect: `the plan has ${followUps.length} follow-ups; none was created and the run fails`,
+          effect: `the run would have ${total} follow-ups; no further follow-ups were created and the run fails`,
           adjust: [],
         });
         return {
-          ...failure("follow_up_limit_exceeded", { count: followUps.length, notice }),
+          ...failure("follow_up_limit_exceeded", { count: total, notice }),
           notices: [notice],
         };
       }

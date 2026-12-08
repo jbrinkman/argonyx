@@ -83,7 +83,7 @@ The result detail is `{ url }`.
 
 - A `#{key}` placeholder on the `Dependencies:` line becomes the real number of the earlier follow-up `key`. A placeholder for a later or absent key fails with `unresolved_placeholder`.
 - Each body must pass the issue standard in final mode, or the action fails with `invalid_follow_up` and the findings. Nothing is created for that entry; entries before it stay created.
-- More follow-ups than `follow_up_limit` fails with `follow_up_limit_exceeded` and a `follow_up_limit` limit notice.
+- More follow-ups than `follow_up_limit` across the whole run (those already created by any plan step plus this batch's remaining ones) fails with `follow_up_limit_exceeded` and a `follow_up_limit` limit notice. A retry of a batch that is already created stays within the limit.
 
 **Known caveat: duplicate follow-ups.** The issue source has no search, so an issue created just before a crash cannot be found again. A run lost to a crash is closed `interrupted` and re-planned as a new run, and that run may create its own follow-ups. A human sees and closes any duplicate. This is accepted for the MVP.
 
