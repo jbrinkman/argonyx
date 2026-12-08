@@ -114,3 +114,30 @@ test("a notice with no change in between still suppresses the issue until it cha
     1,
   );
 });
+
+test("a marker whose notice never completed is set again, not skipped as already done", async () => {
+  const rig = await makeWatchRig();
+  const key = await badIssue(rig);
+  // The marker is written, then the notice's final read fails, so no admission_failed is recorded.
+  const realSet = rig.fx.source.setMarker.bind(rig.fx.source);
+  const realGet = rig.fx.source.getIssue.bind(rig.fx.source);
+  let written = false;
+  rig.override.setMarker = async (k: string, m: never) => {
+    await realSet(k, m);
+    written = true;
+  };
+  rig.override.getIssue = async (k: string) => {
+    if (written) throw new ProviderError("transient", "try again");
+    return realGet(k);
+  };
+  await rig.poll();
+  expect(await rig.markers(key)).toContain("failed");
+  delete rig.override.setMarker;
+  delete rig.override.getIssue;
+  // A human clears the marker; the next poll must set it again rather than trust the old intent.
+  await rig.fx.advanceTime();
+  await rig.fx.human.removeMarker(key, "failed");
+  rig.clock.advanceMinutes(10);
+  await rig.poll();
+  expect(await rig.markers(key)).toContain("failed");
+});

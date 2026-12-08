@@ -65,26 +65,28 @@ export async function admissionNotice(input: NoticeInput): Promise<void> {
   // The marker is set again whenever the notice recurs (a human may have cleared it), so each
   // occurrence is its own intent.
   const marker = reason === "crash_loop" ? "needs-human" : "failed";
-  const occurrence = store
+  const keyPrefix = `marker:${marker}:${noticeKey}:`;
+  const recorded = store
     .providerEvents(input.projectId, { issueRef: issue.key, kind: "admission_failed" })
     .filter((e) => e.detail !== null && JSON.parse(e.detail).notice_key === noticeKey).length;
-  await withAdmissionIntent(
-    store,
-    scope,
-    `marker:${marker}:${noticeKey}:${occurrence}`,
-    "set_marker",
-    {
-      async probe() {
-        return (await source.getIssue(issue.key))?.markers.has(marker)
-          ? { done: true }
-          : { done: false };
-      },
-      async perform() {
-        await source.setMarker(issue.key, marker);
-        return {};
-      },
+  // A marker intent with no matching event means an earlier notice stopped after writing the
+  // marker (its final read failed). Whether the marker is still there is unknown, so that
+  // occurrence is not reused: a new intent probes and, if needed, sets it again.
+  const attempted = store
+    .admissionIntents(input.projectId, issue.key)
+    .filter((i) => i.action_key.startsWith(keyPrefix)).length;
+  const occurrence = Math.max(recorded, attempted);
+  await withAdmissionIntent(store, scope, `${keyPrefix}${occurrence}`, "set_marker", {
+    async probe() {
+      return (await source.getIssue(issue.key))?.markers.has(marker)
+        ? { done: true }
+        : { done: false };
     },
-  );
+    async perform() {
+      await source.setMarker(issue.key, marker);
+      return {};
+    },
+  });
   // Suppress the issue only for the revision that was validated. If a human changed the body or
   // the markers (beyond the one this notice set) since, that revision was never checked, so no
   // timestamp is stored and the next poll evaluates it. The notice's own writes move `updatedAt`
