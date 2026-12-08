@@ -28,6 +28,8 @@ export function prTitle(commitType: string, issueTitle: string, issueKey: string
   if (subject.length > room) {
     const at = subject.lastIndexOf(" ", room);
     subject = subject.slice(0, at > 0 ? at : room).replace(/[\s.,;:-]+$/, "");
+    // Cutting can leave only punctuation, which the trim removes: use the fallback subject.
+    if (subject === "") subject = `update issue ${issueKey}`.slice(0, room);
   }
   return `${prefix}${subject}`;
 }

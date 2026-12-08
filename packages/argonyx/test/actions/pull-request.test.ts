@@ -34,6 +34,12 @@ describe("pull request title (D6)", () => {
   test("an empty issue title still gives a valid title", () => {
     expect(validateCommitMessage(prTitle("chore", "   ", "7")).ok).toBe(true);
   });
+
+  test("a title whose truncation leaves only punctuation falls back to the issue key", () => {
+    const title = prTitle("feat", `- ${"a".repeat(100)}`, "7");
+    expect(title).toBe("feat: update issue 7");
+    expect(validateCommitMessage(title)).toEqual({ ok: true, findings: [] });
+  });
 });
 
 describe("open_pull_request (R4)", () => {
