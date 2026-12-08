@@ -55,3 +55,11 @@ _Avoid_: Job, build
 **Punch-out**:
 A named point where a run pauses so that a human can decide how to proceed.
 _Avoid_: Escalation, handoff, breakpoint
+
+**Guard**:
+A deterministic check the engine applies before or after an agent step. It returns a verdict (pass, retry, fail, or punch-out) that the engine routes on. An agent cannot name, skip, or reorder a guard.
+_Avoid_: Validator, hook, review
+
+**Gate**:
+A validation command a project defines (build, lint, format, tests, type check) that the engine runs itself and reads from the default branch. A gate returns pass or fail as evidence; a guard turns that evidence into a verdict.
+_Avoid_: Check, test, quality gate
