@@ -127,10 +127,21 @@ async function runStep(
     }
     case "actions": {
       const outcomes: Array<{ name: string; ok: boolean; detail?: unknown }> = [];
-      for (const ref of step.actions) {
+      for (const [index, ref] of step.actions.entries()) {
+        // A cancel stops delivery before the next write; effects already made stay on record.
+        if (ctx.signal.aborted) {
+          const hash = storeResult(r, step.id, { actions: outcomes }, undefined);
+          finishStep(r, stepId, "cancelled", { resultHash: hash });
+          return stop({ state: "cancelled" });
+        }
         const action = deps.actions.resolve(ref.name);
         if (!action) return fail(`unknown_action:${ref.name}`);
-        const out = await action.run(ctx, deps, ref.args ?? {});
+        const out = await action.run(ctx, deps, ref.args ?? {}, {
+          stepId: step.id,
+          index,
+          // Inside a loop the path up to this step names the iteration (loop, id, iteration number).
+          ...(segs.length > 1 ? { loopPath: pathKey(segs.slice(0, -1)) } : {}),
+        });
         outcomes.push({
           name: ref.name,
           ok: out.ok,
@@ -148,6 +159,7 @@ async function runStep(
             },
           });
         }
+        if (out.notices) r.notices.push(...out.notices);
         if (!out.ok) {
           const hash = storeResult(r, step.id, { actions: outcomes }, undefined);
           finishStep(r, stepId, "failed", {
@@ -298,7 +310,7 @@ async function runOnFailure(
     kind: "actions",
   });
   const outcomes: Array<{ name: string; ok: boolean; detail?: unknown; error?: string }> = [];
-  for (const ref of actions) {
+  for (const [index, ref] of actions.entries()) {
     const action = deps.actions.resolve(ref.name);
     if (!action) {
       outcomes.push({ name: ref.name, ok: false, error: "unknown_action" });
@@ -306,6 +318,8 @@ async function runOnFailure(
     }
     try {
       const out = await action.run(ctx, deps, ref.args ?? {}, {
+        stepId: "on_failure",
+        index,
         failure: {
           reason: failure.reason,
           ...(failure.originStepId !== undefined ? { originStepId: failure.originStepId } : {}),

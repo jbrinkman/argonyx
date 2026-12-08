@@ -47,7 +47,7 @@ function run(
 const text = (r: Ran): string => r.stdout.toString("utf8");
 const outcome = (r: Ran): GitOutcome =>
   r.code === 0 ? { ok: true } : { ok: false, error: r.stderr.trim() };
-const exit = (r: Ran): GitExit => ({ exitCode: r.code, stderr: r.stderr });
+const exit = (r: Ran): GitExit => ({ exitCode: r.code, stderr: r.stderr, stdout: text(r) });
 
 async function must(
   cwd: string,
@@ -105,7 +105,17 @@ export function nodeGit(): Git {
       return r.code === 0 ? text(r).trim() : undefined;
     },
     async lsRemoteHead(cwd, remote, branch) {
-      return exit(await run(cwd, ["ls-remote", "--exit-code", "--heads", remote, branch]));
+      // `ls-remote` matches a pattern against the end of each ref name, so the short name would
+      // also find `team/<branch>`. The full ref name finds exactly this branch.
+      return exit(
+        await run(cwd, ["ls-remote", "--exit-code", "--heads", remote, `refs/heads/${branch}`]),
+      );
+    },
+    async push(cwd, remote, branch) {
+      // An explicit, non-forced refspec: a bare branch name would follow the user's
+      // `remote.<name>.push` mapping (and its force flag) to another ref.
+      const ref = `refs/heads/${branch}`;
+      return outcome(await run(cwd, ["push", remote, `${ref}:${ref}`]));
     },
     async isAncestor(cwd, ancestor, descendant) {
       return exit(await run(cwd, ["merge-base", "--is-ancestor", ancestor, descendant]));

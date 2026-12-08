@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
+import { createActionRegistry } from "../actions/registry.js";
 import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config/profiles.js";
 import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
@@ -20,6 +21,7 @@ import {
   clearMarkerIntent,
   commentKey,
   isEngineComment,
+  originLabel,
   postCommentIntent,
   setMarkerIntent,
 } from "./projection.js";
@@ -40,7 +42,10 @@ export interface ManagerDeps {
   git: Git;
   /** Starts setup commands. Default: a real process. */
   exec?: ProcessRunner;
-  /** The action registry (spec 15 fills it). Default: no actions. */
+  /**
+   * Replaces the delivery action registry. Default: `createActionRegistry`, built per run from
+   * the run's own project, branch and issue (tests inject fakes here).
+   */
   actions?: ActionRegistry;
   /**
    * Builds the one `ModelRuntime`. Unset: Pi's shared runtime (`sharedModelRuntime`), built from
@@ -140,8 +145,6 @@ function capacityLimit(slot: {
     source: slot.source,
   };
 }
-
-const emptyActions: ActionRegistry = { resolve: () => undefined };
 
 export class RunManager {
   private readonly deps: ManagerDeps;
@@ -540,7 +543,15 @@ export class RunManager {
       profile,
       runAgent: this.deps.runAgent,
       modelRuntime,
-      actions: this.deps.actions ?? emptyActions,
+      actions:
+        this.deps.actions ??
+        createActionRegistry({
+          source: active.project.issueSource,
+          codeHost: active.project.codeHost,
+          git: this.git,
+          issueKey: active.issueRef,
+          branch: active.branch,
+        }),
       logger: this.deps.logger,
       now: this.deps.now ?? (() => new Date()),
       newId: this.deps.newId ?? randomUUID,
@@ -675,11 +686,11 @@ export class RunManager {
         }
         case "failed": {
           const origin = outcome.originStepId
-            ? store.exportRun(active.runId)?.steps.find((s) => s.step_id === outcome.originStepId)
+            ? originLabel(store, active.runId, outcome.originStepId)
             : undefined;
           await this.failedPath(active, {
             reason: outcome.reason,
-            ...(origin ? { origin: `${origin.path} (${origin.step_key})` } : {}),
+            ...(origin ? { origin } : {}),
             ...(outcome.notices ? { notices: outcome.notices } : {}),
           });
           active.finish("failed");

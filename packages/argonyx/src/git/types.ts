@@ -5,6 +5,8 @@ export type GitOutcome = { ok: true } | { ok: false; error: string };
 export interface GitExit {
   exitCode: number;
   stderr: string;
+  /** Standard output, for the commands whose answer is printed (`ls-remote`). */
+  stdout?: string;
 }
 
 export type GitText = { ok: true; output: string } | { ok: false; output: string };
@@ -53,8 +55,10 @@ export interface Git {
   fetch(cwd: string, remote: string, refspec: string): Promise<GitOutcome>;
   /** `rev-parse --git-path <name>`: as git prints it, absolute or relative to `cwd`. */
   gitPath(cwd: string, name: string): Promise<string | undefined>;
-  /** `ls-remote --exit-code --heads <remote> <branch>`. */
+  /** `ls-remote --exit-code --heads <remote> <branch>`; `stdout` is git's `<sha>\trefs/heads/<branch>` line. */
   lsRemoteHead(cwd: string, remote: string, branch: string): Promise<GitExit>;
+  /** `push <remote> <branch>`, never forced, never prompting for credentials. */
+  push(cwd: string, remote: string, branch: string): Promise<GitOutcome>;
   /** `merge-base --is-ancestor <ancestor> <descendant>`. */
   isAncestor(cwd: string, ancestor: string, descendant: string): Promise<GitExit>;
 

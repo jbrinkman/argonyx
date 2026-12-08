@@ -7,7 +7,16 @@ import { nodeGit } from "../src/git/node-git.js";
 import { gitContract } from "../test/support/git-contract.js";
 
 // The same contract the unit suite runs on FakeGit, here on the real implementation.
-gitContract("nodeGit", () => nodeGit());
+gitContract("nodeGit", () => nodeGit(), {
+  attachOrigin: (_git, root) => {
+    const bare = join(tmp(), "origin.git");
+    raw(root, "init", "-q", "--bare", "-b", "main", bare);
+    raw(root, "remote", "add", "origin", bare);
+  },
+  breakOrigin: (_git, root) => {
+    rmSync(raw(root, "remote", "get-url", "origin"), { recursive: true, force: true });
+  },
+});
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -61,6 +70,18 @@ describe("nodeGit against a local bare remote", () => {
     expect((await git.fetch(root, "origin", "+refs/heads/main:refs/remotes/origin/main")).ok).toBe(
       false,
     );
+  });
+
+  test("a push lands on the branch of the same name even when the user's config remaps pushes", async () => {
+    const git = nodeGit();
+    const { root, remote } = seededRepo();
+    // The user's own setup: every branch is pushed, forced, into a personal namespace.
+    raw(root, "config", "remote.origin.push", "+refs/heads/*:refs/heads/wip/*");
+    raw(root, "branch", "feature");
+    expect(await git.push(root, "origin", "feature")).toEqual({ ok: true });
+    const heads = raw(remote, "for-each-ref", "--format=%(refname)", "refs/heads");
+    expect(heads.split("\n")).toContain("refs/heads/feature");
+    expect(heads).not.toContain("wip/");
   });
 
   test("origin/HEAD is read as a short symbolic ref", async () => {

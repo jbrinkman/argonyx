@@ -205,6 +205,18 @@ test("[plan-handler] the plan step result exposes status, risk, counts and the s
   expect(Object.values(exp.payloads ?? {})).toContain(SPEC);
 });
 
+test("[plan-handler] [delivery-actions] an accepted plan keeps the architect's open questions in its stored result, so the plan_summary comment can list them", async () => {
+  const { h } = rig({
+    architect: [asOk(envelope({ questions: ["Is CSV enough?", "Which locale?"] }))],
+    commit: "none",
+  });
+  await executeRun(h.deps, h.ctx);
+  const result = JSON.parse(
+    h.store.getPayload(h.store.stepResults(h.runId).get("plan") as string) as string,
+  );
+  expect(result).toMatchObject({ status: "ok", questions: ["Is CSV enough?", "Which locale?"] });
+});
+
 test("[plan-handler] a commit failure rejects the round with the hook output as findings and counts against max_rounds", async () => {
   const seen: Array<{ exists: boolean }> = [];
   let calls = 0;

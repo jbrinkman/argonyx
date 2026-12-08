@@ -10,8 +10,9 @@
  *     `resolveCommit`, `lsTree` and `showBlob` read it by sha, branch, `origin/<b>` or `HEAD`.
  *  2. Branches: `createBranch`, `branchDelete`, and worktrees that check a branch out.
  *  3. Remotes: `addRemote` with branches the remote holds, `fetch` (refspec updates the tracking
- *     ref; `failFetch` and `setReachable(false)` make it fail), `lsRemoteHead` (0 found, 2 absent,
- *     128 unreachable), `pushBranch`.
+ *     ref; `failFetch` and `setReachable(false)` make it fail), `lsRemoteHead` (0 found with the
+ *     `<sha>\trefs/heads/<b>` line, 2 absent, 128 unreachable), `push` (`failPush` makes it fail),
+ *     `pushBranch`.
  *  4. Worktrees: `worktreeAdd` checks the start commit's files out into the directory,
  *     `worktreeRemove` (with `failTimes` injection for retries) and `worktreePrune`.
  *  5. Working-tree changes with ignore rules: `statusPaths`, `diffNames`, `untrackedFiles`,
@@ -54,11 +55,12 @@ interface Commit {
   message: string;
 }
 
-interface Remote {
+export interface Remote {
   url: string;
   heads: Map<string, string>;
   reachable: boolean;
   fetchError?: string;
+  pushError?: string;
 }
 
 interface Worktree {
@@ -191,6 +193,13 @@ export class FakeRepo {
 
   setReachable(remote: string, reachable: boolean): void {
     this.mustRemote(remote).reachable = reachable;
+  }
+
+  /** `push` to this remote fails with `message` until it is cleared with `null`. */
+  failPush(remote: string, message: string | null = "remote: permission denied"): void {
+    const r = this.mustRemote(remote);
+    if (message === null) delete r.pushError;
+    else r.pushError = message;
   }
 
   failFetch(remote: string, message: string | undefined = "could not read from remote"): void {
@@ -533,7 +542,47 @@ export class FakeGit implements Git {
     this.record("lsRemoteHead", cwd, remote, branch);
     const r = this.ctx(cwd)?.repo.remotes.get(remote);
     if (!r || !r.reachable) return { exitCode: 128, stderr: "fatal: unable to access remote" };
-    return r.heads.has(branch) ? { exitCode: 0, stderr: "" } : { exitCode: 2, stderr: "" };
+    const sha = r.heads.get(branch);
+    return sha === undefined
+      ? { exitCode: 2, stderr: "", stdout: "" }
+      : { exitCode: 0, stderr: "", stdout: `${sha}\trefs/heads/${branch}\n` };
+  }
+
+  async push(cwd: string, remote: string, branch: string): Promise<GitOutcome> {
+    this.record("push", cwd, remote, branch);
+    const c = this.ctx(cwd);
+    const r = c?.repo.remotes.get(remote);
+    if (!c || !r)
+      return { ok: false, error: `fatal: '${remote}' does not appear to be a git repository` };
+    if (!r.reachable) return { ok: false, error: r.pushError ?? "fatal: unable to access remote" };
+    if (r.pushError !== undefined) return { ok: false, error: r.pushError };
+    const sha = c.repo.branchSha(branch);
+    if (!sha) return { ok: false, error: `error: src refspec ${branch} does not match any` };
+    // Like a push without force: creating the branch, pushing the same commit, or adding commits on
+    // top of the remote's are accepted; anything else is refused and leaves the remote alone.
+    const existing = r.heads.get(branch);
+    if (existing !== undefined && existing !== sha && !this.reaches(c.repo, sha, existing)) {
+      return {
+        ok: false,
+        error: ` ! [rejected]        ${branch} -> ${branch} (non-fast-forward)`,
+      };
+    }
+    r.heads.set(branch, sha);
+    return { ok: true };
+  }
+
+  /** True when `ancestor` is `from` or one of its ancestors in this repository's history. */
+  private reaches(repo: FakeRepo, from: string, ancestor: string): boolean {
+    const seen = new Set<string>();
+    const stack = [from];
+    while (stack.length) {
+      const sha = stack.pop() as string;
+      if (sha === ancestor) return true;
+      if (seen.has(sha)) continue;
+      seen.add(sha);
+      stack.push(...(repo.commits.get(sha)?.parents ?? []));
+    }
+    return false;
   }
 
   async isAncestor(cwd: string, ancestor: string, descendant: string): Promise<GitExit> {

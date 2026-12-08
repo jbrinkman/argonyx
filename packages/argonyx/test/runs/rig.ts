@@ -84,6 +84,8 @@ export interface RigOptions {
   /** A git config repo path; when `dirty`, an uncommitted file is left in it. */
   configRepo?: "clean" | "dirty";
   actions?: Record<string, EngineAction["run"]>;
+  /** Leave the manager's `actions` option unset, so it builds the real delivery registry. */
+  realActions?: boolean;
   /** The manager's `reportCapacity` option (the watcher turns it off). */
   reportCapacity?: boolean;
 }
@@ -222,7 +224,7 @@ export async function makeRig(options: RigOptions = {}) {
     runAgent: (options.runAgent ?? scripted.run) as never,
     builtIn: new FsSource(builtIn),
     git: fake,
-    actions,
+    ...(options.realActions ? {} : { actions }),
     ...(options.modelRuntime === "default" ? {} : { modelRuntime: options.modelRuntime ?? null }),
     newId: () => `id-${++n}`,
     ...(options.reportCapacity === undefined ? {} : { reportCapacity: options.reportCapacity }),
