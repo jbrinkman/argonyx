@@ -91,7 +91,8 @@ test("an unexpected exception in one poll is logged and backs the project off wi
   const watcher = new Watcher(rig.deps, [rig.watched, other]);
   expect(await watcher.tick()).toEqual(["arg", "zz"]);
   expect(rig.lines.warn.some((l) => l.includes("failed unexpectedly: boom"))).toBe(true);
-  expect(rig.store.getPollSchedule("p1")?.backoff_minutes).toBe(2);
+  // The first failure waits one interval (spec 14: 1, 2, 4, 8 minutes, then the maximum).
+  expect(rig.store.getPollSchedule("p1")?.backoff_minutes).toBe(1);
 });
 
 test("schedule helpers: project values override user values; backoff doubles to the maximum; due on time or change", () => {
@@ -177,4 +178,28 @@ test("runOnce admits nothing once the signal has aborted", async () => {
   await rig.watcher.runOnce(controller.signal);
   expect(rig.calls.get("listAdmittable") ?? 0).toBe(0);
   expect(shutdown).toHaveBeenCalled();
+});
+
+test("an unexpected exception backs off from the project's interval, never below it", async () => {
+  const rig = await makeWatchRig({
+    settingsYaml:
+      "polling:\n  poll_interval_minutes: 30\n  poll_max_backoff_minutes: 60\nrouting:\n  default: flow\n",
+  });
+  rig.override.listAdmittable = async () => {
+    throw new Error("boom");
+  };
+  const watcher = new Watcher(rig.deps, [rig.watched]);
+  await watcher.tick();
+  expect(rig.store.getPollSchedule("p1")?.backoff_minutes).toBe(30);
+  rig.clock.advanceMinutes(30);
+  await watcher.tick();
+  expect(rig.store.getPollSchedule("p1")?.backoff_minutes).toBe(60);
+  // A stored value below a raised interval is lifted to it.
+  rig.store.setPollSchedule({
+    project_id: "p1",
+    next_poll_at: rig.clock.now.toISOString(),
+    backoff_minutes: 1,
+  });
+  await watcher.tick();
+  expect(rig.store.getPollSchedule("p1")?.backoff_minutes).toBe(30);
 });
