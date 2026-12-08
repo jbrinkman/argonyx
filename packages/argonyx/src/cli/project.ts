@@ -18,7 +18,6 @@ import {
 import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
 import { ensureExcluded } from "../git/exclude.js";
-import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
 import { childLogger } from "../logger.js";
 import { configRepoPath, dataDir, dbPath, type PathEnv, pathsFile } from "../paths.js";
@@ -58,7 +57,7 @@ export interface ProjectDeps {
   pathEnv?: PathEnv;
   /** For `gh`; git goes through `git`. */
   exec?: ExecFn;
-  git?: Git;
+  git: Git;
   /** Opens the global store; tests pass a temporary one. */
   openStore?: () => Store;
 }
@@ -77,7 +76,7 @@ function fail(deps: ProjectDeps, message: string): void {
 }
 
 async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps): Promise<void> {
-  const git = deps.git ?? nodeGit();
+  const { git } = deps;
   const env = deps.pathEnv;
   const configRepo = configRepoPath(env);
   if (!existsSync(join(configRepo, "projects.yaml"))) {

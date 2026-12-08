@@ -8,6 +8,7 @@ import {
 } from "../../src/guards/gate-guards.js";
 import { createGuardRegistry } from "../../src/guards/registry.js";
 import { fake, fakeCommands } from "../support/fake-commands.js";
+import { FakeGit } from "../support/fake-git.js";
 import { write } from "../support/fake-repo-fixture.js";
 import { guardRig } from "./support.js";
 
@@ -148,7 +149,7 @@ test("[gate-guards] a command guard with whenChanged is skipped when nothing mat
 });
 
 test("[registry] the registry resolves every MVP guard name and returns undefined for others", () => {
-  const registry = createGuardRegistry();
+  const registry = createGuardRegistry({ git: new FakeGit() });
   const names = [
     "schema",
     "scope",
@@ -172,7 +173,7 @@ test("[registry] guards from other specs are resolved by name through extra", ()
     name: "issue_body",
     evaluate: async () => ({ outcome: "pass", reason: "" }) as const,
   };
-  const registry = createGuardRegistry({ extra: { issue_body: issueBody } });
+  const registry = createGuardRegistry({ git: new FakeGit(), extra: { issue_body: issueBody } });
   expect(registry.resolve("issue_body")).toBe(issueBody);
 });
 
@@ -180,7 +181,7 @@ test("[registry] it resolves exactly the known guard names, except issue_body wh
   const { KNOWN_GUARDS, KNOWN_GUARD_PREFIXES } = await import(
     "../../src/definitions/known-names.js"
   );
-  const registry = createGuardRegistry();
+  const registry = createGuardRegistry({ git: new FakeGit() });
   for (const name of KNOWN_GUARDS) {
     if (name === "issue_body") continue;
     expect(registry.resolve(name), name).toBeDefined();

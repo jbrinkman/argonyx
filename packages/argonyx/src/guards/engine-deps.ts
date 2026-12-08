@@ -2,8 +2,6 @@ import type { ProjectSettings } from "../config/project-settings.js";
 import type { EngineDeps } from "../engine/types.js";
 import { commitAccepted } from "../gates/commit.js";
 import { snapshotWorktree } from "../gates/snapshot.js";
-import { nodeGit } from "../git/node-git.js";
-import type { Git } from "../git/types.js";
 import { gitWorktree } from "../plan/worktree.js";
 import { createGuardRegistry, type GuardRegistryOptions } from "./registry.js";
 import { makeToolPolicy } from "./tool-policy.js";
@@ -19,12 +17,12 @@ export type GuardEngineDeps = Pick<
  */
 export function guardEngineDeps(
   projectSettings: ProjectSettings,
-  options: GuardRegistryOptions & { git?: Git } = {},
+  options: GuardRegistryOptions,
 ): GuardEngineDeps {
-  const git = options.git ?? nodeGit();
+  const { git } = options;
   const snapshot = (worktreePath: string) => snapshotWorktree(worktreePath, git);
   return {
-    guards: createGuardRegistry({ ...options, git }),
+    guards: createGuardRegistry(options),
     snapshot,
     worktree: gitWorktree(snapshot, git),
     toolPolicy: (call, ctx) =>

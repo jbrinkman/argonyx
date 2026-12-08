@@ -9,6 +9,7 @@ import { loadPlan, planChecks, planGuards, planHandlers } from "../../src/plan/i
 import { gitWorktree } from "../../src/plan/worktree.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { harness, startedKeys } from "../support/engine/harness.js";
+import { FakeGit } from "../support/fake-git.js";
 import { logSubjects, tempRepo } from "../support/fake-repo-fixture.js";
 import { envelope } from "./fixtures.js";
 
@@ -46,7 +47,7 @@ function rig(architect: unknown[]) {
       "plan-reviewer": [{ ok: { status: "pass" } }],
     },
     deps: {
-      guards: createGuardRegistry({ extra: planGuards }),
+      guards: createGuardRegistry({ git: new FakeGit(), extra: planGuards }),
       handlers: planHandlers(),
       checks: planChecks(),
       commitAccepted: (wt, msg) => commitAccepted(repo.git, wt, msg),

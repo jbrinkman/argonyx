@@ -4,6 +4,7 @@ import { planGuards } from "../../src/plan/index.js";
 import { issueBodyGuard, issueStandardCheck } from "../../src/plan/intake.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { harness } from "../support/engine/harness.js";
+import { FakeGit } from "../support/fake-git.js";
 
 const WF = "name: t\nsteps:\n  - id: a\n    agent: builder\n";
 
@@ -43,5 +44,7 @@ test("[intake] the issue_body guard returns retry with findings for an ok artifa
 });
 
 test("[intake] the guard registry resolves issue_body through planGuards", () => {
-  expect(createGuardRegistry({ extra: planGuards }).resolve("issue_body")?.name).toBe("issue_body");
+  expect(
+    createGuardRegistry({ git: new FakeGit(), extra: planGuards }).resolve("issue_body")?.name,
+  ).toBe("issue_body");
 });

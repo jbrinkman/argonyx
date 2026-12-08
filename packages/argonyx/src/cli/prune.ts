@@ -3,7 +3,6 @@ import type { Command } from "commander";
 import { readPathsFile, readProjectList } from "../config/registry.js";
 import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
-import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
 import { configRepoPath, dbPath, type PathEnv, pathsFile } from "../paths.js";
 import { type PruneAction, pruneRuns } from "../runs/sweep.js";
@@ -11,7 +10,7 @@ import { type PruneAction, pruneRuns } from "../runs/sweep.js";
 export interface PruneDeps {
   write: (line: string) => void;
   pathEnv?: PathEnv;
-  git?: Git;
+  git: Git;
   openStore?: () => Store;
 }
 
@@ -54,7 +53,7 @@ async function prune(options: PruneOptions, deps: PruneDeps): Promise<void> {
   try {
     const actions = await pruneRuns({
       store,
-      git: deps.git ?? nodeGit(),
+      git: deps.git,
       projects: targets,
       dryRun: options.dryRun === true,
       includeFailed: options.includeFailed === true,

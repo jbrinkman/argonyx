@@ -1,7 +1,6 @@
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
-import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
 import { configRepoPath, type PathEnv } from "../paths.js";
 
@@ -19,8 +18,8 @@ const SETTINGS_TEXT = `# Argonyx user settings. Only overrides belong here; defa
 export type InitResult = { ok: true; path: string } | { ok: false; error: string };
 
 /** Creates the config repo. Commits nothing. Refuses a non-empty target. */
-export async function initConfigRepo(options: { path: string; git?: Git }): Promise<InitResult> {
-  const git = options.git ?? nodeGit();
+export async function initConfigRepo(options: { path: string; git: Git }): Promise<InitResult> {
+  const { git } = options;
   const path = resolve(options.path);
   try {
     const existing = await readdir(path);
@@ -44,7 +43,7 @@ export async function initConfigRepo(options: { path: string; git?: Git }): Prom
 export interface InitDeps {
   write: (line: string) => void;
   pathEnv?: PathEnv;
-  git?: Git;
+  git: Git;
 }
 
 export function registerInit(program: Command, deps: InitDeps): void {
@@ -55,7 +54,7 @@ export function registerInit(program: Command, deps: InitDeps): void {
     .action(async (options: { path?: string }) => {
       const result = await initConfigRepo({
         path: options.path ?? configRepoPath(deps.pathEnv),
-        ...(deps.git ? { git: deps.git } : {}),
+        git: deps.git,
       });
       if (!result.ok) {
         deps.write(`error: ${result.error}`);

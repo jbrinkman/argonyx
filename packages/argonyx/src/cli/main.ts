@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { Command } from "commander";
 import type { Store } from "../db/store.js";
+import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
 import type { PathEnv } from "../paths.js";
 import type { ExecFn } from "../providers/registry.js";
@@ -19,14 +20,15 @@ export function packageVersion(): string {
 export function buildProgram(
   write: (line: string) => void = console.log,
   options: {
+    /** The one `Git` every command uses. `main` builds the real one; tests pass `FakeGit`. */
+    git: Git;
     builtInDir?: string;
     pathEnv?: PathEnv;
     exec?: ExecFn;
-    git?: Git;
     openStore?: () => Store;
     /** `main` sets this so `validate` reads the config repo's user library by default. */
     useConfigRepo?: boolean;
-  } = {},
+  },
 ): Command {
   const program = new Command("argonyx").description("Argonyx workflow runner");
   program
@@ -41,13 +43,13 @@ export function buildProgram(
     ...(options.builtInDir ? { builtInDir: options.builtInDir } : {}),
     ...(options.useConfigRepo ? { useConfigRepo: true } : {}),
     ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
-    ...(options.git ? { git: options.git } : {}),
+    git: options.git,
   });
   const shared = {
     write,
     ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
     ...(options.exec ? { exec: options.exec } : {}),
-    ...(options.git ? { git: options.git } : {}),
+    git: options.git,
   };
   registerInit(program, shared);
   registerProject(program, {
@@ -62,5 +64,5 @@ export function buildProgram(
 }
 
 export async function main(argv: string[]): Promise<void> {
-  await buildProgram(console.log, { useConfigRepo: true }).parseAsync(argv);
+  await buildProgram(console.log, { git: nodeGit(), useConfigRepo: true }).parseAsync(argv);
 }

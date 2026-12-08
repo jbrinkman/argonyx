@@ -80,7 +80,7 @@ test("[prune] prune --help is available", async () => {
   const box = await sandbox();
   roots.push(box.root);
   const lines: string[] = [];
-  const program = buildProgram((l) => lines.push(l), { pathEnv: box.env });
+  const program = buildProgram((l) => lines.push(l), { pathEnv: box.env, git: new FakeGit() });
   const help = program.commands.find((c) => c.name() === "prune")?.helpInformation() ?? "";
   expect(help).toContain("--dry-run");
   expect(help).toContain("--include-failed");

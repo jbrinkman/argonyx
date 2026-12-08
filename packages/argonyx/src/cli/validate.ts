@@ -15,7 +15,6 @@ import {
   loadDefinitions,
   validateDefinitions,
 } from "../definitions/index.js";
-import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
 import { configRepoPath, type PathEnv } from "../paths.js";
 
@@ -26,7 +25,7 @@ export interface ValidateDeps {
   /** Default `--user-library` to the config repo's default branch. */
   useConfigRepo?: boolean;
   pathEnv?: PathEnv;
-  git?: Git;
+  git: Git;
 }
 
 function shippedLibraryDir(): string {
@@ -57,14 +56,14 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
       let userSource: GitRefSource | undefined;
       if (options.userLibrary) {
         userSource = new GitRefSource({
-          git: deps.git ?? nodeGit(),
+          git: deps.git,
           repoPath: resolve(options.userLibrary),
           ref: "HEAD",
         });
       } else if (deps.useConfigRepo) {
         const configRepo = configRepoPath(deps.pathEnv);
         if (existsSync(configRepo)) {
-          userSource = await userLibrarySource(configRepo, deps.git ?? nodeGit());
+          userSource = await userLibrarySource(configRepo, deps.git);
         }
       }
       let loaded: Awaited<ReturnType<typeof loadDefinitions>>;

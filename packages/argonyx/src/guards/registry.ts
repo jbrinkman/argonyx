@@ -1,6 +1,5 @@
 import type { Guard, GuardEntry, GuardRegistry } from "../engine/guards.js";
 import type { ProcessRunner } from "../gates/process.js";
-import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
 import {
   commandGuard,
@@ -14,7 +13,7 @@ import { schemaGuard } from "./schema.js";
 import { scopeGuard } from "./scope.js";
 
 export interface GuardRegistryOptions {
-  git?: Git;
+  git: Git;
   /** Starts gate commands. Default: a real process. */
   exec?: ProcessRunner;
   /** Guards other specs add by name (spec 11 adds `issue_body`). */
@@ -22,8 +21,8 @@ export interface GuardRegistryOptions {
 }
 
 /** Resolves the MVP guard names and command objects; anything else is `undefined`. */
-export function createGuardRegistry(options: GuardRegistryOptions = {}): GuardRegistry {
-  const git = options.git ?? nodeGit();
+export function createGuardRegistry(options: GuardRegistryOptions): GuardRegistry {
+  const { git } = options;
   const { exec } = options;
   const extra = options.extra ?? {};
   return {

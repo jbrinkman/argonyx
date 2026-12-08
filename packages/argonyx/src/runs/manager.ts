@@ -11,7 +11,6 @@ import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps, RunOutcome as EngineOutcome, RunContext } from "../engine/types.js";
 import type { ProcessRunner } from "../gates/process.js";
 import { runGates } from "../gates/runner.js";
-import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
 import type { Issue, Marker } from "../providers/types.js";
 import { buildEngineDeps, configRepoState, loadRunDefinitions } from "./engine-wiring.js";
@@ -38,7 +37,7 @@ export interface ManagerDeps {
   runAgent: typeof runAgent;
   /** The built-in library, read in place from the running Argonyx version. */
   builtIn: DefinitionSource;
-  git?: Git;
+  git: Git;
   /** Starts setup commands. Default: a real process. */
   exec?: ProcessRunner;
   /** The action registry (spec 15 fills it). Default: no actions. */
@@ -117,7 +116,7 @@ export class RunManager {
   constructor(deps: ManagerDeps) {
     this.deps = deps;
     this.store = deps.store;
-    this.git = deps.git ?? nodeGit();
+    this.git = deps.git;
     this.exec = deps.exec;
   }
 

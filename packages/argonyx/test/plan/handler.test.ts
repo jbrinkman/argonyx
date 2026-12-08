@@ -10,6 +10,7 @@ import { loadPlan, planChecks, planGuards, planHandlers } from "../../src/plan/i
 import { gitWorktree } from "../../src/plan/worktree.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { exported, harness, runEvents } from "../support/engine/harness.js";
+import { FakeGit } from "../support/fake-git.js";
 import { headChanges, logSubjects, tempRepo } from "../support/fake-repo-fixture.js";
 import { envelope, plan, SPEC } from "./fixtures.js";
 
@@ -54,7 +55,7 @@ function rig(o: Opts) {
       ...(o.reviewer ? { "plan-reviewer": o.reviewer as never } : {}),
     },
     deps: {
-      guards: createGuardRegistry({ extra: planGuards }),
+      guards: createGuardRegistry({ git: new FakeGit(), extra: planGuards }),
       handlers: planHandlers(),
       checks: planChecks(),
       worktree: gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git),
