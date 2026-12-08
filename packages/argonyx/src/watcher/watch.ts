@@ -1,3 +1,4 @@
+import { errorText } from "../runs/errors.js";
 import { type PollResult, pollProject, prepareProject, type WatchedProject } from "./poll.js";
 import { addMinutes, effectivePolling } from "./schedule.js";
 import type { WatcherDeps } from "./types.js";
@@ -66,7 +67,7 @@ export class Watcher {
       const id = project.record.project_id;
       this.deps.logger.error(
         { project_id: id },
-        `poll of ${project.record.alias} failed unexpectedly: ${error instanceof Error ? error.message : String(error)}`,
+        `poll of ${project.record.alias} failed unexpectedly: ${errorText(error)}`,
       );
       const prev = this.deps.store.getPollSchedule(id)?.backoff_minutes ?? 1;
       // The project's own values when a poll once got past its settings, else the user's.

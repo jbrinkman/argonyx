@@ -135,3 +135,16 @@ test("after an unexpected exception the backoff stops at the project's own maxim
   }
   expect(seen).toEqual([2, 3, 3, 3]);
 });
+
+test("an unexpected exception is logged without any secret its message carried", async () => {
+  const rig = await makeWatchRig();
+  const fake = `ghp_${"B".repeat(30)}`;
+  rig.override.listAdmittable = async () => {
+    throw new Error(`request to https://user:${fake}@example.invalid failed`);
+  };
+  const watcher = new Watcher(rig.deps, [rig.watched]);
+  await watcher.tick();
+  const line = rig.lines.warn.find((l) => l.includes("failed unexpectedly"));
+  expect(line).toBeDefined();
+  expect(line).not.toContain(fake);
+});
