@@ -1,0 +1,96 @@
+# Delivery actions
+
+Actions are the engine steps that touch the outside world: markers, comments, the branch push, the pull request, and follow-up issues. A workflow calls them from an `actions` step (or from `on_failure`), for example:
+
+```yaml
+- id: deliver
+  actions:
+    - commit_and_push: {}
+    - open_pull_request: {}
+    - post_comment: { kind: pull_request }
+    - set_marker: { marker: done }
+    - clear_marker: { marker: running }
+```
+
+The workflow chooses which actions run and in what order. What each action does is engine code in `packages/argonyx/src/actions`, and a workflow cannot change it. Agents never write to the tracker, edit an issue body, run `gh`, or push.
+
+Spec: `.argonyx/spec/vibe-arg-15-delivery-actions.md`.
+
+## Idempotency and canonical keys
+
+Every external write goes through an intent row (`withIntent`) keyed by the run and a canonical action key, so a re-run or a crash never repeats a marker write, comment, push, PR, or follow-up. The run manager and a workflow action that write the same thing use the same key, so they are one intent.
+
+| Key | Written by |
+|---|---|
+| `marker:set:<marker>`, `marker:clear:<marker>` | `set_marker`, `clear_marker`, and the manager. `running` and `needs-human` carry the manager's pause/resume epoch (`marker:set:running:2`). |
+| `comment:<kind>[:<detail>]` | `post_comment` and the manager (see below). |
+| `push` | `commit_and_push` |
+| `pr` | `open_pull_request` |
+| `follow_up:<planStepId>:<key>` | `create_issues` |
+| `issue_body:update` | `update_issue` |
+
+Every comment ends with the line `argonyx-run: <runId>/<actionKey>` and passes through the redaction filter first. The comment probe looks for that line.
+
+## Actions
+
+Where an action reads a step it takes `from: <step id>`. For `plan_summary`, `open_pull_request`, `create_issues` and `follow_ups` the default is the workflow's first `plan` step. For `update_issue` and `intake_questions` it is the step named `intake`.
+
+An action that returns `ok: false` fails its step with the reason; the run ends `failed` and the workflow's `on_failure` actions run. The reason, with details, is in the step result.
+
+### `set_marker`, `clear_marker`
+
+`{ marker: trigger | running | needs-human | failed | done }`. An unknown marker is `invalid_marker`.
+
+### `post_comment`
+
+`{ kind, text? }`. A workflow may post these kinds:
+
+| Kind | Body | Key |
+|---|---|---|
+| `plan_summary` | The accepted plan's summary, tasks, open questions, follow-up count and revision. For a blocked plan: the architect's summary and numbered questions only. | `comment:plan_summary:<hash12>` |
+| `pull_request` | The PR URL. Fails with `no_pull_request` when the branch has none. | `comment:pull_request` |
+| `follow_ups` | The follow-up issues `create_issues` made. Does nothing when none were created. | `comment:follow_ups` |
+| `intake_questions` | The intake agent's summary and numbered questions, with the instruction to answer and remove `needs-human`. | `comment:intake_questions:<hash12>` |
+| `failure` | The failure reason, origin step and run id, and any limit notice. Only in `on_failure`. | `comment:failure` |
+| `text` | The literal `text`. | `comment:text:<stepId>:<index>` |
+
+`<hash12>` is the first 12 hex characters of the sha-256 of the comment text, so a blocked-plan comment and the later accepted-plan comment are different intents, and a repeat of the same text is not posted twice.
+
+`original_issue` (written by `update_issue`) and `pause` (written by the run manager when a run pauses) are not available to a workflow; asking for them is `unsupported_kind`.
+
+### `commit_and_push`
+
+No arguments. It makes no commit: every change must already have been committed by an accepted, checked step, so every commit passed the project's hooks.
+
+1. A worktree with uncommitted changes fails with `uncommitted_changes` and the file list.
+2. When the code host does not require a push (the local provider), the intent is recorded `done` with the head SHA and nothing is pushed.
+3. Otherwise it asks the remote (`git ls-remote`). A remote branch already at `HEAD` is done. A remote branch at any other commit fails with `branch_exists_diverged` and is never overwritten. Otherwise `git push origin <branch>` runs, never with `--force`, and with `GIT_TERMINAL_PROMPT=0` so it cannot wait for credentials. A refused push is `push_failed` with the redacted, truncated git message.
+
+Argonyx stores no credentials. The push uses your own git credential setup; no token is read, passed on a command line, or logged.
+
+### `open_pull_request`
+
+`{ from? }`. It looks for an existing PR for the branch and opens one only when there is none, against the default branch.
+
+- **Title:** `<commit_type>: <subject>`, a valid Conventional Commit, because PRs are squash-merged with the title as the commit message. `commit_type` is the accepted plan's (default `chore`). The subject is the issue title, trimmed, with the first letter lowercased unless the second character is also uppercase (`Add export` → `add export`, `API change` stays), no trailing period, cut at a word boundary so the title is at most 72 characters.
+- **Body:** built only from stored artifacts: `## Summary` (the plan summary), `## Tasks` (each task and whether `execute_plan` completed it), `## Acceptance` (each coverage entry and the tasks that deliver it), `## Validation` (the latest recorded result of each gate: name, pass or fail, duration), then the code host's closing reference on its own line and `argonyx-run: <runId>/pr`. The whole text is redacted. Agent chat never reaches it.
+
+The result detail is `{ url }`.
+
+### `create_issues`
+
+`{ from? }`. Creates the plan's `follow_ups` as new issues, in order, labelled `epic:<epic>` and with **no trigger marker**, so nothing is admitted until a human adds the trigger.
+
+- A `#{key}` placeholder on the `Dependencies:` line becomes the real number of the earlier follow-up `key`. A placeholder for a later or absent key fails with `unresolved_placeholder`.
+- Each body must pass the issue standard in final mode, or the action fails with `invalid_follow_up` and the findings. Nothing is created for that entry; entries before it stay created.
+- More follow-ups than `follow_up_limit` fails with `follow_up_limit_exceeded` and a `follow_up_limit` limit notice.
+
+**Known caveat: duplicate follow-ups.** The issue source has no search, so an issue created just before a crash cannot be found again. A run lost to a crash is closed `interrupted` and re-planned as a new run, and that run may create its own follow-ups. A human sees and closes any duplicate. This is accepted for the MVP.
+
+### `update_issue`
+
+`{ from? }`. Standardizes a human-written issue in place, after the intake step. It reads the standardized body from the step's `artifact` (`no_standardized_body` when absent) and re-checks it in final mode (`invalid_standardized_body`). A body equal to the current one changes nothing. Otherwise it posts the original text as an `original_issue` comment first (in a fence longer than any fence inside the text), then replaces the body, records an `issue_body_updated` run event with the before and after hashes, and replaces the run's input body for every later step. A crash between the two writes loses nothing.
+
+## Failure handling
+
+An action returning `ok: false` fails the step; the run ends `failed` with the origin step and the workflow's `on_failure` actions run (`set_marker: failed`, `post_comment: { kind: failure }`). They use the same canonical keys as the manager's own failed-path writes, so those writes happen once.

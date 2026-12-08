@@ -47,7 +47,7 @@ function run(
 const text = (r: Ran): string => r.stdout.toString("utf8");
 const outcome = (r: Ran): GitOutcome =>
   r.code === 0 ? { ok: true } : { ok: false, error: r.stderr.trim() };
-const exit = (r: Ran): GitExit => ({ exitCode: r.code, stderr: r.stderr });
+const exit = (r: Ran): GitExit => ({ exitCode: r.code, stderr: r.stderr, stdout: text(r) });
 
 async function must(
   cwd: string,
@@ -106,6 +106,9 @@ export function nodeGit(): Git {
     },
     async lsRemoteHead(cwd, remote, branch) {
       return exit(await run(cwd, ["ls-remote", "--exit-code", "--heads", remote, branch]));
+    },
+    async push(cwd, remote, branch) {
+      return outcome(await run(cwd, ["push", remote, branch]));
     },
     async isAncestor(cwd, ancestor, descendant) {
       return exit(await run(cwd, ["merge-base", "--is-ancestor", ancestor, descendant]));

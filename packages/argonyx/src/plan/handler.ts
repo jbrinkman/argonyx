@@ -434,6 +434,10 @@ export async function accept(
         commit_type: envelope.commit_type ?? "chore",
         task_count: envelope.plan.tasks.length,
         follow_up_count: envelope.plan.follow_ups?.length ?? 0,
+        // Open questions the architect raised with a plan it still accepted (spec 15's plan_summary).
+        ...(envelope.questions && envelope.questions.length > 0
+          ? { questions: envelope.questions }
+          : {}),
       },
     },
   };

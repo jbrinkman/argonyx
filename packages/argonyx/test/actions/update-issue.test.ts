@@ -1,0 +1,113 @@
+import { describe, expect, test, vi } from "vitest";
+import { sha256 } from "../../src/db/hash.js";
+import { GOOD_ISSUE } from "../issues/fixtures.js";
+import { actionRig, recordStep } from "./rig.js";
+
+const ORIGINAL = "Please add an export button.\n\n```sh\nrun it\n```\n";
+
+async function rigWithIntake(body: string = GOOD_ISSUE) {
+  const rig = await actionRig();
+  rig.ctx.input.body = ORIGINAL;
+  await rig.fx.source.updateBody(rig.key, ORIGINAL);
+  recordStep(rig.store, rig.runId, "intake", "agent", {
+    status: "ok",
+    summary: "standardized",
+    artifact: body,
+  });
+  return rig;
+}
+
+describe("update_issue (R5b)", () => {
+  test("the original body is posted as a comment before the body is replaced", async () => {
+    const rig = await rigWithIntake();
+    const out = await rig.run("update_issue", { from: "intake" });
+    expect(out.ok).toBe(true);
+    const issue = await rig.fx.source.getIssue(rig.key);
+    expect(issue?.body.trim()).toBe(GOOD_ISSUE.trim());
+    const [comment = ""] = await rig.comments();
+    expect(comment).toContain(
+      "Original issue text, preserved by Argonyx before standardizing the issue:",
+    );
+    expect(comment).toContain("Please add an export button.");
+    expect(comment.trimEnd().split("\n").at(-1)).toBe(
+      `argonyx-run: ${rig.runId}/comment:original_issue`,
+    );
+  });
+
+  test("the original-issue comment fence is longer than any fence inside the body", async () => {
+    const rig = await rigWithIntake();
+    await rig.run("update_issue", { from: "intake" });
+    const [comment = ""] = await rig.comments();
+    const open = comment.split("\n").find((l) => /^`{4,}$/.test(l));
+    expect(open).toBe("````");
+    expect(comment).toContain("```sh\nrun it\n```");
+  });
+
+  test("a failure between the two writes leaves the original intact and the original comment posted", async () => {
+    const rig = await rigWithIntake();
+    vi.spyOn(rig.fx.source, "updateBody").mockRejectedValueOnce(new Error("tracker down"));
+    await expect(rig.run("update_issue", { from: "intake" })).rejects.toThrow("tracker down");
+    expect((await rig.fx.source.getIssue(rig.key))?.body.trim()).toBe(ORIGINAL.trim());
+    expect(await rig.comments()).toHaveLength(1);
+    // The retry finishes the update without a second original-issue comment.
+    expect((await rig.run("update_issue", { from: "intake" })).ok).toBe(true);
+    expect(await rig.comments()).toHaveLength(1);
+    expect((await rig.fx.source.getIssue(rig.key))?.body.trim()).toBe(GOOD_ISSUE.trim());
+  });
+
+  test("a standardized body that fails final-mode validation is rejected and the issue is not changed", async () => {
+    const rig = await rigWithIntake("# Too thin\n\nNothing else.\n");
+    const out = await rig.run("update_issue", { from: "intake" });
+    expect(out).toMatchObject({ ok: false, detail: { reason: "invalid_standardized_body" } });
+    expect(JSON.stringify(out.detail)).toContain("findings");
+    expect((await rig.fx.source.getIssue(rig.key))?.body.trim()).toBe(ORIGINAL.trim());
+    expect(await rig.comments()).toEqual([]);
+  });
+
+  test("a missing standardized body is no_standardized_body", async () => {
+    const rig = await actionRig();
+    recordStep(rig.store, rig.runId, "intake", "agent", { status: "blocked", summary: "s" });
+    expect(await rig.run("update_issue", { from: "intake" })).toMatchObject({
+      ok: false,
+      detail: { reason: "no_standardized_body" },
+    });
+    expect(await rig.run("update_issue", { from: "nope" })).toMatchObject({
+      ok: false,
+      detail: { reason: "no_standardized_body" },
+    });
+  });
+
+  test("running the action twice updates once and posts one original-issue comment", async () => {
+    const rig = await rigWithIntake();
+    const spy = vi.spyOn(rig.fx.source, "updateBody");
+    await rig.run("update_issue", { from: "intake" });
+    await rig.run("update_issue", { from: "intake" });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(await rig.comments()).toHaveLength(1);
+  });
+
+  test("an identical body is a success that changes nothing", async () => {
+    const rig = await actionRig();
+    rig.ctx.input.body = GOOD_ISSUE;
+    await rig.fx.source.updateBody(rig.key, GOOD_ISSUE);
+    recordStep(rig.store, rig.runId, "intake", "agent", { status: "ok", artifact: GOOD_ISSUE });
+    const spy = vi.spyOn(rig.fx.source, "updateBody");
+    expect((await rig.run("update_issue", { from: "intake" })).ok).toBe(true);
+    expect(spy).not.toHaveBeenCalled();
+    expect(await rig.comments()).toEqual([]);
+  });
+
+  test("the returned inputPatch replaces the run input body and the run records issue_body_updated with before and after hashes", async () => {
+    const rig = await rigWithIntake();
+    const before = (await rig.fx.source.getIssue(rig.key))?.body ?? "";
+    const out = await rig.run("update_issue", { from: "intake" });
+    expect(out.inputPatch).toEqual({ body: GOOD_ISSUE });
+    expect(out.detail).toEqual({ beforeHash: sha256(before), afterHash: sha256(GOOD_ISSUE) });
+    const events = (rig.store.exportRun(rig.runId)?.events ?? []).filter(
+      (e) => e.kind === "issue_body_updated",
+    );
+    expect(events).toHaveLength(1);
+    const detail = JSON.parse(events[0]?.detail ?? "{}");
+    expect(detail).toMatchObject({ before_hash: sha256(before), after_hash: sha256(GOOD_ISSUE) });
+  });
+});

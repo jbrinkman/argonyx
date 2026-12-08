@@ -63,6 +63,21 @@ describe("nodeGit against a local bare remote", () => {
     );
   });
 
+  test("push sends a branch, ls-remote prints its sha, and a refused push is a typed failure", async () => {
+    const git = nodeGit();
+    const { root, remote } = seededRepo();
+    raw(root, "branch", "feature");
+    expect((await git.lsRemoteHead(root, "origin", "feature")).exitCode).toBe(2);
+    expect(await git.push(root, "origin", "feature")).toEqual({ ok: true });
+    const found = await git.lsRemoteHead(root, "origin", "feature");
+    expect(found.exitCode).toBe(0);
+    expect(found.stdout?.split(/\s+/)[0]).toBe(await git.resolveCommit(root, "feature"));
+    // A branch that does not exist locally, and a remote that is gone, are refusals, not throws.
+    expect((await git.push(root, "origin", "missing")).ok).toBe(false);
+    rmSync(remote, { recursive: true, force: true });
+    expect((await git.push(root, "origin", "feature")).ok).toBe(false);
+  });
+
   test("origin/HEAD is read as a short symbolic ref", async () => {
     const git = nodeGit();
     const { root } = seededRepo();

@@ -1,0 +1,140 @@
+import { describe, expect, test } from "vitest";
+import { GOOD_ISSUE, REPLACE } from "../issues/fixtures.js";
+import { actionRig, PLAN, seedPlan } from "./rig.js";
+
+const bodyOf = (title: string, deps = "none") =>
+  REPLACE("# Add CSV export to the report page", `# ${title}`).replace(
+    "Dependencies: none",
+    `Dependencies: ${deps}`,
+  );
+
+const followUp = (key: string, title: string, deps = "none", epic = "mvp") => ({
+  key,
+  title,
+  body: bodyOf(title, deps),
+  epic,
+});
+
+const withFollowUps = (list: unknown[]) => ({ ...PLAN, follow_ups: list });
+
+describe("create_issues (R5)", () => {
+  test("no follow-ups is a success with nothing created", async () => {
+    const rig = await actionRig();
+    seedPlan(rig);
+    expect(await rig.run("create_issues", { from: "plan" })).toMatchObject({
+      ok: true,
+      detail: { created: [] },
+    });
+  });
+
+  test("created issues carry the epic label and no marker, so the watcher does not admit them", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, { plan: withFollowUps([followUp("docs", "Document the export")]) });
+    const out = await rig.run("create_issues", { from: "plan" });
+    expect(out.ok).toBe(true);
+    const created = (out.detail as { created: Array<{ key: string; title: string }> }).created;
+    expect(created).toHaveLength(1);
+    const issue = await rig.fx.source.getIssue(created[0]?.key ?? "");
+    expect(issue?.title).toBe("Document the export");
+    expect([...(issue?.markers ?? [])]).toEqual([]);
+    expect(issue?.attributes.labels).toContain("epic:mvp");
+    expect((await rig.fx.source.listAdmittable()).map((i) => i.key)).not.toContain(created[0]?.key);
+  });
+
+  test("a placeholder naming an earlier follow-up becomes its real key", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, {
+      plan: withFollowUps([
+        followUp("first", "Build the first part"),
+        followUp("second", "Build the second part", "#{first}"),
+      ]),
+    });
+    const out = await rig.run("create_issues", { from: "plan" });
+    expect(out.ok).toBe(true);
+    const [a, b] = (out.detail as { created: Array<{ key: string }> }).created;
+    const second = await rig.fx.source.getIssue(b?.key ?? "");
+    expect(second?.body).toContain(`Dependencies: #${a?.key}`);
+    expect(second?.body).not.toContain("#{");
+  });
+
+  test("a placeholder naming a later or absent key fails the action and creates nothing for that entry", async () => {
+    for (const deps of ["#{second}", "#{ghost}"]) {
+      const rig = await actionRig();
+      seedPlan(rig, {
+        plan: withFollowUps([
+          followUp("first", "Build the first part", deps),
+          followUp("second", "Build the second part"),
+        ]),
+      });
+      const out = await rig.run("create_issues", { from: "plan" });
+      expect(out).toMatchObject({ ok: false, detail: { reason: "unresolved_placeholder" } });
+      expect(await rig.fx.source.getIssue("2")).toBeNull();
+    }
+  });
+
+  test("an invalid body fails with the findings and creates nothing for that entry", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, {
+      plan: withFollowUps([
+        followUp("good", "A fine follow-up"),
+        { key: "bad", title: "Thin", body: "# Thin\n\nnothing else\n", epic: "mvp" },
+      ]),
+    });
+    const out = await rig.run("create_issues", { from: "plan" });
+    expect(out).toMatchObject({ ok: false, detail: { reason: "invalid_follow_up", key: "bad" } });
+    expect((out.detail as { findings: unknown[] }).findings.length).toBeGreaterThan(0);
+    expect(await rig.fx.source.getIssue("2")).not.toBeNull();
+    expect(await rig.fx.source.getIssue("3")).toBeNull();
+  });
+
+  test("a second call for the same plan step does not create an issue twice", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, {
+      plan: withFollowUps([
+        followUp("first", "Build the first part"),
+        followUp("second", "Build the second part", "#{first}"),
+      ]),
+    });
+    const a = await rig.run("create_issues", { from: "plan" });
+    const b = await rig.run("create_issues", { from: "plan" });
+    expect(b).toEqual(a);
+    expect(await rig.fx.source.getIssue("4")).toBeNull();
+    expect(rig.intents().filter((i) => i.action_key.startsWith("follow_up:plan:"))).toHaveLength(2);
+  });
+
+  test("more follow-ups than follow_up_limit fails the action with a follow_up_limit notice", async () => {
+    const rig = await actionRig({ followUpLimit: 1 });
+    seedPlan(rig, {
+      plan: withFollowUps([followUp("one", "First one"), followUp("two", "Second one")]),
+    });
+    const out = await rig.run("create_issues", { from: "plan" });
+    expect(out).toMatchObject({ ok: false, detail: { reason: "follow_up_limit_exceeded" } });
+    expect(JSON.stringify(out.detail)).toContain("LIMIT HIT: follow-up tasks (follow_up_limit)");
+    expect(await rig.fx.source.getIssue("2")).toBeNull();
+    expect(rig.store.exportRun(rig.runId)?.limit_events.map((e) => e.limit_key)).toContain(
+      "follow_up_limit",
+    );
+  });
+
+  test("the follow_ups comment lists the created issue keys and titles", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, { plan: withFollowUps([followUp("docs", "Document the export")]) });
+    await rig.run("create_issues", { from: "plan" });
+    expect(await rig.run("post_comment", { kind: "follow_ups", from: "plan" })).toMatchObject({
+      ok: true,
+    });
+    const [body = ""] = await rig.comments();
+    expect(body).toContain("Document the export");
+    expect(body).toMatch(/#\d+/);
+    expect(rig.intents().map((i) => i.action_key)).toContain("comment:follow_ups");
+  });
+
+  test("a plan that is missing is an action failure", async () => {
+    const rig = await actionRig();
+    expect(await rig.run("create_issues", { from: "plan" })).toMatchObject({
+      ok: false,
+      detail: { reason: "no_plan" },
+    });
+    expect(GOOD_ISSUE).toContain("Dependencies: none");
+  });
+});

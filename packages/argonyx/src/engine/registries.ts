@@ -28,14 +28,22 @@ export interface FailureInfo {
   notices: readonly string[];
 }
 
+/** Where an action was called from, for actions whose canonical key depends on it. */
+export interface ActionInfo {
+  /** Present when the action runs from `on_failure.actions`. */
+  failure?: FailureInfo;
+  /** The `actions` step that called the action, and the action's position in that step. */
+  stepId?: string;
+  index?: number;
+}
+
 export interface EngineAction {
   name: string;
   run(
     ctx: RunContext,
     deps: EngineDeps,
     args: Record<string, unknown>,
-    /** Present when the action runs from `on_failure.actions`. */
-    info?: { failure?: FailureInfo },
+    info?: ActionInfo,
   ): Promise<ActionOutcome>;
 }
 

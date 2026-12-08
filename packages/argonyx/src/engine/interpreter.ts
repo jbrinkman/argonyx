@@ -127,10 +127,10 @@ async function runStep(
     }
     case "actions": {
       const outcomes: Array<{ name: string; ok: boolean; detail?: unknown }> = [];
-      for (const ref of step.actions) {
+      for (const [index, ref] of step.actions.entries()) {
         const action = deps.actions.resolve(ref.name);
         if (!action) return fail(`unknown_action:${ref.name}`);
-        const out = await action.run(ctx, deps, ref.args ?? {});
+        const out = await action.run(ctx, deps, ref.args ?? {}, { stepId: step.id, index });
         outcomes.push({
           name: ref.name,
           ok: out.ok,
@@ -298,7 +298,7 @@ async function runOnFailure(
     kind: "actions",
   });
   const outcomes: Array<{ name: string; ok: boolean; detail?: unknown; error?: string }> = [];
-  for (const ref of actions) {
+  for (const [index, ref] of actions.entries()) {
     const action = deps.actions.resolve(ref.name);
     if (!action) {
       outcomes.push({ name: ref.name, ok: false, error: "unknown_action" });
@@ -306,6 +306,8 @@ async function runOnFailure(
     }
     try {
       const out = await action.run(ctx, deps, ref.args ?? {}, {
+        stepId: "on_failure",
+        index,
         failure: {
           reason: failure.reason,
           ...(failure.originStepId !== undefined ? { originStepId: failure.originStepId } : {}),
