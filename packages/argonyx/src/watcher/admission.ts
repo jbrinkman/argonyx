@@ -116,7 +116,7 @@ export async function admitCandidates(
     }
 
     const route = chooseRoute(issue.attributes, project.projectSettings.settings.routing);
-    const exists = await workflowExists({
+    const lookup = await workflowExists({
       git: deps.git,
       repoPath: project.repoPath,
       ref,
@@ -124,7 +124,15 @@ export async function admitCandidates(
       builtIn: deps.builtIn,
       name: route.workflow,
     });
-    if (!exists) {
+    if (!lookup.ok) {
+      // Unknown, not missing: say nothing to the issue and look again on the next poll.
+      logger.warn(
+        { project_id: projectId, issue: issue.key },
+        `workflow "${route.workflow}" for issue #${issue.key} could not be read: ${lookup.error.split("\n")[0]}`,
+      );
+      continue;
+    }
+    if (!lookup.exists) {
       store.clearWaitingIssue(projectId, issue.key);
       await admissionNotice({
         store,

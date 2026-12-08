@@ -1,9 +1,13 @@
 import { userLibrarySource } from "../config/library.js";
 import type { Route } from "../config/project-settings.js";
+import { redact } from "../db/redact.js";
 import type { DefinitionSource } from "../definitions/sources.js";
 import { GitRefSource } from "../definitions/sources.js";
 import type { Git } from "../git/types.js";
 import type { Attributes } from "../providers/types.js";
+
+/** The outcome of looking a workflow up. */
+export type WorkflowLookup = { ok: true; exists: boolean } | { ok: false; error: string };
 
 export interface RouteChoice {
   workflow: string;
@@ -24,7 +28,11 @@ export function chooseRoute(
   return { workflow: routing.default, rule: "default" };
 }
 
-/** Whether a workflow exists in the project (default branch), the user library, or the built-ins. */
+/**
+ * Whether a workflow exists in the project (default branch), the user library, or the built-ins.
+ * A layer that cannot be read is `unreadable`, never "missing": the answer is unknown, and a
+ * wrong "missing" would fail the issue.
+ */
 export async function workflowExists(input: {
   git: Git;
   repoPath: string;
@@ -33,7 +41,7 @@ export async function workflowExists(input: {
   configRepoPath: string;
   builtIn: DefinitionSource;
   name: string;
-}): Promise<boolean> {
+}): Promise<WorkflowLookup> {
   const project = new GitRefSource({
     git: input.git,
     repoPath: input.repoPath,
@@ -48,10 +56,12 @@ export async function workflowExists(input: {
   for (const open of sources) {
     try {
       const source = await open();
-      if (source && (await source.list("workflow")).includes(input.name)) return true;
-    } catch {
-      // A layer that cannot be read has no workflow to offer.
+      if (source && (await source.list("workflow")).includes(input.name)) {
+        return { ok: true, exists: true };
+      }
+    } catch (error) {
+      return { ok: false, error: redact(error instanceof Error ? error.message : String(error)) };
     }
   }
-  return false;
+  return { ok: true, exists: false };
 }
