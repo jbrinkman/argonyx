@@ -116,7 +116,11 @@ describe("config-location: init --path and the config commands", () => {
     const env: PathEnv = {
       ...pathEnv,
       home,
-      env: { ...pathEnv.env, XDG_CONFIG_HOME: join(box.root, "xdg") },
+      env: {
+        ...pathEnv.env,
+        XDG_CONFIG_HOME: join(box.root, "xdg"),
+        APPDATA: join(box.root, "xdg"),
+      },
     };
     expect((await run({ ...box, env }, ["init"])).exitCode).toBe(0);
     await expect(readFile(configLocationFile(env), "utf8")).rejects.toThrow();
@@ -140,7 +144,10 @@ describe("config-location: init --path and the config commands", () => {
   it("init --path with an initialized default folder proceeds and says where the default is", async () => {
     const { box, pathEnv } = await bare();
     const xdg = join(box.root, "xdg");
-    const env: PathEnv = { ...pathEnv, env: { ...pathEnv.env, XDG_CONFIG_HOME: xdg } };
+    const env: PathEnv = {
+      ...pathEnv,
+      env: { ...pathEnv.env, XDG_CONFIG_HOME: xdg, APPDATA: xdg },
+    };
     expect((await run({ ...box, env }, ["init"])).exitCode).toBe(0);
     const other = join(box.root, "second");
     const again = await run({ ...box, env }, ["init", "--path", other]);
@@ -153,7 +160,10 @@ describe("config-location: init --path and the config commands", () => {
   it("init refuses when the default folder is already initialized and names it", async () => {
     const { box, pathEnv } = await bare();
     const xdg = join(box.root, "xdg");
-    const env: PathEnv = { ...pathEnv, env: { ...pathEnv.env, XDG_CONFIG_HOME: xdg } };
+    const env: PathEnv = {
+      ...pathEnv,
+      env: { ...pathEnv.env, XDG_CONFIG_HOME: xdg, APPDATA: xdg },
+    };
     expect((await run({ ...box, env }, ["init"])).exitCode).toBe(0);
     const again = await run({ ...box, env }, ["init"]);
     expect(again.exitCode).toBe(1);
