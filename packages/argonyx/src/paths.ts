@@ -75,7 +75,16 @@ export type ConfigFolder =
 export function resolveConfigFolder(options: PathEnv = {}): ConfigFolder {
   const r = resolveEnv(options);
   const override = r.env.ARGONYX_CONFIG_REPO;
-  if (override !== undefined && override !== "") return { ok: true, dir: override, source: "env" };
+  if (override !== undefined && override !== "") {
+    // A relative value would name a different folder from every directory it is run in.
+    if (!r.isAbsolute(override)) {
+      return {
+        ok: false,
+        error: `ARGONYX_CONFIG_REPO must be an absolute path (got "${override}")`,
+      };
+    }
+    return { ok: true, dir: override, source: "env" };
+  }
   const file = configLocationFile(options);
   let text: string | undefined;
   try {

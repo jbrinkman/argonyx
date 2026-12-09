@@ -31,6 +31,20 @@ describe("config-location: where the config folder is (vibe-arg-18 criteria 1 an
     expect(found).toEqual({ ok: true, dir: "/h/.config/argonyx", source: "default" });
   });
 
+  it("a relative ARGONYX_CONFIG_REPO is an error naming the variable, not a folder that depends on the current directory", async () => {
+    const { box, pathEnv } = await bare();
+    const withVar: PathEnv = {
+      ...pathEnv,
+      env: { ...pathEnv.env, ARGONYX_CONFIG_REPO: "relative/dir" },
+    };
+    const found = resolveConfigFolder(withVar);
+    expect(found.ok).toBe(false);
+    if (!found.ok) expect(found.error).toContain("ARGONYX_CONFIG_REPO");
+    const { out, exitCode } = await run({ ...box, env: withVar }, ["config", "path"]);
+    expect(exitCode).toBe(1);
+    expect(out).toContain("ARGONYX_CONFIG_REPO");
+  });
+
   it("is the folder in the pointer file when there is no variable", async () => {
     const { box, pathEnv } = await bare();
     const target = join(box.root, "mine");
