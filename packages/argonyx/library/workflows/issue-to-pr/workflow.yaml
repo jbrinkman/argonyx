@@ -138,4 +138,4 @@ punch_outs:
   build-failed:
     message: A task could not be completed within its attempt and replan limits. Review the failure, then remove the needs-human label to grant one more budget.
   qa-failed:
-    message: Final validation still failed after three rounds. Review the findings, then remove the needs-human label to grant one more round.
+    message: Final validation still failed after three rounds. Review the findings, then remove the needs-human label to grant a fresh budget of three more rounds.

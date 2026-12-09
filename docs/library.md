@@ -87,7 +87,7 @@ A punch-out pauses the run and sets `needs-human`. Removing `needs-human` approv
 | `plan-approval` | The plan is high risk | Review the plan summary comment, then remove `needs-human` |
 | `plan-failed` | No plan passed the plan rules and review | Edit the issue or comment, then remove `needs-human` |
 | `build-failed` | A task failed its attempt and replan limits | Review the failure, then remove `needs-human` to grant one more budget |
-| `qa-failed` | Final validation still failed after three rounds | Review the findings, then remove `needs-human` to grant one more round |
+| `qa-failed` | Final validation still failed after three rounds | Review the findings, then remove `needs-human` to grant a fresh budget of three more rounds |
 
 ## Customizing by forking
 
