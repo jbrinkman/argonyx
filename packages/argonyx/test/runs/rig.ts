@@ -4,7 +4,9 @@ import { join } from "node:path";
 import type { AgentRunResult } from "@argonyx/subagents";
 import { afterEach } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { loadLibrary } from "../../src/config/library.js";
 import { parseProjectSettings } from "../../src/config/project-settings.js";
+import { settingsRecordText } from "../../src/config/startup.js";
 import { DEFAULT_USER_SETTINGS, type UserSettings } from "../../src/config/user-settings.js";
 import { FsSource } from "../../src/definitions/sources.js";
 import type { ActionRegistry, EngineAction } from "../../src/engine/registries.js";
@@ -68,7 +70,10 @@ export interface RigOptions {
   workflow?: string;
   /** Extra files committed to the project's default branch. */
   files?: Record<string, string>;
+  /** The project's `projects/arg/settings.yaml` in the config folder. */
   settingsYaml?: string;
+  /** The user `settings.yaml` text the settings record carries. */
+  userSettingsYaml?: string;
   script?: Record<string, Reply[]>;
   globalCap?: number;
   perProjectCap?: number;
@@ -82,8 +87,6 @@ export interface RigOptions {
    */
   modelRuntime?: ManagerDeps["modelRuntime"] | "default";
   userSettings?: Partial<UserSettings>;
-  /** A git config repo path; when `dirty`, an uncommitted file is left in it. */
-  configRepo?: "clean" | "dirty";
   actions?: Record<string, EngineAction["run"]>;
   /** The built-in library directory to read in place; default: an empty library (just `library.yaml`). */
   builtInDir?: string;
@@ -106,9 +109,6 @@ export async function makeRig(options: RigOptions = {}) {
     ".gitignore": "setup.log\nnode_modules/\n",
     "README.md": "hello\n",
     "scripts/setup.mjs": SETUP_SCRIPT,
-    ".argonyx/workflows/flow/workflow.yaml": options.workflow ?? FLOW,
-    ".argonyx/agents/worker/agent.md": agentMd("worker"),
-    ...(options.settingsYaml ? { ".argonyx/settings.yaml": options.settingsYaml } : {}),
     ...options.files,
   };
   const fakeRepo = fake.createRepo(repo, {
@@ -117,17 +117,22 @@ export async function makeRig(options: RigOptions = {}) {
   });
   fakeRepo.setOriginHead("main");
   // The remote tracking ref, as after a push with -u.
-  const commitSha = fakeRepo.branchSha("main") as string;
-  fakeRepo.refs.set("refs/remotes/origin/main", commitSha);
+  fakeRepo.refs.set("refs/remotes/origin/main", fakeRepo.branchSha("main") as string);
 
   const builtIn = join(root, "builtin");
   await mkdir(builtIn);
   await writeFile(join(builtIn, "library.yaml"), libraryYaml());
 
+  // Everything an operator edits lives in the config folder, outside the repository.
   const configRepo = join(root, "config");
-  if (options.configRepo !== undefined) {
-    fake.createRepo(configRepo, { files: { "settings.yaml": "active_profile: default\n" } });
-    if (options.configRepo === "dirty") await writeFile(join(configRepo, "scratch.txt"), "x\n");
+  const projectDir = join(configRepo, "projects", "arg");
+  await mkdir(join(projectDir, "workflows", "flow"), { recursive: true });
+  await mkdir(join(projectDir, "agents", "worker"), { recursive: true });
+  await writeFile(join(projectDir, "workflows", "flow", "workflow.yaml"), options.workflow ?? FLOW);
+  await writeFile(join(projectDir, "agents", "worker", "agent.md"), agentMd("worker"));
+  await writeFile(join(configRepo, "settings.yaml"), options.userSettingsYaml ?? "");
+  if (options.settingsYaml) {
+    await writeFile(join(projectDir, "settings.yaml"), options.settingsYaml);
   }
 
   const { store, path: dbPath } = tempStore();
@@ -140,6 +145,20 @@ export async function makeRig(options: RigOptions = {}) {
   const parsed = parseProjectSettings(
     options.settingsYaml ? parseYaml(options.settingsYaml) : undefined,
   );
+  const builtInSource = new FsSource(options.builtInDir ?? builtIn);
+  /** What the watcher does at start: read the config folder once. */
+  const loadStartup = async () => {
+    const projectText = await readFile(join(projectDir, "settings.yaml"), "utf8").catch(() => "");
+    return {
+      settingsRecord: settingsRecordText({
+        userText: await readFile(join(configRepo, "settings.yaml"), "utf8"),
+        alias: "arg",
+        projectText,
+      }),
+      library: await loadLibrary({ configDir: configRepo, alias: "arg", builtIn: builtInSource }),
+    };
+  };
+  const startup = await loadStartup();
   const userSettings: UserSettings = {
     ...DEFAULT_USER_SETTINGS,
     profiles: { default: { tiers: { mid: "fake/mid-model" } } },
@@ -158,8 +177,8 @@ export async function makeRig(options: RigOptions = {}) {
     issueSource: fx.source,
     codeHost: new LocalCodeHost({ repoPath: repo, dir, git: fake }),
     userSettings,
-    projectSettings: { settings: parsed.settings, commitSha },
-    configRepoPath: configRepo,
+    projectSettings: { settings: parsed.settings },
+    ...startup,
   };
 
   const scripted = scriptedAgents(options.script ?? { worker: [{ ok: { status: "pass" } }] });
@@ -229,7 +248,6 @@ export async function makeRig(options: RigOptions = {}) {
     logger,
     scheduler,
     runAgent: (options.runAgent ?? scripted.run) as never,
-    builtIn: new FsSource(options.builtInDir ?? builtIn),
     git: fake,
     ...(options.exec ? { exec: options.exec } : {}),
     ...(options.realActions ? {} : { actions }),
@@ -278,6 +296,8 @@ export async function makeRig(options: RigOptions = {}) {
     comments,
     setupLog,
     configRepo,
+    projectDir,
+    loadStartup,
     dbPath,
   };
 }

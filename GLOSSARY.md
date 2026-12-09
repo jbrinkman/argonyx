@@ -61,5 +61,11 @@ A deterministic check the engine applies before or after an agent step. It retur
 _Avoid_: Validator, hook, review
 
 **Gate**:
-A validation command a project defines (build, lint, format, tests, type check) that the engine runs itself and reads from the default branch. A gate returns pass or fail as evidence; a guard turns that evidence into a verdict.
+A validation command a project defines (build, lint, format, tests, type check) that the engine runs itself and reads from the project's settings file in the config folder, never from a worktree. A gate returns pass or fail as evidence; a guard turns that evidence into a verdict.
 _Avoid_: Check, test, quality gate
+
+### Configuration
+
+**Config folder**:
+The one folder, outside every repository and worktree, that holds everything an operator edits: the user settings, each project's settings and gates, and every agent, skill and workflow. Argonyx reads it once, when the watcher starts. It is found through `ARGONYX_CONFIG_REPO`, then a pointer file, then the platform default.
+_Avoid_: Config repo, settings repo

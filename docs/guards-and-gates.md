@@ -37,11 +37,11 @@ The `scope` and `no_binaries` guards compare a snapshot taken once per step, bef
 
 ## Gate rules
 
-1. **Gates come only from the default branch.** A project's gates and setup commands are read from `.argonyx/settings.yaml` on the default branch through git, never from the worktree a run is changing. An agent cannot edit the checks that apply to its own run. The `run` text is the only command text the engine executes from a project; it is never built from issue text or agent output.
+1. **Gates come only from the config folder.** A project's gates and setup commands are read from `projects/<alias>/settings.yaml` in the config folder when the watcher starts, never from the project repository or the worktree a run is changing. The folder is outside every repository and worktree. An agent cannot edit the checks that apply to its own run. The `run` text is the only command text the engine executes from a project; it is never built from issue text or agent output.
 2. **A gate may not change the worktree.** The engine snapshots the worktree before and after each gate. If the two differ, the gate fails with `worktree_modified` and the changed paths, even when the command exited 0. Run formatters in check mode. Files covered by `.gitignore` (build output, `node_modules`) do not count. The engine does not revert the change.
 3. **Gates run with a timeout.** The default is 600 seconds, set per gate with `timeout_seconds` and not above the `step_timeout_seconds` ceiling. On expiry the process tree is killed (`SIGTERM`, then `SIGKILL` after 5 seconds, or at once when the gate is finalized first) and the gate fails. A gate is finalized when its shell exits and its output has drained for 1.5 seconds, so a background process cannot outlive it. A limit notice names the gate, its timeout, where it was set, and how to change it.
 
-Until gates are committed to the default branch, a run cannot pass the QA step. This fails safe.
+Until a project's settings file has gates, a run cannot pass the QA step. This fails safe.
 
 ## Gate shape
 

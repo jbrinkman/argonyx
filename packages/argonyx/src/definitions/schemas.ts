@@ -26,7 +26,6 @@ export interface ForkedFrom {
 export interface Provenance {
   layer: Layer;
   locator: string;
-  commitSha?: string;
   contentHash: string;
   statusHash: string;
 }

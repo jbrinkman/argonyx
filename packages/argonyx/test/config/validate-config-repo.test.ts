@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { agentMd, libraryYaml, put } from "../definitions/fixtures.js";
-import { makeTempDir, removeDir } from "../support/providers/file-support.js";
-import { gitFake, makeRepo, type Sandbox, sandbox } from "./cli-helpers.js";
+import { removeDir } from "../support/providers/file-support.js";
+import { gitFake, type Sandbox, sandbox } from "./cli-helpers.js";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -24,10 +24,7 @@ async function validate(box: Sandbox, builtIn: string, args: string[] = []) {
     useConfigRepo: true,
   });
   program.exitOverride();
-  // An empty project directory keeps the project layer out of the report.
-  const projectDir = await makeTempDir("argonyx-vp-");
-  roots.push(projectDir);
-  await program.parseAsync(["node", "argonyx", "validate", "--project-dir", projectDir, ...args]);
+  await program.parseAsync(["node", "argonyx", "validate", ...args]);
   const exitCode = Number(process.exitCode ?? 0);
   process.exitCode = undefined;
   return { out: lines.join("\n"), exitCode };
@@ -41,45 +38,121 @@ async function setup() {
   return { box, builtIn };
 }
 
-describe("validate defaults --user-library to the config repo (spec 08 R8)", () => {
-  it("picks up a committed definition in the config repo when --user-library is omitted", async () => {
+describe("validate reads the config folder (vibe-arg-18 D1)", () => {
+  it("picks up an uncommitted definition in the config folder when --user-library is omitted", async () => {
     const { box, builtIn } = await setup();
-    await makeRepo(box.root, "config/argonyx", { "agents/bad/agent.md": BAD_AGENT });
+    put(box.configRepo, "agents/bad/agent.md", BAD_AGENT);
     const { out, exitCode } = await validate(box, builtIn);
     expect(exitCode).toBe(1);
     expect(out).toContain("unknown_tool");
   });
 
-  it("ignores an uncommitted edit in the config repo", async () => {
+  it("reads a project's overrides from projects/<alias> with --project", async () => {
     const { box, builtIn } = await setup();
-    const repo = await makeRepo(box.root, "config/argonyx");
-    await mkdir(join(repo, "agents", "bad"), { recursive: true });
-    await writeFile(join(repo, "agents", "bad", "agent.md"), BAD_AGENT);
-    const { exitCode } = await validate(box, builtIn);
-    expect(exitCode).toBe(0);
+    put(box.configRepo, "projects/arg/agents/bad/agent.md", BAD_AGENT);
+    expect((await validate(box, builtIn)).exitCode).toBe(0);
+    const { out, exitCode } = await validate(box, builtIn, ["--project", "arg"]);
+    expect(exitCode).toBe(1);
+    expect(out).toContain("unknown_tool");
   });
 
-  it("an explicit --user-library wins over the config repo", async () => {
+  it("an explicit --user-library wins over the config folder", async () => {
     const { box, builtIn } = await setup();
-    await makeRepo(box.root, "config/argonyx", { "agents/bad/agent.md": BAD_AGENT });
-    const clean = await makeRepo(box.root, "explicit", { "agents/ok/agent.md": agentMd("ok") });
+    put(box.configRepo, "agents/bad/agent.md", BAD_AGENT);
+    const clean = join(box.root, "explicit");
+    put(clean, "agents/ok/agent.md", agentMd("ok"));
     const { out, exitCode } = await validate(box, builtIn, ["--user-library", clean]);
     expect(exitCode).toBe(0);
     expect(out).not.toContain("unknown_tool");
   });
 
-  it("a config repo with no commit yet validates against the built-ins only and exits 0", async () => {
+  it("an explicit --user-library that does not exist is an error, not a pass on the built-ins alone", async () => {
     const { box, builtIn } = await setup();
-    await mkdir(box.configRepo, { recursive: true });
-    await gitFake.init(box.configRepo, "main");
-    await writeFile(join(box.configRepo, "projects.yaml"), "projects: []\n");
+    const missing = join(box.root, "no-such-library");
+    const { out, exitCode } = await validate(box, builtIn, ["--user-library", missing]);
+    expect(exitCode).toBe(1);
+    expect(out).toContain(missing);
+  });
+
+  it("a --project with no folder in the config folder is an error naming the alias", async () => {
+    const { box, builtIn } = await setup();
+    await mkdir(join(box.configRepo, "projects"), { recursive: true });
+    const { out, exitCode } = await validate(box, builtIn, ["--project", "typo"]);
+    expect(exitCode).toBe(1);
+    expect(out).toContain("typo");
+  });
+
+  it("validates against the built-ins only when there is no config folder yet", async () => {
+    const { box, builtIn } = await setup();
     const { out, exitCode } = await validate(box, builtIn);
     expect(exitCode).toBe(0);
     expect(out).toMatch(/0 error\(s\)/);
   });
 
-  it("does nothing when there is no config repo at all", async () => {
+  it("an empty config folder validates cleanly", async () => {
     const { box, builtIn } = await setup();
+    await mkdir(box.configRepo, { recursive: true });
+    await writeFile(join(box.configRepo, "projects.yaml"), "projects: []\n");
     expect((await validate(box, builtIn)).exitCode).toBe(0);
+  });
+
+  describe("validate checks settings too", () => {
+    const REGISTERED = [
+      "projects:",
+      "  - project_id: p-1",
+      "    name: Arg",
+      "    alias: arg",
+      "    issue_source: { kind: file }",
+      "    code_host: { kind: local }",
+      "",
+    ].join("\n");
+
+    it("a user settings.yaml with an invalid value is an error naming the file", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(box.configRepo, { recursive: true });
+      await writeFile(join(box.configRepo, "settings.yaml"), "concurrency:\n  global: 0\n");
+      const { out, exitCode } = await validate(box, builtIn);
+      expect(exitCode).toBe(1);
+      expect(out).toContain("settings.yaml");
+      expect(out).toContain("concurrency");
+    });
+
+    it("an unknown settings key is a warning, not an error", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(box.configRepo, { recursive: true });
+      await writeFile(join(box.configRepo, "settings.yaml"), "not_a_setting: 1\n");
+      const { out, exitCode } = await validate(box, builtIn);
+      expect(exitCode).toBe(0);
+      expect(out).toContain("not_a_setting");
+      expect(out).toMatch(/0 error\(s\), [1-9]\d* warning\(s\)/);
+    });
+
+    it("a registered project's settings.yaml is checked without --project", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(join(box.configRepo, "projects", "arg"), { recursive: true });
+      await writeFile(join(box.configRepo, "projects.yaml"), REGISTERED);
+      await writeFile(join(box.configRepo, "projects", "arg", "settings.yaml"), "setup: 5\n");
+      const { out, exitCode } = await validate(box, builtIn);
+      expect(exitCode).toBe(1);
+      expect(out).toMatch(/projects[\/\\]arg[\/\\]settings\.yaml/);
+    });
+
+    it("--json carries settings errors in the same report", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(box.configRepo, { recursive: true });
+      await writeFile(join(box.configRepo, "settings.yaml"), "concurrency:\n  global: 0\n");
+      const { out, exitCode } = await validate(box, builtIn, ["--json"]);
+      expect(exitCode).toBe(1);
+      const report = JSON.parse(out) as { errors: { locator: string }[] };
+      expect(report.errors.some((e) => e.locator.includes("settings.yaml"))).toBe(true);
+    });
+
+    it("valid settings and a registered project without a settings file validate cleanly", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(box.configRepo, { recursive: true });
+      await writeFile(join(box.configRepo, "settings.yaml"), "# mine\n");
+      await writeFile(join(box.configRepo, "projects.yaml"), REGISTERED);
+      expect((await validate(box, builtIn)).exitCode).toBe(0);
+    });
   });
 });

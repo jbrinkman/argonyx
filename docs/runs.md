@@ -16,10 +16,10 @@ The slug is the issue title in lowercase ASCII kebab-case, at most 40 characters
 ## Starting a run
 
 1. Take a concurrency slot (see Caps). No slot returns `no_capacity` and creates nothing.
-2. Create the run row with its provenance: workflow, route rule, body hash, profile snapshot hash, config repo SHA, definition SHA (the base commit), branch, and worktree path. The row claims the issue's single active-run slot; a second start returns `active_run_exists`.
+2. Create the run row with its provenance: workflow, route rule, body hash, profile snapshot hash, settings hash (the user and project settings text as the watcher loaded it, stored as a payload), base commit SHA, branch, and worktree path. The row claims the issue's single active-run slot; a second start returns `active_run_exists`.
 3. Create the worktree, set `running`, and clear stale `failed`, `done`, and `needs-human` markers.
-4. Load definitions: the project layer from the run's own worktree, the user library from the config repo's default branch through git, the built-ins in place. Any validation error finishes the run `failed` (`definitions_invalid`) with every error in one comment. A dirty config repo records a closed `config_repo_dirty` preflight step with outcome `warning`.
-5. Run the project's `setup` commands once, in order, from the default branch settings. A failure finishes the run `failed` (`setup_failed`) with the failing command and the redacted output tail; the worktree is kept. Setup does not run again on resume.
+4. Check definitions: the project's overrides, the user library and the built-ins were loaded from the config folder when the watcher started, and every run of that watcher uses the same set. Any validation error against the active profile finishes the run `failed` (`definitions_invalid`) with every error in one comment. The content hash of every definition the run uses is recorded.
+5. Run the project's `setup` commands once, in order, from the project settings loaded at start. A failure finishes the run `failed` (`setup_failed`) with the failing command and the redacted output tail; the worktree is kept. Setup does not run again on resume.
 6. Run the engine.
 
 ## Markers
@@ -42,7 +42,7 @@ A global cap and a per-project cap (user settings `concurrency.global` and `conc
 
 ## Resume versus new run
 
-- **Resume**: a human approves a punch-out. The same run and worktree continue (definitions are reloaded from that worktree). The human's comments after the pause are passed to the engine. A rejection ends the run `failed` with reason `rejected`.
+- **Resume**: a human approves a punch-out. The same run and worktree continue (with the definitions this watcher loaded at start). The human's comments after the pause are passed to the engine. A rejection ends the run `failed` with reason `rejected`.
 - **New run**: the trigger is re-added after a failure or rejection, or the watcher re-admits an interrupted run. It plans from scratch in a fresh worktree (`-r<seq>`) with fresh budgets and carries `previous_run_id`.
 
 ## Cancel, shutdown, sweep, prune

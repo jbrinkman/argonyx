@@ -1,5 +1,9 @@
+import type { LoadedLibrary } from "../config/library.js";
 import { type ProjectSettings, validateProjectSettings } from "../config/project-settings.js";
-import { defaultBranchName, readProjectSettings } from "../config/project-settings-reader.js";
+import {
+  defaultBranchName,
+  type ReadProjectSettingsResult,
+} from "../config/project-settings-reader.js";
 import type { ProjectRecord } from "../config/registry.js";
 import type { UserSettings } from "../config/user-settings.js";
 import { redact } from "../db/redact.js";
@@ -16,8 +20,13 @@ import type { WatcherDeps } from "./types.js";
 export interface WatchedProject {
   record: ProjectRecord;
   repoPath: string;
-  configRepoPath: string;
   userSettings: UserSettings;
+  /** The project's settings, read once when the watcher started. Never re-read (vibe-arg-18 D3). */
+  settings: ReadProjectSettingsResult;
+  /** The user and project settings text each run records (vibe-arg-18 D10). */
+  settingsRecord: string;
+  /** The definitions, read once when the watcher started. */
+  library: LoadedLibrary;
   /** Builds the providers from the project's settings; errors make the project unavailable. */
   providers(
     settings: ProjectSettings,
@@ -27,12 +36,12 @@ export interface WatchedProject {
 export type PollResult = "polled" | "unavailable" | "backoff";
 
 export type Prepared =
-  | { ok: true; runtime: ProjectRuntime; ref: string; interval: number; maxBackoff: number }
+  | { ok: true; runtime: ProjectRuntime; interval: number; maxBackoff: number }
   | { ok: false; reason: string; interval: number; maxBackoff: number };
 
 /**
- * Checks the repository, fetches the default branch, reads the project settings from it, builds
- * the providers, and preflights them. The result is the runtime the manager and the admission
+ * Checks the repository, fetches the default branch, checks the project settings loaded at start,
+ * builds the providers, and preflights them. The result is the runtime the manager and the admission
  * code use, or the reason the project is unavailable.
  */
 export async function prepareProject(
@@ -68,9 +77,14 @@ export async function prepareProject(
       );
     }
   }
-  const read = await readProjectSettings({ repoPath: project.repoPath, git });
+  const read = project.settings;
   if (!read.ok) return fail(`project settings: ${read.errors.join("; ")}`);
   const settings = read.settings;
+  // Delivery bases its work on the default branch; settings and gates are not read from it.
+  const hasDefault =
+    (await git.resolveCommit(project.repoPath, `origin/${branch}`)) !== undefined ||
+    (await git.resolveCommit(project.repoPath, branch)) !== undefined;
+  if (!hasDefault) return fail(`default branch "${branch}" was not found in ${project.repoPath}`);
   // The file alone cannot know the user's ceilings and polling limits; check them together.
   const problems = validateProjectSettings(settings, project.userSettings);
   if (problems.length > 0) return fail(`project settings: ${problems.join("; ")}`);
@@ -93,7 +107,6 @@ export async function prepareProject(
   }
   return {
     ok: true,
-    ref: read.source === "origin" ? `origin/${branch}` : branch,
     ...polling,
     runtime: {
       record: project.record,
@@ -102,8 +115,9 @@ export async function prepareProject(
       issueSource: providers.issueSource,
       codeHost: providers.codeHost,
       userSettings: project.userSettings,
-      projectSettings: { settings, commitSha: read.commitSha },
-      configRepoPath: project.configRepoPath,
+      projectSettings: { settings },
+      settingsRecord: project.settingsRecord,
+      library: project.library,
     },
   };
 }
@@ -142,7 +156,7 @@ export async function pollProject(deps: WatcherDeps, project: WatchedProject): P
   };
 
   if (!prepared.ok) return markUnavailable(prepared.reason);
-  const { runtime, ref } = prepared;
+  const { runtime } = prepared;
   deps.polling.set(projectId, { interval, maxBackoff });
   // A project that could not be prepared at startup was not swept; close its lost runs before
   // anything is admitted, or their active claims would block new runs.
@@ -155,7 +169,7 @@ export async function pollProject(deps: WatcherDeps, project: WatchedProject): P
   try {
     const candidates = await runtime.issueSource.listAdmittable();
     await reconcileRuns(deps, runtime);
-    await admitCandidates(deps, runtime, candidates, ref);
+    await admitCandidates(deps, runtime, candidates);
   } catch (error) {
     if (!isProviderError(error)) throw error;
     return handleProviderError(deps, project, error, schedule, failBackoff, markUnavailable);

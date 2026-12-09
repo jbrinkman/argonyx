@@ -31,8 +31,6 @@ export interface DefinitionSet {
   agents: Map<string, AgentDef>;
   skills: Map<string, SkillDef>;
   workflows: Map<string, WorkflowDef>;
-  /** The user library's commit, when it was read through git. */
-  libraryCommitSha?: string;
   builtInLibraryHash: string;
 }
 
@@ -68,7 +66,6 @@ interface Candidate {
   name: string;
   files: DefinitionFile[];
   locator: string;
-  commitSha?: string;
   doc: AgentDoc | SkillDoc | WorkflowDoc;
   text: string; // prompt, skill body, or ""
 }
@@ -101,8 +98,7 @@ async function readLayer(
   layer: Layer,
   source: DefinitionSource,
   report: LoadReport,
-): Promise<{ candidates: Candidate[]; commitSha?: string }> {
-  const commitSha = source.commitSha ? await source.commitSha() : undefined;
+): Promise<{ candidates: Candidate[] }> {
   const candidates: Candidate[] = [];
   const problem = (
     code: string,
@@ -143,7 +139,7 @@ async function readLayer(
         problem("missing_file", `${dirPath} has no ${MAIN_FILE[kind]}`, locator);
         continue;
       }
-      const base = { kind, layer, files, locator, ...(commitSha ? { commitSha } : {}) };
+      const base = { kind, layer, files, locator };
       if (kind === "workflow") {
         const yaml = yamlOf(text(main));
         if (!yaml.ok) {
@@ -177,7 +173,7 @@ async function readLayer(
         candidates.push({ ...base, name: doc.name, doc, text: split.body });
     }
   }
-  return { candidates, ...(commitSha ? { commitSha } : {}) };
+  return { candidates };
 }
 
 async function checkLibraryVersion(
@@ -260,12 +256,10 @@ export async function loadDefinitions(
   if (libraryOk) sources.built_in = options.builtIn;
 
   const winners = new Map<string, Candidate>();
-  let libraryCommitSha: string | undefined;
   for (const layer of LAYERS_CLOSEST_FIRST) {
     const source = sources[layer];
     if (!source) continue;
-    const { candidates, commitSha } = await readLayer(layer, source, report);
-    if (layer === "user" && commitSha) libraryCommitSha = commitSha;
+    const { candidates } = await readLayer(layer, source, report);
     const seen = new Set<string>();
     for (const candidate of candidates) {
       const key = `${candidate.kind}:${candidate.name}`;
@@ -285,7 +279,6 @@ export async function loadDefinitions(
 
   const set = buildSet(winners, report);
   set.builtInLibraryHash = librarySetHash(await options.builtIn.allFiles());
-  if (libraryCommitSha) set.libraryCommitSha = libraryCommitSha;
   return { set, report };
 }
 
@@ -353,7 +346,6 @@ function buildSet(winners: Map<string, Candidate>, report: LoadReport): Definiti
       locator: c.locator,
       contentHash: content.get(key) as string,
       statusHash: statusOf(key),
-      ...(c.commitSha ? { commitSha: c.commitSha } : {}),
     };
     if (c.kind === "agent")
       set.agents.set(c.name, { ...(c.doc as AgentDoc), prompt: c.text, provenance });

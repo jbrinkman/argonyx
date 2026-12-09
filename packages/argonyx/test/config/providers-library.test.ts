@@ -1,17 +1,12 @@
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  configRepoIsDirty,
-  libraryCommitSha,
-  userLibrarySource,
-} from "../../src/config/library.js";
 import { DEFAULT_PROJECT_SETTINGS } from "../../src/config/project-settings.js";
 import { resolveProjectProviders } from "../../src/config/providers.js";
 import type { ProjectRecord } from "../../src/config/registry.js";
 import { clearProviders } from "../../src/providers/registry.js";
 import { fakeLogger, makeTempDir, removeDir } from "../support/providers/file-support.js";
-import { gitFake, makeRepo } from "./cli-helpers.js";
+import { gitFake } from "./cli-helpers.js";
 
 const noExec = async () => ({ stdout: "", stderr: "", code: 0 });
 
@@ -98,39 +93,5 @@ describe("resolveProjectProviders (spec 08 R9)", () => {
       git: gitFake,
     });
     expect(r.ok).toBe(false);
-  });
-});
-
-describe("user library wiring (spec 08 R8)", () => {
-  it("reads the default branch, ignores uncommitted edits, and reports its SHA", async () => {
-    const dir = await tmp();
-    const repo = await makeRepo(dir, "cfg", {
-      "agents/a/agent.md": "committed",
-    });
-    const source = await userLibrarySource(repo, gitFake);
-    if (!source) throw new Error("no source");
-    await writeFile(join(repo, "agents", "a", "agent.md"), "uncommitted edit");
-    await mkdir(join(repo, "agents", "b"));
-    await writeFile(join(repo, "agents", "b", "agent.md"), "new");
-    const fresh = await userLibrarySource(repo, gitFake);
-    expect(await fresh?.list("agent")).toEqual(["a"]);
-    const files = await fresh?.readDir("agent", "a");
-    expect(Buffer.from(files?.[0]?.bytes ?? []).toString()).toBe("committed");
-    expect(await libraryCommitSha(repo, gitFake)).toBe(await gitFake.resolveCommit(repo, "HEAD"));
-  });
-
-  it("a config repo with no commit has no library source", async () => {
-    const dir = await tmp();
-    await gitFake.init(dir, "main");
-    expect(await userLibrarySource(dir, gitFake)).toBeUndefined();
-    expect(await libraryCommitSha(dir, gitFake)).toBeUndefined();
-  });
-
-  it("configRepoIsDirty is true after an uncommitted edit and false when clean", async () => {
-    const dir = await tmp();
-    const repo = await makeRepo(dir, "cfg");
-    expect(await configRepoIsDirty(repo, gitFake)).toBe(false);
-    await writeFile(join(repo, "settings.yaml"), "x: 1\n");
-    expect(await configRepoIsDirty(repo, gitFake)).toBe(true);
   });
 });

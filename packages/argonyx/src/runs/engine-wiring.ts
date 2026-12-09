@@ -1,22 +1,15 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import type { ExtensionRef, ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
-import { configRepoIsDirty, libraryCommitSha } from "../config/library.js";
+import type { LoadedLibrary } from "../config/library.js";
 import { resolveLimits } from "../config/limits.js";
 import type { ResolvedProfile } from "../config/profiles.js";
 import type { Store } from "../db/store.js";
 import {
   type DefinitionSet,
-  type DefinitionSource,
-  EXPECTED_LIBRARY_SCHEMA_VERSION,
-  FsSource,
-  GitRefSource,
   type Issue,
   KNOWN_ACTIONS,
   KNOWN_CHECKS,
   KNOWN_GUARDS,
   KNOWN_TOOLS,
-  loadDefinitions,
   validateDefinitions,
   type WorkflowDef,
 } from "../definitions/index.js";
@@ -40,36 +33,14 @@ function format(issue: Issue): string {
 }
 
 /**
- * Loads the project layer from the run's own worktree (frozen at creation, so auditable), the
- * user library at `librarySha` (the commit recorded on the run, read through git; no user layer
- * when there is none), and the built-in library in place, then validates them together against
- * the real name sets and the active profile.
+ * Validates the definitions the watcher loaded at start against the real name sets and the run's
+ * active profile. Nothing is read here: the set is the one every run of this watcher uses.
  */
-export async function loadRunDefinitions(input: {
-  project: ProjectRuntime;
-  worktreePath: string;
-  librarySha: string | undefined;
-  git: Git;
-  builtIn: DefinitionSource;
+export function checkRunDefinitions(input: {
+  library: LoadedLibrary;
   profile: ResolvedProfile;
-}): Promise<LoadedDefinitions> {
-  const { project, worktreePath } = input;
-  const projectDir = join(worktreePath, ".argonyx");
-  const libraryMissing = input.librarySha !== undefined && !existsSync(project.configRepoPath);
-  const user =
-    input.librarySha !== undefined && !libraryMissing
-      ? new GitRefSource({
-          git: input.git,
-          repoPath: project.configRepoPath,
-          ref: input.librarySha,
-        })
-      : undefined;
-  const { set, report } = await loadDefinitions({
-    ...(existsSync(projectDir) ? { project: new FsSource(projectDir) } : {}),
-    ...(user ? { user } : {}),
-    builtIn: input.builtIn,
-    expectedLibrarySchemaVersion: EXPECTED_LIBRARY_SCHEMA_VERSION,
-  });
+}): LoadedDefinitions {
+  const { set, report } = input.library;
   const result = validateDefinitions(
     set,
     {
@@ -82,31 +53,7 @@ export async function loadRunDefinitions(input: {
     },
     report,
   );
-  const errors = result.errors.map(format);
-  if (libraryMissing) {
-    // The run recorded a user layer. Running without it would silently swap in lower-layer
-    // definitions that the audit trail does not show, so the load fails instead.
-    errors.unshift(
-      `the user library recorded at commit ${input.librarySha} cannot be loaded: ${project.configRepoPath} does not exist`,
-    );
-  }
-  return { set, errors, warnings: result.warnings.map(format) };
-}
-
-/** The user library's commit and whether its config repo has uncommitted changes. */
-export async function configRepoState(
-  project: ProjectRuntime,
-  git: Git,
-): Promise<{ sha?: string; dirty: boolean }> {
-  if (!existsSync(project.configRepoPath)) return { dirty: false };
-  const sha = await libraryCommitSha(project.configRepoPath, git);
-  let dirty = false;
-  try {
-    dirty = await configRepoIsDirty(project.configRepoPath, git);
-  } catch {
-    // Not a git repository: nothing to warn about.
-  }
-  return { ...(sha !== undefined ? { sha } : {}), dirty };
+  return { set, errors: result.errors.map(format), warnings: result.warnings.map(format) };
 }
 
 export interface EngineWiring {

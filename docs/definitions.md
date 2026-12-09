@@ -54,11 +54,11 @@ The only form is `${{ steps.<id>.result.<field> <op> <literal> }}`. `<op>` is `=
 
 | Layer | Source | Read |
 |---|---|---|
-| `project` | the project's `.argonyx/` | from the worktree |
-| `user` | the user library (the private config repo) | from a git ref through `git`, with the commit SHA recorded |
-| `built_in` | `packages/argonyx/library/` | in place, never copied |
+| `project` | `projects/<alias>/` in the config folder | from disk, when the watcher starts |
+| `user` | `agents/`, `skills/`, `workflows/` in the config folder | from disk, when the watcher starts |
+| `built_in` | `packages/argonyx/library/` | the upstream that `init` and `update` copy from |
 
-The closest layer wins per kind and name, and each loaded definition records its provenance: layer, locator, commit SHA (git sources), and both hashes. The loader reads local files and git objects only. It never reads `~/.pi` or any other machine configuration.
+The closest layer wins per kind and name, and each loaded definition records its provenance: layer, locator, and both hashes. The loader reads local files only. `argonyx init` copies every built-in into the user layer with a `forked_from` record, so after `init` the copies are what runs use, because a copy shadows its built-in; see [configuration](configuration.md) for `update`. It never reads `~/.pi` or any other machine configuration.
 
 `library.yaml` in the built-in library holds `schema_version`. When it differs from the version the running Argonyx expects, loading returns a fatal `library_version_mismatch` problem and a run must not start. Restart Argonyx after an update.
 
@@ -77,7 +77,7 @@ An agent references its skills. A workflow references every agent it names (step
 
 ## Validation
 
-`argonyx validate [--project-dir <path>] [--user-library <path>] [--json]` loads and validates every layer, prints every error and warning with its locator, and exits 1 on any error. `--project-dir` is the project root, and the definitions are read from `<path>/.argonyx/` (default: the current directory). `--user-library` is a git repository read at its committed `HEAD`. Until a profile exists (spec 08), the tier set is empty, so the tier check is skipped with a `tiers_unchecked` warning.
+`argonyx validate [--project <alias>] [--user-library <path>] [--json]` loads and validates every layer, and also checks `settings.yaml` and the `projects/<alias>/settings.yaml` of the `--project` (else every registered project) for invalid YAML and values (unknown keys are warnings). It prints every error and warning with its locator and exits 1 on any error. `--project` reads that project's overrides from `projects/<alias>/` in the config folder. `--user-library` is a folder to read instead of the config folder. Until a profile exists (spec 08), the tier set is empty, so the tier check is skipped with a `tiers_unchecked` warning.
 
 Load problems (missing required fields, unknown keys as warnings, duplicate names in a layer, loops and plans without their bounds, a bad `extensions` list) and validator rules arrive in one report.
 

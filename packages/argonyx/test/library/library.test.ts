@@ -118,7 +118,7 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
     program.exitOverride();
     try {
       process.exitCode = undefined;
-      await program.parseAsync(["node", "argonyx", "validate", "--project-dir", LIBRARY_DIR]);
+      await program.parseAsync(["node", "argonyx", "validate", "--user-library", LIBRARY_DIR]);
       expect(process.exitCode ?? 0).toBe(0);
       expect(lines.join("\n")).toContain("0 error(s)");
     } finally {

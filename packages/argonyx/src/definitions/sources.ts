@@ -1,6 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
-import type { Git } from "../git/types.js";
 
 export type DefinitionKind = "agent" | "skill" | "workflow";
 
@@ -18,7 +17,7 @@ export interface DefinitionFile {
   bytes: Uint8Array;
 }
 
-/** Local files and git objects only. Never reads `~/.pi` or any other machine configuration (spec 04 D12). */
+/** Local files only. Never reads `~/.pi` or any other machine configuration (spec 04 D12). */
 export interface DefinitionSource {
   /** Definition names of a kind, sorted. */
   list(kind: DefinitionKind): Promise<string[]>;
@@ -30,8 +29,6 @@ export interface DefinitionSource {
   allFiles(): Promise<DefinitionFile[]>;
   /** A human-readable location for a path under the source root, for provenance and problem reports. */
   locator(path: string): string;
-  /** Present for a git-backed source: the commit the reads come from. */
-  commitSha?(): Promise<string>;
 }
 
 const CR = 0x0d;
@@ -120,93 +117,5 @@ export class FsSource implements DefinitionSource {
     };
     await walk(relDir);
     return files.sort(byPath);
-  }
-}
-
-export interface GitRefSourceOptions {
-  git: Git;
-  repoPath: string;
-  ref: string;
-  /** A directory inside the repository that holds `agents/`, `skills/`, `workflows/`. Default: the root. */
-  subdir?: string;
-}
-
-/** Reads committed content at a ref through `Git`, never the working tree. */
-export class GitRefSource implements DefinitionSource {
-  private readonly git: Git;
-  private readonly repoPath: string;
-  private readonly ref: string;
-  private readonly subdir: string;
-  private sha: Promise<string> | undefined;
-
-  constructor(options: GitRefSourceOptions) {
-    this.git = options.git;
-    this.repoPath = options.repoPath;
-    this.ref = options.ref;
-    this.subdir = options.subdir ?? "";
-  }
-
-  commitSha(): Promise<string> {
-    this.sha ??= this.git.resolveCommit(this.repoPath, this.ref).then((sha) => {
-      if (sha === undefined) throw new Error(`cannot resolve ${this.ref} in ${this.repoPath}`);
-      return sha;
-    });
-    return this.sha;
-  }
-
-  locator(path: string): string {
-    return `${this.repoPath}@${this.ref}:${this.path(path)}`;
-  }
-
-  async list(kind: DefinitionKind): Promise<string[]> {
-    const prefix = this.path(KIND_DIRECTORY[kind]);
-    const paths = await this.lsTree(prefix);
-    const names = new Set<string>();
-    for (const path of paths) {
-      const rest = path.slice(prefix.length + 1);
-      const slash = rest.indexOf("/");
-      if (slash > 0) names.add(rest.slice(0, slash));
-    }
-    return [...names].sort();
-  }
-
-  async readDir(kind: DefinitionKind, name: string): Promise<DefinitionFile[]> {
-    const dir = this.path(posix.join(KIND_DIRECTORY[kind], name));
-    return this.readFiles(dir);
-  }
-
-  async readRootFile(path: string): Promise<Uint8Array | undefined> {
-    const full = this.path(path);
-    const paths = await this.lsTree(full);
-    if (!paths.includes(full)) return undefined;
-    return normalizeLineEndings(await this.show(full));
-  }
-
-  async allFiles(): Promise<DefinitionFile[]> {
-    return this.readFiles(this.subdir);
-  }
-
-  private path(rel: string): string {
-    return this.subdir === "" ? rel : posix.join(this.subdir, rel);
-  }
-
-  private async readFiles(dir: string): Promise<DefinitionFile[]> {
-    const paths = await this.lsTree(dir);
-    const files: DefinitionFile[] = [];
-    for (const path of paths) {
-      const rel = dir === "" ? path : path.slice(dir.length + 1);
-      files.push({ path: rel, bytes: normalizeLineEndings(await this.show(path)) });
-    }
-    return files.sort(byPath);
-  }
-
-  /** Blob paths under a directory (or the exact file) at the resolved commit. */
-  private async lsTree(path: string): Promise<string[]> {
-    const paths = await this.git.lsTree(this.repoPath, await this.commitSha(), path);
-    return path === "" ? paths : paths.filter((p) => p === path || p.startsWith(`${path}/`));
-  }
-
-  private async show(path: string): Promise<Uint8Array> {
-    return this.git.showBlob(this.repoPath, await this.commitSha(), path);
   }
 }

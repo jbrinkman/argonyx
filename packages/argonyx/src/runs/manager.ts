@@ -3,10 +3,11 @@ import { existsSync } from "node:fs";
 import type { ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
 import { createActionRegistry } from "../actions/registry.js";
 import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config/profiles.js";
+import { sha256 } from "../db/hash.js";
 import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
 import type { RunRow } from "../db/types.js";
-import type { DefinitionSet, DefinitionSource } from "../definitions/index.js";
+import type { DefinitionSet } from "../definitions/index.js";
 import { executeRun, resumeRun } from "../engine/interpreter.js";
 import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps, RunOutcome as EngineOutcome, RunContext } from "../engine/types.js";
@@ -14,7 +15,7 @@ import type { ProcessRunner } from "../gates/process.js";
 import { runGates } from "../gates/runner.js";
 import type { Git } from "../git/types.js";
 import type { Issue, Marker } from "../providers/types.js";
-import { buildEngineDeps, configRepoState, loadRunDefinitions } from "./engine-wiring.js";
+import { buildEngineDeps, checkRunDefinitions } from "./engine-wiring.js";
 import { errorText } from "./errors.js";
 import { sharedModelRuntime } from "./model-runtime.js";
 import {
@@ -37,8 +38,6 @@ export interface ManagerDeps {
   logger: StructuredLogger;
   scheduler: RunScheduler;
   runAgent: typeof runAgent;
-  /** The built-in library, read in place from the running Argonyx version. */
-  builtIn: DefinitionSource;
   git: Git;
   /** Starts setup commands. Default: a real process. */
   exec?: ProcessRunner;
@@ -273,7 +272,6 @@ export class RunManager {
       return { ok: false, reason: "worktree_failed", detail: errorText(error) };
     }
     for (const warning of plan.warnings) deps.logger.warn({ project_id: projectId }, warning);
-    const lib = await configRepoState(project, this.git);
     const snapshot = snapshotProfile(profile.profile);
     const runId = (deps.newId ?? randomUUID)();
     const created = store.createRun({
@@ -286,7 +284,7 @@ export class RunManager {
       ...(admission.previousRunId !== undefined ? { previousRunId: admission.previousRunId } : {}),
       bodyHash: store.putPayload(issue.body, "issue_body"),
       profileSnapshotHash: snapshot.hash,
-      ...(lib.sha !== undefined ? { libraryCommitSha: lib.sha } : {}),
+      settingsHash: store.putPayload(project.settingsRecord, "settings"),
       definitionCommitSha: plan.baseSha,
       branch: plan.branch,
       worktreePath: plan.path,
@@ -332,16 +330,8 @@ export class RunManager {
         return { ok: false, reason: "provider_unavailable", detail };
       }
 
-      const loaded = await loadRunDefinitions({
-        project,
-        worktreePath: plan.path,
-        librarySha: lib.sha,
-        git: this.git,
-        builtIn: deps.builtIn,
-        profile: profile.profile,
-      });
+      const loaded = checkRunDefinitions({ library: project.library, profile: profile.profile });
       this.recordDefinitions(runId, loaded.set);
-      if (lib.dirty) this.recordDirtyConfig(runId, project, lib.sha);
       const workflow = loaded.set.workflows.get(admission.workflowName);
       const errors = [
         ...loaded.errors,
@@ -428,6 +418,42 @@ export class RunManager {
     return run;
   }
 
+  /** What differs between what the run recorded at start and what this watcher loaded now. */
+  private driftSinceStart(run: RunRow, set: DefinitionSet, settingsRecord: string): string[] {
+    const drift: string[] = [];
+    const recordedList = this.store.exportRun(run.run_id)?.definitions ?? [];
+    for (const recorded of recordedList) {
+      const group =
+        recorded.kind === "agent"
+          ? set.agents
+          : recorded.kind === "skill"
+            ? set.skills
+            : set.workflows;
+      const now = group.get(recorded.name);
+      if (!now) drift.push(`${recorded.kind} "${recorded.name}" is gone since the run started`);
+      else if (now.provenance.contentHash !== recorded.content_hash) {
+        drift.push(`${recorded.kind} "${recorded.name}" changed since the run started`);
+      }
+    }
+    // A definition added since the start would reach the plan's catalog without being recorded.
+    const recordedKeys = new Set(recordedList.map((r) => `${r.kind}:${r.name}`));
+    for (const [kind, group] of [
+      ["agent", set.agents],
+      ["skill", set.skills],
+      ["workflow", set.workflows],
+    ] as const) {
+      for (const name of group.keys()) {
+        if (!recordedKeys.has(`${kind}:${name}`)) {
+          drift.push(`${kind} "${name}" was added since the run started`);
+        }
+      }
+    }
+    if (run.settings_hash !== null && sha256(redact(settingsRecord)) !== run.settings_hash) {
+      drift.push("the settings changed since the run started");
+    }
+    return drift;
+  }
+
   private recordDefinitions(runId: string, set: DefinitionSet): void {
     const rows = [
       ...[...set.agents.values()].map((d) => ["agent", d] as const),
@@ -443,19 +469,6 @@ export class RunManager {
       evalStatus: "never_evaluated" as const,
     }));
     this.store.recordRunDefinitions(runId, rows);
-  }
-
-  /** The audit trail has no warning event kind, so the warning is a closed preflight step. */
-  private recordDirtyConfig(runId: string, project: ProjectRuntime, sha: string | undefined): void {
-    const reason = `the config repo ${project.configRepoPath} has uncommitted changes; the user library is read from its committed default branch${sha ? ` (${sha})` : ""}, so those changes are ignored`;
-    this.deps.logger.warn({ project_id: project.record.project_id, run_id: runId }, reason);
-    const stepId = this.store.startStep({
-      runId,
-      path: "preflight/config_repo_dirty",
-      stepKey: "config_repo_dirty",
-      kind: "check",
-    });
-    this.store.appendStepEvent({ stepId, kind: "finished", outcome: "warning", reason });
   }
 
   private async runSetup(active: ActiveRun, baseSha: string): Promise<"ok" | "ended"> {
@@ -927,23 +940,39 @@ export class RunManager {
         flag: deps.profile?.flag,
         env: deps.profile?.env,
       });
-      if (!profile.ok)
-        return failed({ ok: false, reason: "definitions_invalid", detail: profile.error });
-      const loaded = await loadRunDefinitions({
-        project,
-        worktreePath,
-        librarySha: run.library_commit_sha ?? undefined,
-        git: this.git,
-        builtIn: deps.builtIn,
-        profile: profile.profile,
-      });
+      // A rejection does not depend on the changed definitions or settings, so it ends the run
+      // even when they block an approval. Otherwise the paused run would keep the issue's claim.
+      const refuse = async (detail: string): Promise<ResumeResult> => {
+        if (resolution.kind !== "rejected") {
+          return failed({ ok: false, reason: "definitions_invalid", detail });
+        }
+        active.abandon();
+        await this.cancel(
+          runId,
+          `rejected while the definitions or settings had changed: ${detail}`,
+          resolution.actor,
+        );
+        return { ok: true, runId };
+      };
+      if (!profile.ok) return refuse(profile.error);
+      const loaded = checkRunDefinitions({ library: project.library, profile: profile.profile });
       const workflow = loaded.set.workflows.get(run.workflow);
       if (loaded.errors.length > 0 || !workflow) {
         const detail = [
           ...loaded.errors,
           ...(workflow ? [] : [`workflow "${run.workflow}" not found`]),
         ].join("; ");
-        return failed({ ok: false, reason: "definitions_invalid", detail });
+        return refuse(detail);
+      }
+
+      // The definitions and settings must be the ones the run started with. A stored resume
+      // position only means something against the same workflow, and the audit rows describe what
+      // ran. On a change the run stays paused: restore the file, or cancel and re-run the issue.
+      const drift = this.driftSinceStart(run, loaded.set, project.settingsRecord);
+      if (drift.length > 0) {
+        return refuse(
+          `${drift.join("; ")}; restore it, or cancel this run and run the issue again`,
+        );
       }
 
       const pausedAt = [...(store.exportRun(runId)?.events ?? [])]

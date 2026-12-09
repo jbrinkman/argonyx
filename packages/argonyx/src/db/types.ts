@@ -62,6 +62,7 @@ export interface RunRow {
   profile_snapshot_hash: string | null;
   library_commit_sha: string | null;
   definition_commit_sha: string | null;
+  settings_hash: string | null;
   branch: string | null;
   worktree_path: string | null;
   at: string;

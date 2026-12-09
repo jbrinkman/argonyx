@@ -1,3 +1,4 @@
+import type { LoadedLibrary } from "../config/library.js";
 import type { ProjectSettings } from "../config/project-settings.js";
 import type { ProjectRecord } from "../config/registry.js";
 import type { UserSettings } from "../config/user-settings.js";
@@ -12,9 +13,15 @@ export interface ProjectRuntime {
   issueSource: IssueSource;
   codeHost: CodeHost;
   userSettings: UserSettings;
-  /** The default-branch settings snapshot (spec 08) and the commit it was read from. */
-  projectSettings: { settings: ProjectSettings; commitSha: string };
-  configRepoPath: string;
+  /** The project settings as loaded when the watcher started (vibe-arg-18 D3). */
+  projectSettings: { settings: ProjectSettings };
+  /**
+   * The user and project settings text as loaded at start. Every run stores it as a payload and
+   * records its hash (vibe-arg-18 D10).
+   */
+  settingsRecord: string;
+  /** The definitions loaded when the watcher started; every run of this watcher uses this set. */
+  library: LoadedLibrary;
 }
 
 export interface Admission {

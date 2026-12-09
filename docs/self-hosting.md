@@ -18,17 +18,17 @@ pnpm build
 
 Run every `argonyx` command in this guide from the clone as `pnpm argonyx <command>`, for example `pnpm argonyx init`. Building does not put `argonyx` on your `PATH`.
 
-## 3. Create the config repo
+## 3. Create the config folder
 
 ```
 pnpm argonyx init
 ```
 
-This creates the private config repo with `settings.yaml`, `projects.yaml`, and an empty user library. Use `--path <dir>` to choose a location, and set `ARGONYX_CONFIG_REPO` to the same directory so later commands find it. Commit it and push it to a private remote. Nothing is committed for you.
+This creates the config folder with `settings.yaml`, `projects.yaml`, and a copy of every built-in agent and workflow, so you edit the copies and never Argonyx's source. Use `--path <dir>` to choose a location; Argonyx remembers it, so later commands find it with no environment variable (`argonyx config path` shows where it is). Putting the folder in Git is optional and nothing requires it.
 
 ## 4. Map a profile
 
-The library's agents use two tiers, `reasoning` and `build`. Add a profile that maps both and make it active in the config repo's `settings.yaml`:
+The library's agents use two tiers, `reasoning` and `build`. Add a profile that maps both and make it active in the config folder's `settings.yaml`:
 
 ```yaml
 active_profile: work
@@ -39,7 +39,7 @@ profiles:
       build: provider/model-id
 ```
 
-Commit the change. A run fails before it starts when the active profile does not map both tiers. `argonyx validate` reads the user library from the committed default branch, so uncommitted edits are ignored.
+Restart the watcher after you save: settings are read once, when it starts. A run fails before it starts when the active profile does not map both tiers. `argonyx validate` reads the config folder as it is on disk and checks `settings.yaml`, each project's settings, and the definitions for syntax and valid values. It does not check that the active profile maps every tier an agent uses; that is reported when a run starts.
 
 ## 5. Create the labels
 
@@ -53,7 +53,7 @@ On GitHub the markers are labels. Argonyx creates them (with `gh label create --
 | `failed` | `argonyx:failed` |
 | `done` | `argonyx:done` |
 
-Every issue also carries exactly one `epic:<name>` label. These are ordinary labels, not markers. Create the epic labels you use, for example `epic:mvp`. To rename a marker label, set `labels` in the project's `.argonyx/settings.yaml`.
+Every issue also carries exactly one `epic:<name>` label. These are ordinary labels, not markers. Create the epic labels you use, for example `epic:mvp`. To rename a marker label, set `labels` in the project's `projects/<alias>/settings.yaml` in the config folder.
 
 ## 6. Board setup
 
@@ -65,11 +65,11 @@ Argonyx does not read or write a project board. If you keep a GitHub Project, fi
 pnpm argonyx project add /path/to/repository --alias arg
 ```
 
-For the Argonyx repository itself, use a short alias such as `arg`. The command takes `owner/repo` from the `origin` remote, runs both provider preflights (a failure registers nothing and prints the reason), writes the record, and adds `.argonyx/worktrees/` to the repository's git exclude file. Pass `--provider file` to use the local file provider instead of GitHub.
+For the Argonyx repository itself, use a short alias such as `arg`. The command takes `owner/repo` from the `origin` remote, runs both provider preflights (a failure registers nothing and prints the reason), writes the record and the project's settings file in the config folder, and adds `.argonyx/worktrees/` to the repository's git exclude file. Pass `--provider file` to use the local file provider instead of GitHub.
 
 ## 8. Gates, setup, and routes
 
-`project add` writes suggested `setup` and `gates` to `.argonyx/settings.yaml` when that file does not exist. Review them. They are read from the **default branch** through git, never from the worktree a run is changing, so they take effect only once committed and pushed there. Until gates are committed to the default branch, a run cannot pass QA.
+`project add` writes suggested `setup` and `gates` to `projects/<alias>/settings.yaml` in the config folder when that file does not exist (a repository `.argonyx/settings.yaml` is copied there once instead). Review them. The folder is outside every repository and worktree, so a run cannot change the gates that apply to it, and nothing needs committing or pushing.
 
 ```yaml
 setup:
@@ -87,16 +87,16 @@ routing:
 - `routing.default` is `issue-to-pr`. Add `routes` to send labelled issues to other workflows.
 - Gates and setup commands run in your normal environment with your real `HOME`. There is no sandbox yet.
 
-Commit `.argonyx/settings.yaml` to the default branch.
+Restart the watcher after you edit the file.
 
 ## 9. Check the setup
 
 ```
-pnpm argonyx validate --project-dir /path/to/repository
+pnpm argonyx validate --project arg
 pnpm argonyx project list
 ```
 
-`validate` reports every problem in that project's definitions, the user library, and the built-ins. Without `--project-dir` it reads the current directory, so run it from the registered repository or pass the flag. `project list` shows `ok` for a project that is ready.
+`validate` reports every problem in that project's overrides, the user library in the config folder, and the built-ins. `project list` shows `ok` for a project that is ready.
 
 ## 10. Run the watcher
 
@@ -104,7 +104,7 @@ pnpm argonyx project list
 pnpm argonyx watch
 ```
 
-One watcher runs per installation. Use `argonyx watch --once` to poll every project once, wait for the runs it started, and exit. See [the watcher](watcher.md).
+One watcher runs per installation. It reads every settings file and definition when it starts, so restart it after an edit, and it prints a line when built-in changes are waiting (`argonyx update list`). Use `argonyx watch --once` to poll every project once, wait for the runs it started, and exit. See [the watcher](watcher.md).
 
 ## 11. File the first issue
 
@@ -119,7 +119,7 @@ While it runs, `argonyx:running` is set. When it needs you it sets `argonyx:need
 | Symptom | Cause |
 |---|---|
 | The run fails at once with a tier error | The active profile does not map `reasoning` and `build` |
-| QA fails with no gates configured | `gates.final` is empty on the default branch |
+| QA fails with no gates configured | `gates.final` is empty in the project's settings file in the config folder |
 | Agents report missing tools or hooks in the worktree | `setup` has no install command |
-| A settings change has no effect | It is not committed to the default branch |
+| A settings or definition change has no effect | The watcher has not been restarted since the edit |
 | The issue is not picked up | It lacks the trigger label, has an open dependency, or the project is marked unavailable (see the watcher log) |

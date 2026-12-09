@@ -4,8 +4,9 @@ import { readPathsFile, readProjectList } from "../config/registry.js";
 import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
 import type { Git } from "../git/types.js";
-import { configRepoPath, dbPath, type PathEnv, pathsFile } from "../paths.js";
+import { dbPath, type PathEnv, pathsFile } from "../paths.js";
 import { type PruneAction, pruneRuns } from "../runs/sweep.js";
+import { requireConfigFolder } from "./config-folder.js";
 
 export interface PruneDeps {
   write: (line: string) => void;
@@ -33,7 +34,9 @@ function fail(deps: PruneDeps, message: string): void {
 
 async function prune(options: PruneOptions, deps: PruneDeps): Promise<void> {
   const env = deps.pathEnv;
-  const { projects, errors } = await readProjectList(configRepoPath(env));
+  const configDir = requireConfigFolder(deps);
+  if (configDir === undefined) return;
+  const { projects, errors } = await readProjectList(configDir);
   if (errors.length > 0) return fail(deps, errors.join("; "));
   const paths = await readPathsFile(pathsFile(env));
   if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));

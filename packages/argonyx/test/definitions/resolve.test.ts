@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadDefinitions, plannableAgents } from "../../src/definitions/resolve.js";
-import { FsSource, GitRefSource } from "../../src/definitions/sources.js";
-import { FakeGit } from "../support/fake-git.js";
+import { FsSource } from "../../src/definitions/sources.js";
 import { agentMd, layerDir, libraryYaml, put, skillMd } from "./fixtures.js";
 
 function builtIn(): string {
@@ -88,22 +87,6 @@ describe("loadDefinitions layering (spec 04 R3, D3)", () => {
     const two = await make("two");
     expect(two?.contentHash).toBe(one?.contentHash);
     expect(two?.statusHash).not.toBe(one?.statusHash);
-  });
-
-  it("records the user library's commit SHA when it is read through git", async () => {
-    const b = builtIn();
-    const repo = layerDir();
-    const git = new FakeGit();
-    const fake = git.createRepo(repo, { files: { "agents/u/agent.md": agentMd("u") } });
-    const loaded = await loadDefinitions({
-      user: new GitRefSource({ git, repoPath: repo, ref: "main" }),
-      builtIn: new FsSource(b),
-      expectedLibrarySchemaVersion: 1,
-    });
-    const sha = fake.branchSha("main");
-    expect(loaded.set.libraryCommitSha).toBe(sha);
-    expect(loaded.set.agents.get("u")?.provenance.commitSha).toBe(sha);
-    expect(loaded.set.agents.get("u")?.provenance.layer).toBe("user");
   });
 });
 

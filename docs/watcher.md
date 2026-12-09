@@ -9,6 +9,10 @@ argonyx watch --once   # poll every project once, wait for the runs it started, 
 
 Only one watcher runs per installation. It takes a lock file (`watch.lock`) in the data directory; a second watcher exits with a message naming the holder. A lock that its owner stopped refreshing (a crash) is taken over after about ten seconds. A second SIGINT or SIGTERM while shutting down exits immediately.
 
+## Settings and definitions are read once
+
+When the watcher starts it reads the user settings, every project's settings and every definition from the config folder, prints each settings file it loaded with its hash, and holds them in memory for the life of the process. Nothing is re-read on a poll or a tick, so no run sees a half-written file or two versions of a setting, and every run of one watcher uses the same settings, caps and definitions. A change takes effect when the watcher is restarted. A project whose settings are invalid at start is marked unavailable with the reason and stays so until restart. If built-in definitions have changed upstream, the watcher prints one line, `N definitions have updates; run argonyx update list`, and continues; it never changes a definition file (see `argonyx update`). `argonyx update` refuses to run while the watcher holds its lock.
+
 ## Polling settings
 
 | Setting | Default | Meaning |
@@ -16,7 +20,7 @@ Only one watcher runs per installation. It takes a lock file (`watch.lock`) in t
 | `polling.poll_interval_minutes` | 1 | How often a project is polled (at least 1) |
 | `polling.poll_max_backoff_minutes` | 15 | The longest wait after failures or while an issue waits on a dependency (at least the interval) |
 
-Set them in the user `settings.yaml`; a project's `.argonyx/settings.yaml` may override both.
+Set them in the user `settings.yaml`; a project's `projects/<alias>/settings.yaml` in the config folder may override both.
 
 A tick runs every 5 seconds. It polls each project whose next poll time has come, starting after the project served last, so one busy project cannot starve the others.
 

@@ -1,5 +1,4 @@
-import { join } from "node:path";
-import { FsSource } from "../../src/definitions/sources.js";
+import { readProjectSettings } from "../../src/config/project-settings-reader.js";
 import type { IssueSource } from "../../src/providers/types.js";
 import { CapacityTracker } from "../../src/watcher/capacity.js";
 import type { WatchedProject } from "../../src/watcher/poll.js";
@@ -28,6 +27,8 @@ export interface WatchRig extends Rig {
   /** Polls without waiting for runs. */
   pollNow(): Promise<void>;
   watcher: Watcher;
+  /** What stopping and starting the watcher does: read the config folder again. */
+  restart(): Promise<void>;
 }
 
 const ROUTE_FLOW = "routing:\n  default: flow\n";
@@ -72,7 +73,6 @@ export async function makeWatchRig(options: RigOptions = {}): Promise<WatchRig> 
     manager: rig.manager,
     logger,
     git: rig.git,
-    builtIn: new FsSource(options.builtInDir ?? join(rig.root, "builtin")),
     now: () => clock.now,
     capacity: new CapacityTracker(rig.store, logger),
     swept: new Set(),
@@ -81,8 +81,16 @@ export async function makeWatchRig(options: RigOptions = {}): Promise<WatchRig> 
   const watched: WatchedProject = {
     record: rig.project.record,
     repoPath: rig.repo,
-    configRepoPath: rig.configRepo,
     userSettings: rig.project.userSettings,
+    settings: {
+      ok: true,
+      settings: rig.project.projectSettings.settings,
+      text: "",
+      contentHash: "",
+      warnings: [],
+    },
+    settingsRecord: rig.project.settingsRecord,
+    library: rig.project.library,
     providers: () => ({ ok: true, issueSource: source, codeHost: rig.project.codeHost }),
   };
   const watcher = new Watcher(deps, [watched]);
@@ -95,6 +103,12 @@ export async function makeWatchRig(options: RigOptions = {}): Promise<WatchRig> 
     calls,
     override,
     watcher,
+    async restart() {
+      watched.settings = await readProjectSettings({ configDir: rig.configRepo, alias: "arg" });
+      const loaded = await rig.loadStartup();
+      watched.settingsRecord = loaded.settingsRecord;
+      watched.library = loaded.library;
+    },
     async pollNow() {
       const { pollProject } = await import("../../src/watcher/poll.js");
       await pollProject(deps, watched);

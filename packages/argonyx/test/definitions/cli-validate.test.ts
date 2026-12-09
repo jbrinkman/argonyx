@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
-import { FakeGit } from "../support/fake-git.js";
+import { gitFake } from "../config/cli-helpers.js";
 import { agentMd, layerDir, libraryYaml, put } from "./fixtures.js";
 
 afterEach(() => {
@@ -8,10 +8,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function run(args: string[], builtInDir?: string, git: FakeGit = new FakeGit()) {
+async function run(args: string[], builtInDir?: string) {
   const lines: string[] = [];
   const program = buildProgram((line) => lines.push(line), {
-    git,
+    git: gitFake,
     ...(builtInDir ? { builtInDir } : {}),
   });
   program.exitOverride();
@@ -27,31 +27,27 @@ function builtIn(): string {
 
 function validProject(): string {
   const root = layerDir();
-  put(root, ".argonyx/agents/a/agent.md", agentMd("a"));
-  put(root, ".argonyx/workflows/w/workflow.yaml", "name: w\nsteps:\n  - id: s\n    agent: a\n");
+  put(root, "agents/a/agent.md", agentMd("a"));
+  put(root, "workflows/w/workflow.yaml", "name: w\nsteps:\n  - id: s\n    agent: a\n");
   return root;
 }
 
 describe("argonyx validate (spec 04 R7)", () => {
   it("exits 0 for a valid project and prints nothing as an error", async () => {
-    const out = await run(["validate", "--project-dir", validProject()], builtIn());
+    const out = await run(["validate", "--user-library", validProject()], builtIn());
     expect(process.exitCode ?? 0).toBe(0);
     expect(out).not.toMatch(/^error /m);
   });
 
   it("exits 1 and prints every error, with a locator, for a broken project", async () => {
     const root = layerDir();
+    put(root, "agents/a/agent.md", agentMd("a", { tools: "[teleport]", skills: ["ghost"] }));
     put(
       root,
-      ".argonyx/agents/a/agent.md",
-      agentMd("a", { tools: "[teleport]", skills: ["ghost"] }),
-    );
-    put(
-      root,
-      ".argonyx/workflows/w/workflow.yaml",
+      "workflows/w/workflow.yaml",
       "name: w\nsteps:\n  - id: c\n    check: nope\n  - id: s\n    agent: ghost\n",
     );
-    const out = await run(["validate", "--project-dir", root], builtIn());
+    const out = await run(["validate", "--user-library", root], builtIn());
     expect(process.exitCode).toBe(1);
     for (const code of ["unknown_tool", "unknown_skill", "unknown_check", "unknown_agent"]) {
       expect(out).toContain(code);
@@ -62,16 +58,16 @@ describe("argonyx validate (spec 04 R7)", () => {
 
   it("prints warnings without failing", async () => {
     const root = layerDir();
-    put(root, ".argonyx/agents/a/agent.md", agentMd("a", { extra: "flavor: x" }));
-    const out = await run(["validate", "--project-dir", root], builtIn());
+    put(root, "agents/a/agent.md", agentMd("a", { extra: "flavor: x" }));
+    const out = await run(["validate", "--user-library", root], builtIn());
     expect(process.exitCode ?? 0).toBe(0);
     expect(out).toContain("flavor");
   });
 
   it("prints the report as JSON with --json", async () => {
     const root = layerDir();
-    put(root, ".argonyx/agents/a/agent.md", agentMd("a", { tools: "[teleport]" }));
-    const out = await run(["validate", "--project-dir", root, "--json"], builtIn());
+    put(root, "agents/a/agent.md", agentMd("a", { tools: "[teleport]" }));
+    const out = await run(["validate", "--user-library", root, "--json"], builtIn());
     const report = JSON.parse(out) as { errors: Array<{ code: string }>; warnings: unknown[] };
     expect(report.errors.map((e) => e.code)).toContain("unknown_tool");
     expect(Array.isArray(report.warnings)).toBe(true);
@@ -81,39 +77,21 @@ describe("argonyx validate (spec 04 R7)", () => {
   it("fails with the restart message when the built-in library version disagrees", async () => {
     const lib = layerDir();
     put(lib, "library.yaml", libraryYaml(99));
-    const out = await run(["validate", "--project-dir", validProject()], lib);
+    const out = await run(["validate", "--user-library", validProject()], lib);
     expect(process.exitCode).toBe(1);
     expect(out).toMatch(/restart Argonyx/i);
   });
 
-  it("reads the user library from a git repository's committed content", async () => {
-    const repo = layerDir();
-    const git = new FakeGit();
-    git.createRepo(repo, { files: { "agents/u/agent.md": agentMd("u", { tools: "[teleport]" }) } });
-    put(repo, "agents/u/agent.md", agentMd("u")); // uncommitted fix is ignored
-    const out = await run(
-      ["validate", "--project-dir", validProject(), "--user-library", repo],
-      builtIn(),
-      git,
-    );
+  it("reads the user library from a folder on disk, uncommitted edits included", async () => {
+    const dir = layerDir();
+    put(dir, "agents/u/agent.md", agentMd("u", { tools: "[teleport]" }));
+    const out = await run(["validate", "--user-library", dir], builtIn());
     expect(process.exitCode).toBe(1);
     expect(out).toContain("unknown_tool");
   });
 
-  it("reports an unreadable --user-library as a one-line error and exits 1 (review: no raw stack trace)", async () => {
-    const notARepo = layerDir();
-    const out = await run(
-      ["validate", "--project-dir", validProject(), "--user-library", notARepo],
-      builtIn(),
-    );
-    expect(process.exitCode).toBe(1);
-    expect(out).toContain("error: cannot read user library");
-    expect(out).toContain(notARepo);
-    expect(out.split("\n")).toHaveLength(1);
-  });
-
   it("validates against the shipped built-in library by default", async () => {
-    const out = await run(["validate", "--project-dir", validProject()]);
+    const out = await run(["validate", "--user-library", validProject()]);
     expect(process.exitCode ?? 0).toBe(0);
     expect(out).not.toMatch(/^error /m);
   });

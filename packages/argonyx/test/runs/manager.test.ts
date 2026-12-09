@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { sha256 } from "../../src/db/hash.js";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { agentMd } from "../definitions/fixtures.js";
 import { makeRig, PAUSING, waitFor } from "./rig.js";
@@ -85,8 +86,8 @@ test("[run-start] no capacity returns no_capacity with no run row, naming the ca
   await rig.manager.whenIdle();
 });
 
-test("[run-start] the run row records workflow, route rule, body hash, profile snapshot hash, library SHA, definition SHA, branch, and worktree path", async () => {
-  const rig = await makeRig({ script: HANG, configRepo: "clean" });
+test("[run-start] the run row records workflow, route rule, body hash, profile snapshot hash, settings hash, base SHA, branch, and worktree path", async () => {
+  const rig = await makeRig({ script: HANG });
   const runId = await started(rig);
   const run = rig.store.getRun(runId);
   expect(run).toMatchObject({
@@ -98,12 +99,14 @@ test("[run-start] the run row records workflow, route rule, body hash, profile s
   for (const col of [
     "body_hash",
     "profile_snapshot_hash",
-    "library_commit_sha",
+    "settings_hash",
     "definition_commit_sha",
   ] as const) {
     expect(run?.[col], col).toMatch(/^[0-9a-f]{40,64}$/);
   }
-  expect(run?.definition_commit_sha).toBe(rig.project.projectSettings.commitSha);
+  // The library no longer comes from a Git commit.
+  expect(run?.library_commit_sha ?? null).toBeNull();
+  expect(run?.definition_commit_sha).toBe(rig.git.repoAt(rig.repo).branchSha("main"));
   const defs = rig.store.getRunDefinitions(runId);
   expect(defs.map((d) => `${d.kind}:${d.name}`).sort()).toEqual(["agent:worker", "workflow:flow"]);
   expect(
@@ -113,14 +116,35 @@ test("[run-start] the run row records workflow, route rule, body hash, profile s
   await rig.manager.whenIdle();
 });
 
-test("[run-start] a dirty config repo records a warning event on the run", async () => {
-  const rig = await makeRig({ script: HANG, configRepo: "dirty" });
+test("[run-start] admitting a run on a config folder with uncommitted changes logs no warning (vibe-arg-18 criterion 4)", async () => {
+  const rig = await makeRig({ script: HANG });
+  // The operator keeps the config folder in Git and has edits that are not committed.
+  rig.git.createRepo(rig.configRepo, { files: { "README.md": "x" } });
+  await writeFile(join(rig.configRepo, "scratch.txt"), "x\n");
+  expect((await rig.git.statusPaths(rig.configRepo)).length).toBeGreaterThan(0);
   const runId = await started(rig);
   const steps = rig.store.exportRun(runId)?.steps ?? [];
-  const warn = steps.find((s) => s.step_key === "config_repo_dirty");
-  expect(warn?.events.at(-1)).toMatchObject({ kind: "finished", outcome: "warning" });
-  expect(warn?.events.at(-1)?.reason).toContain("uncommitted");
-  expect(rig.warnings.some((w) => w.includes("uncommitted"))).toBe(true);
+  expect(steps.some((s) => s.step_key === "config_repo_dirty")).toBe(false);
+  expect(rig.warnings.some((w) => /uncommitted|dirty/.test(w))).toBe(false);
+  await rig.manager.cancel(runId, "done");
+  await rig.manager.whenIdle();
+});
+
+test("[run-start] the run records the hash of the settings that applied and its payload holds the loaded text (vibe-arg-18 criterion 5)", async () => {
+  const projectYaml = "limits: { max_attempts: 2 }\n";
+  const userYaml = "active_profile: default\n";
+  const rig = await makeRig({
+    script: HANG,
+    settingsYaml: projectYaml,
+    userSettingsYaml: userYaml,
+  });
+  const runId = await started(rig);
+  const hash = rig.store.getRun(runId)?.settings_hash ?? "";
+  expect(hash).toMatch(/^[0-9a-f]{64}$/);
+  const payload = rig.store.getPayload(hash) ?? "";
+  expect(payload).toContain(projectYaml);
+  expect(payload).toContain(userYaml);
+  expect(hash).toBe(sha256(payload));
   await rig.manager.cancel(runId, "done");
   await rig.manager.whenIdle();
 });
@@ -148,14 +172,32 @@ steps:
   expect(rig.settled[0]).toMatchObject({ runId: run.run_id, outcome: "failed" });
 });
 
-test("[run-start] the definitions come from the run's own worktree, not the user's working copy", async () => {
-  const rig = await makeRig({ script: HANG });
-  // The working copy changes after the default branch was fixed; the run must not see it.
-  await writeFile(join(rig.repo, ".argonyx/workflows/flow/workflow.yaml"), "not: [valid");
-  const runId = await started(rig);
-  expect(state(rig, runId)).toBe("running");
-  await rig.manager.cancel(runId, "done");
+test("[run-start] a definition edited in the config folder is used after the watcher restarts and not before (vibe-arg-18 library-at-start)", async () => {
+  const rig = await makeRig({ script: { worker: [OK] } });
+  const edit = (prompt: string) =>
+    writeFile(join(rig.projectDir, "agents", "worker", "agent.md"), agentMd("worker", { prompt }));
+  await edit("You are worker, version two.");
+  // The watcher has not restarted: the definitions it loaded at start still apply.
+  const first = await started(rig);
   await rig.manager.whenIdle();
+  expect(state(rig, first)).toBe("success");
+  expect(rig.scripted.callsFor("worker")[0]?.promptAppend).toContain("You are worker.");
+  const hashBefore = rig.store
+    .getRunDefinitions(first)
+    .find((d) => d.name === "worker")?.content_hash;
+  // A restart reads the folder again.
+  Object.assign(rig.project, await rig.loadStartup());
+  const second = await rig.manager.start(rig.project, await rig.admission());
+  if (!second.ok) throw new Error(second.reason);
+  await rig.manager.whenIdle();
+  expect(rig.scripted.callsFor("worker")[1]?.promptAppend).toContain("version two");
+  // Each run records the content hash of every definition it used.
+  const hashAfter = rig.store
+    .getRunDefinitions(second.runId)
+    .find((d) => d.name === "worker")?.content_hash;
+  expect(hashBefore).toMatch(/^[0-9a-f]{64}$/);
+  expect(hashAfter).toMatch(/^[0-9a-f]{64}$/);
+  expect(hashAfter).not.toBe(hashBefore);
 });
 
 test("[run-start] setup commands run in order in the new worktree before the engine starts", async () => {
@@ -279,38 +321,132 @@ test("[run-end] overlapping approvals resume the run once; the second is refused
   expect(rig.scheduler.running()).toBe(0);
 });
 
-test("[run-end] a resume loads the user library from the commit recorded at start, not the latest one", async () => {
+test("[run-end] a resume uses the definitions this watcher loaded at start, not later edits", async () => {
   const flow = PAUSING.replace(
     "  - id: after\n    agent: worker",
     "  - id: after\n    agent: helper",
   );
-  const rig = await makeRig({
-    workflow: flow,
-    script: { worker: [OK], helper: [OK] },
-    configRepo: "clean",
-  });
-  const commitHelper = async (prompt: string) => {
+  const rig = await makeRig({ workflow: flow, script: { worker: [OK], helper: [OK] } });
+  const writeHelper = async (prompt: string) => {
     await mkdir(join(rig.configRepo, "agents", "helper"), { recursive: true });
     await writeFile(
       join(rig.configRepo, "agents", "helper", "agent.md"),
       agentMd("helper", { prompt }),
     );
-    rig.git
-      .repoAt(rig.configRepo)
-      .commitOn("main", { "agents/helper/agent.md": agentMd("helper", { prompt }) }, prompt);
   };
-  await commitHelper("You are helper, version one.");
+  await writeHelper("You are helper, version one.");
+  Object.assign(rig.project, await rig.loadStartup());
   const runId = await started(rig);
   await rig.manager.whenIdle();
-  const recorded = rig.store.getRun(runId)?.library_commit_sha;
-  await commitHelper("You are helper, version two.");
-  expect(rig.git.repoAt(rig.configRepo).branchSha("main")).not.toBe(recorded);
+  await writeHelper("You are helper, version two.");
   expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
     ok: true,
   });
   await rig.manager.whenIdle();
   expect(state(rig, runId)).toBe("success");
   expect(rig.scripted.callsFor("helper")[0]?.promptAppend).toContain("version one");
+});
+
+/** A run paused at the punch-out, then a watcher restart: the startup read happens again. */
+async function pausedThenRestarted(
+  edit: (rig: Awaited<ReturnType<typeof makeRig>>) => Promise<void>,
+  kind: "approved" | "rejected" = "approved",
+) {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK, OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  expect(state(rig, runId)).toBe("paused");
+  await edit(rig);
+  Object.assign(rig.project, await rig.loadStartup());
+  const result = await rig.manager.resume(rig.project, runId, { kind });
+  await rig.manager.whenIdle();
+  return { rig, runId, result };
+}
+
+test("[run-end] a resume is refused, and the run stays paused, when an agent changed since the run started", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "agents", "worker", "agent.md"),
+      agentMd("worker", { prompt: "You are a different worker." }),
+    );
+  });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  if (!result.ok) expect(result.detail).toContain('agent "worker"');
+  expect(state(rig, runId)).toBe("paused");
+});
+
+test("[run-end] a resume is refused when an agent was added since the run started, so the audit rows describe what ran", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await mkdir(join(r.configRepo, "projects", "arg", "agents", "extra"), { recursive: true });
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "agents", "extra", "agent.md"),
+      agentMd("extra", { prompt: "You are extra." }),
+    );
+  });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  if (!result.ok) expect(result.detail).toContain('agent "extra"');
+  expect(state(rig, runId)).toBe("paused");
+});
+
+test("[run-end] a resume is refused when the workflow changed, so a stored position never skips a step", async () => {
+  const withoutGate = PAUSING.replace("  - id: gate\n    punch_out: approve\n", "");
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "workflows", "flow", "workflow.yaml"),
+      withoutGate,
+    );
+  });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  if (!result.ok) expect(result.detail).toContain('workflow "flow"');
+  expect(state(rig, runId)).toBe("paused");
+});
+
+test("[run-end] a resume is refused when the settings changed since the run started", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await writeFile(join(r.configRepo, "settings.yaml"), "concurrency:\n  global: 3\n");
+  });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  if (!result.ok) expect(result.detail).toContain("settings");
+  expect(state(rig, runId)).toBe("paused");
+});
+
+test("[run-end] a rejection ends the run as cancelled and releases the claim even when an agent changed since the run started", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "agents", "worker", "agent.md"),
+      agentMd("worker", { prompt: "You are a different worker." }),
+    );
+  }, "rejected");
+  expect(result).toMatchObject({ ok: true });
+  expect(state(rig, runId)).toBe("cancelled");
+  expect(rig.scheduler.running()).toBe(0);
+  expect(await rig.markers()).toEqual(["trigger"]);
+  // The claim is free: the issue can be admitted again.
+  const again = await rig.manager.start(rig.project, await rig.admission());
+  expect(again.ok).toBe(true);
+});
+
+test("[run-end] a rejection ends the run even when the settings changed or an added definition is invalid", async () => {
+  const settings = await pausedThenRestarted(async (r) => {
+    await writeFile(join(r.configRepo, "settings.yaml"), "concurrency:\n  global: 3\n");
+  }, "rejected");
+  expect(settings.result).toMatchObject({ ok: true });
+  expect(state(settings.rig, settings.runId)).toBe("cancelled");
+  const broken = await pausedThenRestarted(async (r) => {
+    await mkdir(join(r.configRepo, "projects", "arg", "agents", "bad"), { recursive: true });
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "agents", "bad", "agent.md"),
+      "not an agent",
+    );
+  }, "rejected");
+  expect(broken.result).toMatchObject({ ok: true });
+  expect(state(broken.rig, broken.runId)).toBe("cancelled");
+});
+
+test("[run-end] a resume after a restart that changed nothing continues normally", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async () => {});
+  expect(result).toMatchObject({ ok: true });
+  expect(state(rig, runId)).toBe("success");
 });
 
 test("[run-end] a resumed re-run keeps the previous-run filter: comments older than the previous run's finish stay out of its input", async () => {
@@ -468,10 +604,8 @@ test("[run-end] an exception while a resume is being prepared leaves the run pau
   const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
   const runId = await started(rig);
   await rig.manager.whenIdle();
-  const worktree = rig.store.getRun(runId)?.worktree_path ?? "";
-  // A file where the agents directory should be makes loading the definitions throw.
-  await rm(join(worktree, ".argonyx", "agents"), { recursive: true, force: true });
-  await writeFile(join(worktree, ".argonyx", "agents"), "not a directory");
+  // An unexpected failure while the resume is prepared (here, a broken definition set).
+  rig.project.library = null as never;
   await expect(rig.manager.resume(rig.project, runId, { kind: "approved" })).rejects.toThrow();
   await rig.manager.whenIdle();
   expect(state(rig, runId)).toBe("paused");
@@ -665,30 +799,4 @@ test("[run-end] an approval whose needs-human marker cannot be cleared keeps the
   });
   await rig.manager.whenIdle();
   expect(await rig.markers()).not.toContain("needs-human");
-});
-
-test("[run-end] a resume fails with definitions_invalid when the recorded user library can no longer be loaded", async () => {
-  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] }, configRepo: "clean" });
-  const runId = await started(rig);
-  await rig.manager.whenIdle();
-  const recorded = rig.store.getRun(runId)?.library_commit_sha ?? "";
-  expect(recorded).not.toBe("");
-  await rm(rig.configRepo, { recursive: true, force: true });
-  const markersBefore = await rig.markers();
-  const result = await rig.manager.resume(rig.project, runId, { kind: "approved" });
-  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
-  expect(result.ok ? "" : (result.detail ?? "")).toContain(recorded);
-  expect(state(rig, runId)).toBe("paused");
-  expect(rig.scheduler.running()).toBe(0);
-  expect(await rig.markers()).toEqual(markersBefore);
-});
-
-test("[run-end] a run that started without a user library resumes without one", async () => {
-  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
-  const runId = await started(rig);
-  await rig.manager.whenIdle();
-  expect(rig.store.getRun(runId)?.library_commit_sha ?? null).toBeNull();
-  expect(await rig.manager.resume(rig.project, runId, { kind: "approved" })).toMatchObject({
-    ok: true,
-  });
 });

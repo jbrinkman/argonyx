@@ -4,7 +4,7 @@ import type { ProjectRuntime } from "../runs/types.js";
 import { checkDependencies } from "./dependencies.js";
 import { checkEligibility } from "./eligibility.js";
 import { admissionNotice, noticeStillCurrent } from "./notices.js";
-import { chooseRoute, workflowExists } from "./routing.js";
+import { chooseRoute } from "./routing.js";
 import { effectivePolling, isDue, waitingAfterCheck } from "./schedule.js";
 import type { WatcherDeps } from "./types.js";
 
@@ -17,7 +17,6 @@ export async function admitCandidates(
   deps: WatcherDeps,
   project: ProjectRuntime,
   candidates: readonly IssueSummary[],
-  ref: string,
 ): Promise<void> {
   const { store, manager, logger, now } = deps;
   const projectId = project.record.project_id;
@@ -117,23 +116,8 @@ export async function admitCandidates(
       }
 
       const route = chooseRoute(issue.attributes, project.projectSettings.settings.routing);
-      const lookup = await workflowExists({
-        git: deps.git,
-        repoPath: project.repoPath,
-        ref,
-        configRepoPath: project.configRepoPath,
-        builtIn: deps.builtIn,
-        name: route.workflow,
-      });
-      if (!lookup.ok) {
-        // Unknown, not missing: say nothing to the issue and look again on the next poll.
-        logger.warn(
-          { project_id: projectId, issue: issue.key },
-          `workflow "${route.workflow}" for issue #${issue.key} could not be read: ${lookup.error.split("\n")[0]}`,
-        );
-        continue;
-      }
-      if (!lookup.exists) {
+      const exists = project.library.set.workflows.has(route.workflow);
+      if (!exists) {
         store.clearWaitingIssue(projectId, issue.key);
         await admissionNotice({
           store,
