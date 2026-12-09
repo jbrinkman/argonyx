@@ -12,8 +12,14 @@ import { loadLibrary, validateWithRealNames } from "./support.js";
 
 type Json = Record<string, unknown>;
 
-/** Keys that are ignored when comparing structure: they constrain text, not shape. */
-const IGNORED = new Set(["pattern", "description", "title", "additionalProperties", "minLength"]);
+/**
+ * Keys that are ignored when comparing structure. Spec 16 R4 names only `pattern` and
+ * `description`. `additionalProperties` and `minLength` are also ignored on purpose: the engine's
+ * plan schema has them, the library's result schema does not, and the engine enforces both at the
+ * envelope whatever the agent's schema says. They constrain which values are accepted, not the
+ * shape being compared. This is wider than R4; narrow it if the library schema gains them.
+ */
+const IGNORED = new Set(["pattern", "description", "additionalProperties", "minLength"]);
 
 /** A schema reduced to property names, types, `required` lists, enums, `minItems`, and items. */
 function normalize(schema: unknown): unknown {
