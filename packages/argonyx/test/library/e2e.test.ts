@@ -214,6 +214,29 @@ test("[e2e-selfhost-readiness] exhausting the QA loop pauses at qa-failed and ap
   expect(t.branches()).toHaveLength(1);
 });
 
+test("[e2e-selfhost-readiness] a replan verdict in QA pauses at qa-replan at once, without a fix or another validation, and validates again after approval", async () => {
+  const REPLAN: Reply = {
+    ok: {
+      status: "replan",
+      summary: "the design is wrong",
+      artifact: "The export needs a new API.",
+    },
+  };
+  // Calls: plan review, the plan's validate task, final validation (replan), final validation again.
+  const t = await libraryRig({ script: { validator: [PASS, PASS, REPLAN, PASS] } });
+  await t.rig.poll();
+  await t.settle("paused");
+  expect(await t.rig.markers()).toContain("needs-human");
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(3);
+  expect(t.ran()).not.toContain("fix");
+  expect(t.branches()).toHaveLength(0);
+
+  await t.answer("Add the API in a separate issue; keep this one to the writer.");
+  await t.settle("success");
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(4);
+  expect(t.branches()).toHaveLength(1);
+});
+
 test("[e2e-selfhost-readiness] a rejected punch-out ends the run failed with reason rejected and the failed marker", async () => {
   const t = await libraryRig({ script: { architect: [planReply({ risk: "high" })] } });
   await t.rig.poll();

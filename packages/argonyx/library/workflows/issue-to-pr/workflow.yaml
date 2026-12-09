@@ -106,6 +106,9 @@ steps:
             - scope
             - no_binaries
             - gates.after_each_task
+      - id: qa-needs-redesign
+        if: ${{ steps.validate.result.status == 'replan' }}
+        punch_out: qa-replan
   - id: deliver
     actions:
       - commit_and_push
@@ -137,5 +140,7 @@ punch_outs:
     message: The architect could not produce a plan that passed the plan rules and review. Edit the issue or add comments, then remove the needs-human label to try again.
   build-failed:
     message: A task could not be completed within its attempt and replan limits. Review the failure, then remove the needs-human label to grant one more budget.
+  qa-replan:
+    message: The validator says the design itself is wrong and fixing the code cannot satisfy the criteria. Read its findings in the run record, then edit the issue or add a comment with the direction to take, and remove the needs-human label to run final validation again.
   qa-failed:
     message: Final validation still failed after three rounds. Review the findings, then remove the needs-human label to grant a fresh budget of three more rounds.
