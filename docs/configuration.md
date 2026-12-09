@@ -4,14 +4,14 @@ Argonyx is one process that serves every registered project. This page covers wh
 
 ## Everything you edit is in one folder
 
-Everything an operator edits lives in the config folder: user settings, each project's settings, gates and setup, and every agent, skill and workflow. Nothing you edit lives in a project repository, in a Git branch, or in Argonyx's source tree. Argonyx never commits for you, and putting the folder in Git is optional. Argonyx also stores no credentials, not even a reference to one. The `gh` provider delegates all authentication to `gh`, and LLM provider authentication stays with Pi. A project record or `paths.json` entry that contains a key that looks like a credential (`token`, `secret`, `password`, `api_key`, `auth`, and similar) is rejected.
+Everything an operator edits lives in the config folder: user settings, each project's settings, gates and setup, and every agent, skill and workflow. Nothing you edit lives in a project repository, in a Git branch, or in Argonyx's source tree. Argonyx never commits for you, and putting the folder in Git is optional. Argonyx also stores no credentials, not even a reference to one. The `gh` provider delegates all authentication to `gh`, and LLM provider authentication stays with Pi. A project record that contains a key that looks like a credential (`token`, `secret`, `password`, `api_key`, `auth`, and similar) is rejected.
 
 ## Directories
 
 | Directory | Linux and macOS | Windows |
 |---|---|---|
 | Data (the SQLite store, file-provider issues) | `$XDG_DATA_HOME/argonyx`, else `~/.local/share/argonyx` | `%LOCALAPPDATA%\argonyx` |
-| State (`paths.json`, `config-location.json`) | `$XDG_STATE_HOME/argonyx`, else `~/.local/state/argonyx` | `%LOCALAPPDATA%\argonyx\state` |
+| State (`config-location.json`, the only state file) | `$XDG_STATE_HOME/argonyx`, else `~/.local/state/argonyx` | `%LOCALAPPDATA%\argonyx\state` |
 | Config folder | `$XDG_CONFIG_HOME/argonyx`, else `~/.config/argonyx` | `%APPDATA%\argonyx` |
 
 The config folder is found in this order: `ARGONYX_CONFIG_REPO` when set, else the pointer file `config-location.json` in the state directory, else the platform default. `argonyx init --path <dir>` writes the pointer, so no environment variable is needed afterwards. The pointer holds `{ "config_dir": "<absolute path>" }`. If it names a folder that no longer exists, every command stops with an error naming the pointer file and the path; it never falls back to the default, because that would silently start a second configuration. Restore the folder or run `argonyx config set-path <dir>`. `argonyx config path` prints the folder and which of the three decided it. The database is `<data>/argonyx.db`.
@@ -34,7 +34,7 @@ library.lock.yaml            what init and update recorded for each copy (machin
 
 Everything in the folder is read once, when the watcher starts. Restart the watcher for an edit to apply. Every run records the hash of the settings that applied to it, and the text is stored with the run.
 
-Machine-specific absolute paths are not in the config folder. They live in `paths.json` in the state directory, keyed by `project_id`.
+Each project's record in `projects.yaml` carries the absolute path of its repository on this machine, so a config folder is tied to the machine it was made on. The only state file outside the config folder is `config-location.json`.
 
 ### Updating the copied library
 
@@ -139,9 +139,13 @@ Setup entries and gates take `name`, `run`, an optional `shell`, and an optional
 
 ## Project commands
 
-`argonyx project add <path> [--name <n>] [--alias <a>] [--provider github|file] [--owner <o> --repo <r>]` registers a Git repository. It resolves the repository top level, takes `owner/repo` from the `origin` remote for `github`, runs both provider preflights (a failure registers nothing and prints the reason), mints a `project_id`, writes the record to `projects.yaml` and the path to `paths.json`, registers the project in the database, adds `.argonyx/worktrees/` to the repo's git exclude file (no tracked `.gitignore` change), and writes `projects/<alias>/settings.yaml` in the config folder when that file does not exist. The file holds suggested `setup` and `gates` for the detected stack, or, when the repository has a `.argonyx/settings.yaml`, a copy of it made once (the message says the repository file is no longer read and may be deleted). An existing settings file is never overwritten. Adding a path that is already registered writes a missing settings file and otherwise changes nothing.
+`argonyx project add <path> --alias <a> [--name <n>] [--provider github|file] [--owner <o> --repo <r>] [--reuse]` registers a Git repository. It resolves the repository top level, takes `owner/repo` from the `origin` remote for `github`, runs both provider preflights (a failure registers nothing and prints the reason), mints a `project_id`, writes the record (with the repository path) to `projects.yaml`, registers the project in the database with the repository's root commit, adds `.argonyx/worktrees/` to the repo's git exclude file (no tracked `.gitignore` change), and writes `projects/<alias>/settings.yaml` in the config folder when that file does not exist. The file holds suggested `setup` and `gates` for the detected stack, or, when the repository has a `.argonyx/settings.yaml`, a copy of it made once (the message says the repository file is no longer read and may be deleted). An existing settings file is never overwritten. A path is registered only when `projects.yaml` has a record for it. Adding a path that is already registered writes a missing settings file and otherwise changes nothing.
 
-The alias is 2 to 8 lowercase letters or digits, starting with a letter, unique across the installation, and proposed from the repo name.
+### Project alias
+
+The alias is the project's short name, and you choose it on purpose with `--alias`; `project add` fails without it. It is 2 to 8 lowercase letters or digits, starting with a letter, and unique in the config folder. It names `projects/<alias>/` in the config folder, the run branches, the spec files, and the `--project` selector of `argonyx validate`.
+
+The database links each alias to one `project_id`, and that link keeps run history attached to a project. If you move the config folder (`argonyx init --path <new>`), run `argonyx project add <path> --alias <same alias>` again. When the repository's root commit matches the one recorded at registration, Argonyx writes a new record with the same `project_id` and changes no database row. If the root commit differs, the alias belongs to another project and the command refuses. A project registered before root commits were recorded asks you to confirm the alias, `project_id`, name and created date, or you can pass `--reuse`. A fork shares its repository's root commit, so the same alias on a fork matches. `init` removes the project-path state file that older versions kept in the state directory, and reports it.
 
 Suggested gates are a starting point. Review them, and restart the watcher after you edit the file.
 

@@ -5,6 +5,15 @@ export interface RegisterProjectInput {
   projectId: string;
   alias: string;
   name: string;
+  /** A root commit of the repository, kept so a later `project add` can tell the same project from another. */
+  rootCommit?: string;
+}
+
+/** What the database holds about an alias: the project and the root commit recorded at registration. */
+export interface ProjectByAlias {
+  project: ProjectRow;
+  /** Undefined for a project registered before root commits were recorded. */
+  rootCommit: string | undefined;
 }
 
 export type RegisterProjectResult =
@@ -25,6 +34,26 @@ export function projectsRepo(ctx: Ctx) {
     );
   }
 
+  /** The registered row, with `name` replaced by the latest `renamed` event's name. */
+  function getProject(projectId: string): ProjectRow | undefined {
+    const row = db.get<ProjectRow>(
+      "SELECT project_id, alias, name, created_at FROM projects WHERE project_id = :projectId",
+      {
+        projectId,
+      },
+    );
+    if (!row) return undefined;
+    const renamed = db.get<{ detail: string | null }>(
+      "SELECT detail FROM project_events WHERE project_id = :projectId AND kind = 'renamed' ORDER BY rowid DESC LIMIT 1",
+      { projectId },
+    );
+    if (renamed?.detail) {
+      const name = (JSON.parse(renamed.detail) as { name?: unknown }).name;
+      if (typeof name === "string") row.name = name;
+    }
+    return row;
+  }
+
   return {
     registerProject(input: RegisterProjectInput): RegisterProjectResult {
       return db.transaction(() => {
@@ -43,32 +72,38 @@ export function projectsRepo(ctx: Ctx) {
             now: ctx.now(),
           },
         );
-        recordProjectEvent(input.projectId, "registered", { alias: input.alias, name: input.name });
+        recordProjectEvent(input.projectId, "registered", {
+          alias: input.alias,
+          name: input.name,
+          ...(input.rootCommit === undefined ? {} : { root_commit: input.rootCommit }),
+        });
         return { ok: true } as const;
       });
     },
 
     recordProjectEvent,
 
-    /** The registered row, with `name` replaced by the latest `renamed` event's name. */
-    getProject(projectId: string): ProjectRow | undefined {
-      const row = db.get<ProjectRow>(
-        "SELECT project_id, alias, name, created_at FROM projects WHERE project_id = :projectId",
+    /** The project that owns `alias`, with the root commit its `registered` event recorded. */
+    projectByAlias(alias: string): ProjectByAlias | undefined {
+      const row = db.get<{ project_id: string }>(
+        "SELECT project_id FROM projects WHERE alias = :alias",
         {
-          projectId,
+          alias,
         },
       );
-      if (!row) return undefined;
-      const renamed = db.get<{ detail: string | null }>(
-        "SELECT detail FROM project_events WHERE project_id = :projectId AND kind = 'renamed' ORDER BY rowid DESC LIMIT 1",
-        { projectId },
+      const project = row && getProject(row.project_id);
+      if (!project) return undefined;
+      const registered = db.get<{ detail: string | null }>(
+        "SELECT detail FROM project_events WHERE project_id = :projectId AND kind = 'registered' ORDER BY rowid ASC LIMIT 1",
+        { projectId: project.project_id },
       );
-      if (renamed?.detail) {
-        const name = (JSON.parse(renamed.detail) as { name?: unknown }).name;
-        if (typeof name === "string") row.name = name;
-      }
-      return row;
+      const recorded = registered?.detail
+        ? (JSON.parse(registered.detail) as { root_commit?: unknown }).root_commit
+        : undefined;
+      return { project, rootCommit: typeof recorded === "string" ? recorded : undefined };
     },
+
+    getProject,
 
     /** The `reason` of the latest `unavailable` event, when the project is currently unavailable. */
     projectUnavailableReason(projectId: string): string | undefined {

@@ -6,6 +6,7 @@ import { applyLibraryPlan, planLibrary } from "../config/library-sync.js";
 import { FsSource } from "../definitions/sources.js";
 import {
   configLocationFile,
+  legacyPathsFile,
   type PathEnv,
   resolveConfigFolder,
   writeConfigLocation,
@@ -150,11 +151,17 @@ export function registerInit(program: Command, deps: InitDeps): void {
         return;
       }
       if (options.path !== undefined) await writeConfigLocation(deps.pathEnv ?? {}, result.path);
+      // Older versions kept project paths here. They now live in each project's record.
+      const leftover = legacyPathsFile(deps.pathEnv);
+      if (existsSync(leftover)) {
+        await rm(leftover, { force: true });
+        deps.write(`Removed ${leftover}: project paths now live in projects.yaml.`);
+      }
       deps.write(`Created the config folder at ${result.path}`);
       deps.write(`Copied ${result.copied} built-in definitions into it. Edit them there.`);
       if (options.path !== undefined) {
         deps.write(`Recorded the location in ${configLocationFile(deps.pathEnv)}.`);
       }
-      deps.write("Next: argonyx project add <path>");
+      deps.write("Next: argonyx project add <path> --alias <alias>");
     });
 }

@@ -26,19 +26,17 @@ describe("resolveProjectProviders (spec 08 R9)", () => {
     project_id: "p1",
     name: "n",
     alias: "nn",
+    path: "/repo",
     issue_source: { kind: "file" },
     code_host: { kind: "local" },
   };
 
-  it("a record plus settings plus paths.json yields working providers through the registry", async () => {
+  it("a record plus settings yields working providers, the file provider in its default directory (vibe-arg-19 criterion 3)", async () => {
     const dir = await tmp();
-    const data = join(dir, "data");
-    const issues = join(dir, "issues");
     const result = resolveProjectProviders(
-      record,
+      { ...record, path: join(dir, "repo") },
       DEFAULT_PROJECT_SETTINGS,
-      { path: join(dir, "repo"), provider_paths: { issue_source: issues } },
-      { dataDir: data, logger: fakeLogger().logger, exec: noExec, git: gitFake },
+      { dataDir: join(dir, "data"), logger: fakeLogger().logger, exec: noExec, git: gitFake },
     );
     if (!result.ok) throw new Error(result.errors.join());
     expect(result.value.issueSource.kind).toBe("file");
@@ -46,19 +44,21 @@ describe("resolveProjectProviders (spec 08 R9)", () => {
     expect(await result.value.issueSource.preflight()).toEqual({ ok: true });
     const created = await result.value.issueSource.createIssue({ title: "t", body: "b" });
     expect((await result.value.issueSource.getIssue(created.key))?.title).toBe("t");
+    expect(await readdir(join(dir, "data", "issues", "p1"))).toContain("1-t.md");
   });
 
-  it("without provider_paths the file provider uses the data directory", async () => {
+  it("takes the repository path from the record (vibe-arg-19 criterion 3)", async () => {
     const dir = await tmp();
-    const result = resolveProjectProviders(
-      record,
-      DEFAULT_PROJECT_SETTINGS,
-      { path: join(dir, "repo") },
-      { dataDir: join(dir, "data"), logger: fakeLogger().logger, exec: noExec, git: gitFake },
-    );
+    const repo = join(dir, "repo");
+    // A data directory inside the record's checkout is refused by the file provider's preflight.
+    const result = resolveProjectProviders({ ...record, path: repo }, DEFAULT_PROJECT_SETTINGS, {
+      dataDir: join(repo, "data"),
+      logger: fakeLogger().logger,
+      exec: noExec,
+      git: gitFake,
+    });
     if (!result.ok) throw new Error(result.errors.join());
-    await result.value.issueSource.createIssue({ title: "t", body: "b" });
-    expect(await readdir(join(dir, "data", "issues", "p1"))).toContain("1-t.md");
+    expect((await result.value.issueSource.preflight()).ok).toBe(false);
   });
 
   it("merges settings labels and tuning into the github config and rejects a bad one", () => {
@@ -71,27 +71,15 @@ describe("resolveProjectProviders (spec 08 R9)", () => {
     const ok = resolveProjectProviders(
       github,
       { ...DEFAULT_PROJECT_SETTINGS, labels: { trigger: "argonyx" } },
-      { path: "/r" },
       base,
     );
     expect(ok.ok).toBe(true);
     const bad = resolveProjectProviders(
       github,
       { ...DEFAULT_PROJECT_SETTINGS, providers: { issue_source: { nope: 1 }, code_host: {} } },
-      { path: "/r" },
       base,
     );
     expect(bad.ok).toBe(false);
     if (!bad.ok) expect(bad.errors.some((e) => e.startsWith("issue_source: nope"))).toBe(true);
-  });
-
-  it("reports a project with no path entry", () => {
-    const r = resolveProjectProviders(record, DEFAULT_PROJECT_SETTINGS, undefined, {
-      dataDir: "/d",
-      logger: fakeLogger().logger,
-      exec: noExec,
-      git: gitFake,
-    });
-    expect(r.ok).toBe(false);
   });
 });

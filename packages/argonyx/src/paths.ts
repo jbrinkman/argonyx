@@ -48,14 +48,15 @@ export function dbPath(options: PathEnv = {}): string {
   return resolveEnv(options).join(dataDir(options), "argonyx.db");
 }
 
-/** Machine-specific state such as `paths.json`. */
+/** Machine-specific state: the config-location pointer. */
 export function stateDir(options: PathEnv = {}): string {
   const r = resolveEnv(options);
   if (r.windows) return r.join(dataDir(options), "state");
   return r.join(r.env.XDG_STATE_HOME ?? r.join(r.home, ".local", "state"), "argonyx");
 }
 
-export function pathsFile(options: PathEnv = {}): string {
+/** The file older versions kept project paths in. Nothing reads it; `init` removes a leftover one. */
+export function legacyPathsFile(options: PathEnv = {}): string {
   return resolveEnv(options).join(stateDir(options), "paths.json");
 }
 

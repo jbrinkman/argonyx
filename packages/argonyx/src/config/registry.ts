@@ -13,13 +13,10 @@ export interface ProjectRecord {
   project_id: string;
   name: string;
   alias: string;
+  /** The repository's root on this machine. */
+  path: string;
   issue_source: ProviderBlock;
   code_host: ProviderBlock;
-}
-
-export interface ProjectPaths {
-  path: string;
-  provider_paths?: Record<string, string>;
 }
 
 const BlockSchema = Type.Object(
@@ -31,27 +28,12 @@ const RecordSchema = Type.Object(
     project_id: Type.String({ minLength: 1 }),
     name: Type.String({ minLength: 1 }),
     alias: Type.String({ pattern: "^[a-z][a-z0-9]{1,7}$" }),
+    path: Type.String({ minLength: 1 }),
     issue_source: BlockSchema,
     code_host: BlockSchema,
   },
   { additionalProperties: true },
 );
-const PathsSchema = Type.Object(
-  {
-    projects: Type.Record(
-      Type.String(),
-      Type.Object(
-        {
-          path: Type.String({ minLength: 1 }),
-          provider_paths: Type.Optional(Type.Record(Type.String(), Type.String())),
-        },
-        { additionalProperties: true },
-      ),
-    ),
-  },
-  { additionalProperties: true },
-);
-
 const CREDENTIAL_KEY = /token|secret|passw(or)?d|api[_-]?key|credential|private[_-]?key|auth/i;
 
 /** Dotted paths of any key that looks like a credential or a reference to one (spec 08 D5). */
@@ -156,43 +138,4 @@ export async function appendProjectRecord(
     join(configRepo, PROJECTS_FILE),
     stringify({ ...doc, projects: [...projects, record] }),
   );
-}
-
-export interface PathsDoc {
-  projects: Record<string, ProjectPaths>;
-}
-
-export type PathsResult = PathsDoc & { errors: string[] };
-
-/** A malformed file is an error value: `projects` is empty and `errors` says why. */
-export async function readPathsFile(file: string): Promise<PathsResult> {
-  const text = await readOptional(file);
-  if (text === undefined || text.trim() === "") return { projects: {}, errors: [] };
-  let doc: unknown;
-  try {
-    doc = JSON.parse(text);
-  } catch (error) {
-    return {
-      projects: {},
-      errors: [`paths.json: invalid JSON (${(error as Error).message.split("\n")[0]})`],
-    };
-  }
-  const problems = schemaErrors(PathsSchema, doc, "paths.json");
-  if (problems.length > 0) return { projects: {}, errors: problems };
-  return { ...(doc as PathsDoc), errors: [] };
-}
-
-/** Sets one project's entry, preserving unknown keys at every level. */
-export async function writeProjectPaths(
-  file: string,
-  projectId: string,
-  entry: ProjectPaths,
-): Promise<void> {
-  const problems = findCredentialKeys(entry);
-  if (problems.length > 0) throw new Error(`${problems.join(", ")}: credentials are never stored`);
-  const { errors, ...doc } = await readPathsFile(file);
-  if (errors.length > 0) throw new Error(errors.join("; "));
-  const existing = doc.projects[projectId];
-  const next = { ...doc, projects: { ...doc.projects, [projectId]: { ...existing, ...entry } } };
-  await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
 }

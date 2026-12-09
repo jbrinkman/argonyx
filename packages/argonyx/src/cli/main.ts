@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline/promises";
 import { Command } from "commander";
 import type { Store } from "../db/store.js";
 import { nodeGit } from "../git/node-git.js";
@@ -25,6 +26,8 @@ export function buildProgram(
     pathEnv?: PathEnv;
     exec?: ExecFn;
     openStore?: () => Store;
+    /** Answers a yes/no question; without it a question is answered no. */
+    confirm?: (question: string) => Promise<boolean>;
     /** `main` sets this so `validate` reads the config folder by default. */
     useConfigRepo?: boolean;
   },
@@ -66,6 +69,7 @@ export function buildProgram(
   registerProject(program, {
     ...shared,
     ...(options.openStore ? { openStore: options.openStore } : {}),
+    ...(options.confirm ? { confirm: options.confirm } : {}),
   });
   registerPrune(program, {
     ...shared,
@@ -79,6 +83,22 @@ export function buildProgram(
   return program;
 }
 
+/** Asks on the terminal. With no terminal attached the answer is no. */
+async function askOnTerminal(question: string): Promise<boolean> {
+  if (!process.stdin.isTTY) return false;
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(`${question} [y/N] `);
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+}
+
 export async function main(argv: string[]): Promise<void> {
-  await buildProgram(console.log, { git: nodeGit(), useConfigRepo: true }).parseAsync(argv);
+  await buildProgram(console.log, {
+    git: nodeGit(),
+    useConfigRepo: true,
+    confirm: askOnTerminal,
+  }).parseAsync(argv);
 }

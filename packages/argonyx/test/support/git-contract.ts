@@ -65,6 +65,16 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
   }
 
   describe(`Git contract: ${name}`, () => {
+    test("rootCommits names the first commit and keeps it as history grows (vibe-arg-19 criterion 6)", async () => {
+      const { git, root, base } = await repo();
+      expect(await git.rootCommits(root)).toEqual([base]);
+      put(root, "c.txt", "c\n");
+      expect((await git.addAll(root)).ok).toBe(true);
+      expect(await commit(git, root, "chore: second")).toEqual({ ok: true });
+      expect(await git.rootCommits(root)).toEqual([base]);
+      expect(await git.rootCommits(tmp())).toEqual([]);
+    });
+
     test("a directory that is not a repository is reported as one", async () => {
       const git = makeGit();
       const dir = tmp();

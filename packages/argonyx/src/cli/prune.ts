@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import type { Command } from "commander";
-import { readPathsFile, readProjectList } from "../config/registry.js";
+import { readProjectList } from "../config/registry.js";
 import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
 import type { Git } from "../git/types.js";
-import { dbPath, type PathEnv, pathsFile } from "../paths.js";
+import { dbPath, type PathEnv } from "../paths.js";
 import { type PruneAction, pruneRuns } from "../runs/sweep.js";
 import { requireConfigFolder } from "./config-folder.js";
 
@@ -38,8 +38,6 @@ async function prune(options: PruneOptions, deps: PruneDeps): Promise<void> {
   if (configDir === undefined) return;
   const { projects, errors } = await readProjectList(configDir);
   if (errors.length > 0) return fail(deps, errors.join("; "));
-  const paths = await readPathsFile(pathsFile(env));
-  if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));
   const chosen = projects.filter(
     (p) => options.project === undefined || p.project_id === options.project,
   );
@@ -47,10 +45,7 @@ async function prune(options: PruneOptions, deps: PruneDeps): Promise<void> {
     return fail(deps, `no registered project with id ${options.project}`);
   }
   const targets = chosen.flatMap((p) => {
-    const repoPath = paths.projects[p.project_id]?.path;
-    return repoPath !== undefined && existsSync(repoPath)
-      ? [{ projectId: p.project_id, repoPath }]
-      : [];
+    return existsSync(p.path) ? [{ projectId: p.project_id, repoPath: p.path }] : [];
   });
   const store = (deps.openStore ?? (() => openStore(dbPath(env))))();
   try {

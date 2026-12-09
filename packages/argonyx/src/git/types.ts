@@ -47,6 +47,8 @@ export interface Git {
   topLevel(cwd: string): Promise<string | undefined>;
   /** The commit `ref` names, or undefined when it names none. */
   resolveCommit(cwd: string, ref: string): Promise<string | undefined>;
+  /** `rev-list --max-parents=0 HEAD`: the root commits of the history `HEAD` reaches, sorted. Empty when `HEAD` names no commit. */
+  rootCommits(cwd: string): Promise<string[]>;
   /** `symbolic-ref --short <ref>`, or undefined when the ref is not symbolic or missing. */
   symbolicRef(cwd: string, ref: string): Promise<string | undefined>;
   /** The URL of a remote, or undefined when it does not exist. */

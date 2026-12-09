@@ -6,7 +6,7 @@ Both take an empty config object. Register them with `registerBuiltinProviders()
 
 ## Where the files live
 
-The provider directory is `<dataDir>/issues/<project_id>/`. `ctx.localPath` (from `paths.json`, machine-local) overrides it. The directory is outside every repository and worktree, is created on first use, and `preflight` refuses a directory inside the registered checkout. The `local` code host stores its review records in the same directory.
+The provider directory is `<dataDir>/issues/<project_id>/`. The directory is outside every repository and worktree, is created on first use, and `preflight` refuses a directory inside the registered checkout. The `local` code host stores its review records in the same directory.
 
 ```
 <dir>/

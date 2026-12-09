@@ -502,6 +502,25 @@ export class FakeGit implements Git {
     return c ? this.resolve(c.repo, c.wt, ref) : undefined;
   }
 
+  async rootCommits(cwd: string): Promise<string[]> {
+    this.record("rootCommits", cwd);
+    const c = this.ctx(cwd);
+    const head = c && this.resolve(c.repo, c.wt, "HEAD");
+    if (!c || head === undefined) return [];
+    const roots = new Set<string>();
+    const seen = new Set<string>();
+    const stack = [head];
+    while (stack.length) {
+      const sha = stack.pop() as string;
+      if (seen.has(sha)) continue;
+      seen.add(sha);
+      const parents = c.repo.commits.get(sha)?.parents ?? [];
+      if (parents.length === 0) roots.add(sha);
+      stack.push(...parents);
+    }
+    return [...roots].sort();
+  }
+
   async symbolicRef(cwd: string, ref: string): Promise<string | undefined> {
     this.record("symbolicRef", cwd, ref);
     return this.ctx(cwd)?.repo.symbolic.get(ref);

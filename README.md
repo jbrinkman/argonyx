@@ -123,18 +123,18 @@ For the full walkthrough, including labels and troubleshooting, see the [self-ho
 
 ### Commands
 
-| Command                              | Purpose                                                        |
-| ------------------------------------ | -------------------------------------------------------------- |
-| `pnpm argonyx init [--path <dir>]`   | Create the config folder and copy the built-in library into it |
-| `pnpm argonyx update [list]`         | Bring built-in changes into the config folder                  |
-| `pnpm argonyx config path`           | Show where the config folder is                                |
-| `pnpm argonyx project add <path>`    | Register a repository                                          |
-| `pnpm argonyx project list [--json]` | List projects and their status                                 |
-| `pnpm argonyx validate`              | Report problems in definitions and settings                    |
-| `pnpm argonyx watch [--once]`        | Watch projects and run admitted issues                         |
-| `pnpm argonyx export run <run-id>`   | Export a run's audit record as JSON                            |
-| `pnpm argonyx prune`                 | Remove the worktrees of finished runs (`--dry-run` to preview) |
-| `pnpm argonyx version`               | Print the version                                              |
+| Command                                       | Purpose                                                        |
+| --------------------------------------------- | -------------------------------------------------------------- |
+| `pnpm argonyx init [--path <dir>]`            | Create the config folder and copy the built-in library into it |
+| `pnpm argonyx update [list]`                  | Bring built-in changes into the config folder                  |
+| `pnpm argonyx config path`                    | Show where the config folder is                                |
+| `pnpm argonyx project add <path> --alias <a>` | Register a repository                                          |
+| `pnpm argonyx project list [--json]`          | List projects and their status                                 |
+| `pnpm argonyx validate`                       | Report problems in definitions and settings                    |
+| `pnpm argonyx watch [--once]`                 | Watch projects and run admitted issues                         |
+| `pnpm argonyx export run <run-id>`            | Export a run's audit record as JSON                            |
+| `pnpm argonyx prune`                          | Remove the worktrees of finished runs (`--dry-run` to preview) |
+| `pnpm argonyx version`                        | Print the version                                              |
 
 ## Configuration
 
