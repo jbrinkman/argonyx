@@ -69,7 +69,7 @@ Every agent that can write files, and the architect, returns a `commit_message`.
 | `planning` (loop, at most 3 rounds) | The `plan` step: the architect plans, the plan rules run, and the validator reviews (up to 3 rounds). A blocked plan posts its questions and pauses at `plan-needs-input`; after an answer the plan step runs again. |
 | `announce-plan` | Posts the plan summary as a comment. |
 | `approve-plan` | Runs only for a `high` risk plan: pauses at `plan-approval`. |
-| `execute` | `execute_plan`: runs the tasks in dependency order with up to 2 replans. Builders and documenters are held to their scope, with no binary files, and builders also pass the project's per-task gates. |
+| `execute` | `execute_plan`: runs the tasks in dependency order with up to 2 replans. Builders and documenters are held to their scope. Builders also may not add binary files and must pass the project's per-task gates. Documenters may add images and other binary files. |
 | `qa` (loop, at most 3 rounds) | `validate` runs the project's final gates, then the validator. When it returns `fail`, `fix` runs the builder with the findings and commits. A `replan` result is not `pass` and does not trigger `fix`, so the loop ends at `qa-failed` for a human. |
 | `deliver` | Commits and pushes, opens the pull request, creates follow-up issues from the plan, posts the pull request and follow-up comments, and sets the `done` marker. |
 
