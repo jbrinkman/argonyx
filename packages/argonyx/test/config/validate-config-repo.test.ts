@@ -134,7 +134,7 @@ describe("validate reads the config folder (vibe-arg-18 D1)", () => {
       await writeFile(join(box.configRepo, "projects", "arg", "settings.yaml"), "setup: 5\n");
       const { out, exitCode } = await validate(box, builtIn);
       expect(exitCode).toBe(1);
-      expect(out).toContain("projects/arg/settings.yaml");
+      expect(out).toMatch(/projects[\/\\]arg[\/\\]settings\.yaml/);
     });
 
     it("--json carries settings errors in the same report", async () => {
