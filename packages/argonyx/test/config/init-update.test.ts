@@ -206,6 +206,20 @@ describe("update list and update (vibe-arg-18 criteria 6 and 7)", () => {
     expect((await go(["update", "list"])).out).not.toMatch(/skill\/sk\s+conflict/);
   });
 
+  it("--keep-mine leaves the copy modified, so a later built-in change is a conflict and update never overwrites it", async () => {
+    const { box, builtIn, go } = await diverged();
+    const mine = await readFile(join(box.configRepo, "skills", "sk", "SKILL.md"), "utf8");
+    await go(["update", "skill/sk", "--keep-mine"]);
+    expect((await go(["update", "list"])).out).toMatch(/skill\/sk\s+modified/);
+    await writeFile(
+      join(builtIn, "skills", "sk", "SKILL.md"),
+      "---\nname: sk\ndescription: Again.\n---\nAgain.\n",
+    );
+    expect((await go(["update", "list"])).out).toMatch(/skill\/sk\s+conflict/);
+    await go(["update"]);
+    expect(await readFile(join(box.configRepo, "skills", "sk", "SKILL.md"), "utf8")).toBe(mine);
+  });
+
   it("a flag on a definition that is not a conflict exits 1 and changes nothing", async () => {
     const { box, go } = await diverged();
     const before = await snapshot(box.configRepo);
