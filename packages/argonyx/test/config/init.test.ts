@@ -72,6 +72,25 @@ describe("argonyx init (spec 08 R2, vibe-arg-18 D8)", () => {
     expect(ok.exitCode).toBe(0);
   });
 
+  it("a second init that loses the race to create the folder fails and leaves the winner's configuration intact", async () => {
+    const box = await sandbox();
+    roots.push(box.root);
+    const target = join(box.root, "raced");
+    const result = await initConfigFolder({
+      path: target,
+      builtInDir: join(box.root, "unused"),
+      version: "0",
+      // The other process finishes between this one's emptiness check and its mkdir.
+      afterCheck: async () => {
+        await mkdir(join(target, "projects"), { recursive: true });
+        await writeFile(join(target, "settings.yaml"), "# the first init\n");
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(await readFile(join(target, "settings.yaml"), "utf8")).toBe("# the first init\n");
+    expect(await readdir(join(target, "projects"))).toEqual([]);
+  });
+
   it("accepts an existing empty directory", async () => {
     const box = await sandbox();
     roots.push(box.root);

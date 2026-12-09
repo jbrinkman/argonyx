@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Command } from "commander";
 import { applyLibraryPlan, planLibrary } from "../config/library-sync.js";
 import { FsSource } from "../definitions/sources.js";
@@ -35,6 +35,8 @@ export async function initConfigFolder(options: {
   builtInDir: string;
   version: string;
   now?: () => Date;
+  /** Runs between the emptiness check and the creation of the folder; lets a test stage a race. */
+  afterCheck?: () => Promise<void>;
 }): Promise<InitResult> {
   const path = resolve(options.path);
   let existed = false;
@@ -45,8 +47,21 @@ export async function initConfigFolder(options: {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+  await options.afterCheck?.();
+  if (!existed) {
+    // Create the folder itself without `recursive`, so only the process that makes it owns it: a
+    // second init that lost the race fails here, before it can clean up the first one's folder.
+    await mkdir(dirname(path), { recursive: true });
+    try {
+      await mkdir(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        return { ok: false, error: `${path} already exists and is not empty` };
+      }
+      throw error;
+    }
+  }
   try {
-    await mkdir(path, { recursive: true });
     await writeFile(join(path, "settings.yaml"), SETTINGS_TEXT);
     await writeFile(join(path, "projects.yaml"), "projects: []\n");
     await mkdir(join(path, "projects"));
