@@ -65,10 +65,10 @@ export function detectStack(root: string): Stack | undefined {
   return undefined;
 }
 
-/** The text written to `.argonyx/settings.yaml`. */
+/** The text written to the project's settings file in the config folder. */
 export function renderSuggestion(stack: Stack): string {
   const header =
-    "# Suggested by `argonyx project add`. A starting point: review it and commit it to the\n" +
-    "# default branch. Until gates are committed there, a run cannot pass QA.\n";
+    "# Suggested by `argonyx project add`. A starting point: review it. Argonyx reads this file\n" +
+    "# when the watcher starts, so restart the watcher after you edit it.\n";
   return header + stringify(templateFor(stack));
 }

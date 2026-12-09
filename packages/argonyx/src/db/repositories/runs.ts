@@ -20,6 +20,8 @@ export interface CreateRunInput {
   bodyHash?: string;
   profileSnapshotHash?: string;
   libraryCommitSha?: string;
+  /** The hash of the settings payload that applied to the run (vibe-arg-18 D10). */
+  settingsHash?: string;
   definitionCommitSha?: string;
   branch?: string;
   worktreePath?: string;
@@ -141,10 +143,10 @@ export function runsRepo(ctx: Ctx) {
         db.run(
           `INSERT INTO runs (run_id, project_id, issue_provider, issue_ref, run_seq, previous_run_id,
              workflow, route_rule, body_hash, profile_snapshot_hash, library_commit_sha,
-             definition_commit_sha, branch, worktree_path)
+             definition_commit_sha, branch, worktree_path, settings_hash)
            VALUES (:runId, :projectId, :issueProvider, :issueRef, :runSeq, :previousRunId,
              :workflow, :routeRule, :bodyHash, :profileSnapshotHash, :libraryCommitSha,
-             :definitionCommitSha, :branch, :worktreePath)`,
+             :definitionCommitSha, :branch, :worktreePath, :settingsHash)`,
           {
             runId,
             projectId: input.projectId,
@@ -160,6 +162,7 @@ export function runsRepo(ctx: Ctx) {
             definitionCommitSha: input.definitionCommitSha,
             branch: input.branch,
             worktreePath: input.worktreePath,
+            settingsHash: input.settingsHash,
           },
         );
         db.run(

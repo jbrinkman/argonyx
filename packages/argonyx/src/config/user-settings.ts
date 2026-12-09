@@ -90,6 +90,8 @@ const USER_SHAPE: Shape = {
 
 export interface LoadedUserSettings {
   settings: UserSettings;
+  /** The file as loaded; empty when it does not exist. */
+  text: string;
   warnings: string[];
   errors: string[];
 }
@@ -109,7 +111,7 @@ export function parseUserSettings(raw: unknown): LoadedUserSettings {
   if (settings.polling.poll_max_backoff_minutes < settings.polling.poll_interval_minutes) {
     report.errors.push("polling.poll_max_backoff_minutes: must be at least poll_interval_minutes");
   }
-  return { settings, warnings: report.warnings, errors: report.errors };
+  return { settings, text: "", warnings: report.warnings, errors: report.errors };
 }
 
 /** Reads `<configRepo>/settings.yaml`. A missing file means all defaults. */
@@ -127,7 +129,7 @@ export async function loadUserSettings(configRepo: string): Promise<LoadedUserSe
   } catch (error) {
     const result = parseUserSettings(undefined);
     result.errors.push(`settings.yaml: invalid YAML (${(error as Error).message.split("\n")[0]})`);
-    return result;
+    return { ...result, text };
   }
-  return parseUserSettings(raw);
+  return { ...parseUserSettings(raw), text };
 }

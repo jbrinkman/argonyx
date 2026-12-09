@@ -2,34 +2,55 @@
 
 Argonyx is one process that serves every registered project. This page covers where its files live, what the settings mean, how profiles pick models, and how `argonyx init` and `argonyx project` work.
 
-## Nothing is committed by Argonyx
+## Everything you edit is in one folder
 
-`init`, `project add`, and the suggested gates all leave files uncommitted. Argonyx never commits to the config repo or to a project. You review the files and commit them yourself. Argonyx also stores no credentials, not even a reference to one. The `gh` provider delegates all authentication to `gh`, and LLM provider authentication stays with Pi. A project record or `paths.json` entry that contains a key that looks like a credential (`token`, `secret`, `password`, `api_key`, `auth`, and similar) is rejected.
+Everything an operator edits lives in the config folder: user settings, each project's settings, gates and setup, and every agent, skill and workflow. Nothing you edit lives in a project repository, in a Git branch, or in Argonyx's source tree. Argonyx never commits for you, and putting the folder in Git is optional. Argonyx also stores no credentials, not even a reference to one. The `gh` provider delegates all authentication to `gh`, and LLM provider authentication stays with Pi. A project record or `paths.json` entry that contains a key that looks like a credential (`token`, `secret`, `password`, `api_key`, `auth`, and similar) is rejected.
 
 ## Directories
 
 | Directory | Linux and macOS | Windows |
 |---|---|---|
 | Data (the SQLite store, file-provider issues) | `$XDG_DATA_HOME/argonyx`, else `~/.local/share/argonyx` | `%LOCALAPPDATA%\argonyx` |
-| State (`paths.json`) | `$XDG_STATE_HOME/argonyx`, else `~/.local/state/argonyx` | `%LOCALAPPDATA%\argonyx\state` |
-| Config repo | `$XDG_CONFIG_HOME/argonyx`, else `~/.config/argonyx` | `%APPDATA%\argonyx` |
+| State (`paths.json`, `config-location.json`) | `$XDG_STATE_HOME/argonyx`, else `~/.local/state/argonyx` | `%LOCALAPPDATA%\argonyx\state` |
+| Config folder | `$XDG_CONFIG_HOME/argonyx`, else `~/.config/argonyx` | `%APPDATA%\argonyx` |
 
-`ARGONYX_CONFIG_REPO` overrides the config repo path on every platform. The database is `<data>/argonyx.db`.
+The config folder is found in this order: `ARGONYX_CONFIG_REPO` when set, else the pointer file `config-location.json` in the state directory, else the platform default. `argonyx init --path <dir>` writes the pointer, so no environment variable is needed afterwards. The pointer holds `{ "config_dir": "<absolute path>" }`. If it names a folder that no longer exists, every command stops with an error naming the pointer file and the path; it never falls back to the default, because that would silently start a second configuration. Restore the folder or run `argonyx config set-path <dir>`. `argonyx config path` prints the folder and which of the three decided it. The database is `<data>/argonyx.db`.
 
-## The config repo
+## The config folder
 
-`argonyx init [--path <dir>]` creates a private Git repository (`git init -b main`) holding portable, non-secret content:
+`argonyx init [--path <dir>]` creates the folder and copies every built-in definition into it:
 
 ```
-settings.yaml        user settings (overrides only)
-projects.yaml        the project list
-agents/ skills/ workflows/   the user library, initially empty
-.gitignore
+settings.yaml                user settings (overrides only)
+projects.yaml                the project list
+projects/<alias>/settings.yaml   a project's setup, gates, routing, limits, labels, protected paths
+projects/<alias>/agents|skills|workflows   optional per-project overrides
+agents/ skills/ workflows/   the user library: copies of the built-ins, and your own
+library.lock.yaml            what init and update recorded for each copy (machine-written)
+.backup/<timestamp>/         copies that update replaced at your request
 ```
 
-`init` refuses a target that exists and is not empty. If you use `--path`, set `ARGONYX_CONFIG_REPO` to the same directory so later commands find it. Commit the result and push it to a private remote. The user library is read from the committed default branch, so uncommitted edits are ignored; `argonyx validate` reads it by default.
+`init` refuses a target that exists and is not empty, and refuses to run when a pointer or an initialized default already exists, naming the existing folder. `init` with no `--path` writes no pointer.
 
-Machine-specific absolute paths are not in the config repo. They live in `paths.json` in the state directory, keyed by `project_id`.
+Everything in the folder is read once, when the watcher starts. Restart the watcher for an edit to apply. Every run records the hash of the settings that applied to it, and the text is stored with the run.
+
+Machine-specific absolute paths are not in the config folder. They live in `paths.json` in the state directory, keyed by `project_id`.
+
+### Updating the copied library
+
+The built-in agents, skills and workflows are copied into the folder so you edit the copies. Each copy carries `forked_from`, and `library.lock.yaml` records the hash of the built-in it came from and of the copy as written. From those and the files' current hashes each definition has one state:
+
+| State | Meaning |
+|---|---|
+| `current` | Unchanged since it was copied, and the built-in has not changed |
+| `update available` | You did not edit it and the built-in changed |
+| `modified` | You edited it and the built-in did not change; nothing to do |
+| `conflict` | You edited it and the built-in changed too |
+| `new` | A built-in that was never copied |
+| `missing` | In the lock, but the copy is gone |
+| `removed upstream` | In the lock, but no longer a built-in |
+
+`argonyx update list [--json]` prints every definition that is not `current`, and for a conflict the files that differ. It changes nothing. `argonyx update` applies every `update available`, `new` and `missing` definition and prints what it did; it never touches a `modified`, `conflict` or `removed upstream` one, so it cannot lose an edit. `argonyx update <kind>/<name>` limits the action to one definition. Resolve a conflict on request: `--take-upstream` replaces your copy and keeps it under `.backup/<timestamp>/`, and `--keep-mine` records the current built-in as the new base so the definition stops reporting a conflict. Conflicts are printed before anything is written. `update` refuses to run while a watcher is running, and when there is no lock file (a folder from before this design) it copies every built-in. The watcher prints `N definitions have updates; run argonyx update list` at start and never updates anything itself.
 
 ## User settings (`settings.yaml`)
 
@@ -88,9 +109,9 @@ profiles:
 
 One profile is active per installation. Precedence: the `--profile` flag, then `ARGONYX_PROFILE`, then `active_profile`. The profile is resolved once per run and snapshotted on the run with a SHA-256 hash. Argonyx imposes no provider or model restriction. `allowed_models` is optional, and a non-empty list rejects any resolved model not on it. Operators are responsible for corporate policy through configuration.
 
-## Project settings (`.argonyx/settings.yaml` in each project)
+## Project settings (`projects/<alias>/settings.yaml`)
 
-Read from the default branch through git (`origin/<default>` when there is a remote, otherwise the local branch), never from the working tree, so an agent in a worktree cannot change the settings that apply to its run. A missing file means defaults.
+Read from the config folder when the watcher starts, never from the project repository, a Git branch or a worktree, so an agent in a worktree cannot change the settings that apply to its run. A missing file means defaults. A project whose file is invalid at start is marked unavailable with the reason, and stays so until the watcher restarts.
 
 ```yaml
 setup:                   # run once in each new worktree before any agent
@@ -118,11 +139,11 @@ Setup entries and gates take `name`, `run`, an optional `shell`, and an optional
 
 ## Project commands
 
-`argonyx project add <path> [--name <n>] [--alias <a>] [--provider github|file] [--owner <o> --repo <r>]` registers a Git repository. It resolves the repository top level, takes `owner/repo` from the `origin` remote for `github`, runs both provider preflights (a failure registers nothing and prints the reason), mints a `project_id`, writes the record to `projects.yaml` and the path to `paths.json`, registers the project in the database, adds `.argonyx/worktrees/` to the repo's git exclude file (no tracked `.gitignore` change), and, only when `.argonyx/settings.yaml` does not exist, writes suggested `setup` and `gates` for the detected stack. Adding a path that is already registered changes nothing.
+`argonyx project add <path> [--name <n>] [--alias <a>] [--provider github|file] [--owner <o> --repo <r>]` registers a Git repository. It resolves the repository top level, takes `owner/repo` from the `origin` remote for `github`, runs both provider preflights (a failure registers nothing and prints the reason), mints a `project_id`, writes the record to `projects.yaml` and the path to `paths.json`, registers the project in the database, adds `.argonyx/worktrees/` to the repo's git exclude file (no tracked `.gitignore` change), and writes `projects/<alias>/settings.yaml` in the config folder when that file does not exist. The file holds suggested `setup` and `gates` for the detected stack, or, when the repository has a `.argonyx/settings.yaml`, a copy of it made once (the message says the repository file is no longer read and may be deleted). An existing settings file is never overwritten. Adding a path that is already registered writes a missing settings file and otherwise changes nothing.
 
 The alias is 2 to 8 lowercase letters or digits, starting with a letter, unique across the installation, and proposed from the repo name.
 
-Suggested gates are a starting point. Review and commit them to the default branch: until gates are committed there, a run cannot pass QA.
+Suggested gates are a starting point. Review them, and restart the watcher after you edit the file.
 
 | Stack | Setup | Gates |
 |---|---|---|

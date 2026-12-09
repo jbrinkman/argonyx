@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { basename, dirname, join, normalize, resolve } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { basename, join, normalize, resolve } from "node:path";
 import type { Command } from "commander";
+import { parse as parseYaml } from "yaml";
 import { nodeExec } from "../config/exec.js";
-import { detectStack, renderSuggestion } from "../config/gate-templates.js";
-import { DEFAULT_PROJECT_SETTINGS } from "../config/project-settings.js";
-import { readProjectSettings } from "../config/project-settings-reader.js";
+import { DEFAULT_PROJECT_SETTINGS, parseProjectSettings } from "../config/project-settings.js";
+import {
+  planProjectSettingsFile,
+  type SettingsFilePlan,
+  writeProjectSettingsFile,
+} from "../config/project-settings-file.js";
 import { resolveProjectProviders } from "../config/providers.js";
 import {
   appendProjectRecord,
@@ -20,8 +24,9 @@ import type { Store } from "../db/store.js";
 import { ensureExcluded } from "../git/exclude.js";
 import type { Git } from "../git/types.js";
 import { childLogger } from "../logger.js";
-import { configRepoPath, dataDir, dbPath, type PathEnv, pathsFile } from "../paths.js";
+import { dataDir, dbPath, type PathEnv, pathsFile } from "../paths.js";
 import type { ExecFn } from "../providers/registry.js";
+import { requireConfigFolder } from "./config-folder.js";
 
 const ALIAS = /^[a-z][a-z0-9]{1,7}$/;
 const EXCLUDE_ENTRY = ".argonyx/worktrees/";
@@ -78,9 +83,10 @@ function fail(deps: ProjectDeps, message: string): void {
 async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps): Promise<void> {
   const { git } = deps;
   const env = deps.pathEnv;
-  const configRepo = configRepoPath(env);
+  const configRepo = requireConfigFolder(deps);
+  if (configRepo === undefined) return;
   if (!existsSync(join(configRepo, "projects.yaml"))) {
-    return fail(deps, `no config repo at ${configRepo}; run "argonyx init" first`);
+    return fail(deps, `no config folder at ${configRepo}; run "argonyx init" first`);
   }
   const top = existsSync(target) ? await git.topLevel(resolve(target)) : undefined;
   if (top === undefined) return fail(deps, `${resolve(target)} is not a git repository`);
@@ -91,6 +97,14 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
   const known = Object.entries(paths.projects).find(([, p]) => resolve(p.path) === root);
   if (known) {
     deps.write(`${root} is already registered as project ${known[0]}; nothing changed.`);
+    const { projects: listed } = await readProjectList(configRepo);
+    const alias = listed.find((p) => p.project_id === known[0])?.alias;
+    if (alias !== undefined) {
+      const plan = await planProjectSettingsFile({ configDir: configRepo, alias, repoRoot: root });
+      if (await writeProjectSettingsFile(plan)) {
+        for (const line of describeSettingsFile(plan)) deps.write(line);
+      }
+    }
     return;
   }
 
@@ -146,11 +160,21 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     issue_source: issueSource,
     code_host: codeHost,
   };
-  const settingsRead = await readProjectSettings({ repoPath: root, git });
-  if (!settingsRead.ok) {
-    deps.write(`warning: project settings not used (${settingsRead.errors.join("; ")})`);
+  const settingsPlan = await planProjectSettingsFile({
+    configDir: configRepo,
+    alias,
+    repoRoot: root,
+  });
+  let settings = DEFAULT_PROJECT_SETTINGS;
+  if (settingsPlan.kind !== "none") {
+    try {
+      const parsed = parseProjectSettings(parseYaml(settingsPlan.text));
+      if (parsed.errors.length === 0) settings = parsed.settings;
+      else deps.write(`warning: project settings not used (${parsed.errors.join("; ")})`);
+    } catch (error) {
+      deps.write(`warning: project settings not used (${(error as Error).message.split("\n")[0]})`);
+    }
   }
-  const settings = settingsRead.ok ? settingsRead.settings : DEFAULT_PROJECT_SETTINGS;
   const resolved = resolveProjectProviders(
     record,
     settings,
@@ -206,30 +230,39 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     store.close();
   }
 
+  await mkdir(join(configRepo, "projects"), { recursive: true });
+  const wroteSettings = await writeProjectSettingsFile(settingsPlan);
   const excluded = await ensureExcluded(git, root, EXCLUDE_ENTRY);
   const written = [
     `${join(configRepo, "projects.yaml")} (project record)`,
     `${pathsFile(env)} (path)`,
   ];
   if (excluded) written.push(`${EXCLUDE_ENTRY} added to the git exclude file`);
-  const settingsFile = join(root, ".argonyx", "settings.yaml");
-  const stack = detectStack(root);
-  if (stack !== undefined && !existsSync(settingsFile)) {
-    await mkdir(dirname(settingsFile), { recursive: true });
-    await writeFile(settingsFile, renderSuggestion(stack), { flag: "wx" });
-    written.push(`${settingsFile} (suggested setup and gates for ${stack})`);
-  }
   deps.write(`Registered ${name} as project ${record.project_id} (alias ${alias}).`);
   for (const line of written) deps.write(`  wrote ${line}`);
-  deps.write("Nothing is committed. Review the files and commit them yourself.");
-  if (stack !== undefined) {
-    deps.write("Until the gates are committed to the default branch, a run cannot pass QA.");
+  if (wroteSettings) for (const line of describeSettingsFile(settingsPlan)) deps.write(line);
+  deps.write(
+    "Argonyx reads settings when the watcher starts: restart the watcher after editing them.",
+  );
+}
+
+function describeSettingsFile(plan: SettingsFilePlan): string[] {
+  if (plan.kind === "import") {
+    return [
+      `  wrote ${plan.path} (copied from ${plan.from})`,
+      "  The repository file is no longer read and may be deleted.",
+    ];
   }
+  if (plan.kind === "suggest") {
+    return [`  wrote ${plan.path} (suggested setup and gates for ${plan.stack})`];
+  }
+  return [];
 }
 
 async function projectList(options: { json?: boolean }, deps: ProjectDeps): Promise<void> {
   const env = deps.pathEnv;
-  const configRepo = configRepoPath(env);
+  const configRepo = requireConfigFolder(deps);
+  if (configRepo === undefined) return;
   const { projects, errors } = await readProjectList(configRepo);
   if (errors.length > 0) return fail(deps, errors.join("; "));
   const paths = await readPathsFile(pathsFile(env));

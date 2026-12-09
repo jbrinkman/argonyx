@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -44,15 +44,16 @@ describe("project add (spec 08 R7)", () => {
     expect(existsSync(pathsFile(box.env))).toBe(false);
     expect(await readExclude(repo)).not.toContain(".argonyx/worktrees/");
     expect(existsSync(join(repo, ".argonyx"))).toBe(false);
+    expect(existsSync(join(box.configRepo, "projects"))).toBe(true);
+    expect(await readdir(join(box.configRepo, "projects"))).toEqual([]);
   });
 
   it("writes the record, the path, the DB registration, and the exclude entry, and commits nothing", async () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "my-app");
     const head = await gitFake.resolveCommit(repo, "HEAD");
-    const { out, exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    const { exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
     expect(exitCode).toBe(0);
-    expect(out).toMatch(/Nothing is committed/);
     const { projects } = await readProjectList(box.configRepo);
     expect(projects).toHaveLength(1);
     const [p] = projects;
@@ -72,9 +73,8 @@ describe("project add (spec 08 R7)", () => {
     });
     store.close();
     expect(await readExclude(repo)).toContain(".argonyx/worktrees/");
-    // Nothing committed in the project or the config repo.
+    // Nothing committed in the project.
     expect(await gitFake.resolveCommit(repo, "HEAD")).toBe(head);
-    expect(await gitFake.resolveCommit(box.configRepo, "HEAD")).toBeUndefined();
   });
 
   it("the alias proposal is valid and unique; an invalid or duplicate --alias is rejected", async () => {
@@ -127,31 +127,100 @@ describe("project add (spec 08 R7)", () => {
     ).toBe(0);
   });
 
-  it("writes gate and setup suggestions only when .argonyx/settings.yaml does not exist, and never overwrites", async () => {
+  it("writes the suggested settings to the config folder and not to the repository (vibe-arg-18 criterion 9)", async () => {
     const box = await ready();
     const fresh = await makeRepo(box.root, "fresh", { "package.json": "{}", "pnpm-lock.yaml": "" });
-    await run(box, ["project", "add", fresh, "--provider", "file"]);
-    const suggested = parse(await readFile(join(fresh, ".argonyx", "settings.yaml"), "utf8"));
+    const { out } = await run(box, ["project", "add", fresh, "--provider", "file"]);
+    const [record] = (await readProjectList(box.configRepo)).projects;
+    const file = join(box.configRepo, "projects", record?.alias as string, "settings.yaml");
+    const suggested = parse(await readFile(file, "utf8"));
     expect(suggested.gates.final).toEqual([{ name: "check", run: "pnpm check" }]);
+    expect(out).toContain(file);
+    expect(existsSync(join(fresh, ".argonyx", "settings.yaml"))).toBe(false);
+    // The text no longer tells the user to commit gates to a default branch.
+    expect(out).not.toMatch(/default branch|commit/i);
+    // No known stack: nothing is written.
+    const plain = await makeRepo(box.root, "plain");
+    await run(box, ["project", "add", plain, "--provider", "file"]);
+    const [, second] = (await readProjectList(box.configRepo)).projects;
+    expect(
+      existsSync(join(box.configRepo, "projects", second?.alias as string, "settings.yaml")),
+    ).toBe(false);
+  });
 
-    const existing = await makeRepo(box.root, "existing", {
+  it("copies a repository .argonyx/settings.yaml into the config folder once and says it is no longer read", async () => {
+    const box = await ready();
+    const mine = "# mine\nlimits: { max_attempts: 2 }\n";
+    const repo = await makeRepo(box.root, "existing", {
       "go.mod": "module x\n",
-      ".argonyx/settings.yaml": "# mine\n",
+      ".argonyx/settings.yaml": mine,
     });
-    await run(box, ["project", "add", existing, "--provider", "file"]);
-    expect(await readFile(join(existing, ".argonyx", "settings.yaml"), "utf8")).toBe("# mine\n");
+    const { out, exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    expect(exitCode).toBe(0);
+    const [record] = (await readProjectList(box.configRepo)).projects;
+    const file = join(box.configRepo, "projects", record?.alias as string, "settings.yaml");
+    expect(await readFile(file, "utf8")).toBe(mine);
+    expect(out).toMatch(/no longer read/);
+    expect(out).toMatch(/may be deleted/);
+    // The repository file is left alone, and so is an uncommitted one.
+    expect(await readFile(join(repo, ".argonyx", "settings.yaml"), "utf8")).toBe(mine);
+  });
 
-    // Present in the working tree but uncommitted counts as existing too.
+  it("imports an uncommitted repository settings file too", async () => {
+    const box = await ready();
     const wip = await makeRepo(box.root, "wip", { "go.mod": "module x\n" });
     await mkdir(join(wip, ".argonyx"));
     await writeFile(join(wip, ".argonyx", "settings.yaml"), "# uncommitted\n");
     await run(box, ["project", "add", wip, "--provider", "file"]);
-    expect(await readFile(join(wip, ".argonyx", "settings.yaml"), "utf8")).toBe("# uncommitted\n");
+    const [record] = (await readProjectList(box.configRepo)).projects;
+    expect(
+      await readFile(
+        join(box.configRepo, "projects", record?.alias as string, "settings.yaml"),
+        "utf8",
+      ),
+    ).toBe("# uncommitted\n");
+  });
 
-    // No known stack: nothing is written.
-    const plain = await makeRepo(box.root, "plain");
-    await run(box, ["project", "add", plain, "--provider", "file"]);
-    expect(existsSync(join(plain, ".argonyx", "settings.yaml"))).toBe(false);
+  it("never overwrites a settings file that already exists in the config folder", async () => {
+    const box = await ready();
+    await mkdir(join(box.configRepo, "projects", "wip"), { recursive: true });
+    await writeFile(join(box.configRepo, "projects", "wip", "settings.yaml"), "# keep me\n");
+    const repo = await makeRepo(box.root, "wip", {
+      "go.mod": "module x\n",
+      ".argonyx/settings.yaml": "# from the repo\n",
+    });
+    const { exitCode } = await run(box, [
+      "project",
+      "add",
+      repo,
+      "--provider",
+      "file",
+      "--alias",
+      "wip",
+    ]);
+    expect(exitCode).toBe(0);
+    expect(await readFile(join(box.configRepo, "projects", "wip", "settings.yaml"), "utf8")).toBe(
+      "# keep me\n",
+    );
+  });
+
+  it("adding an already registered path writes a missing settings file and otherwise changes nothing", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "again", { "go.mod": "module x\n" });
+    await run(box, ["project", "add", repo, "--provider", "file"]);
+    const [record] = (await readProjectList(box.configRepo)).projects;
+    const file = join(box.configRepo, "projects", record?.alias as string, "settings.yaml");
+    await removeDir(file);
+    const list = await readFile(join(box.configRepo, "projects.yaml"), "utf8");
+    const second = await run(box, ["project", "add", repo, "--provider", "file"]);
+    expect(second.exitCode).toBe(0);
+    expect(second.out).toMatch(/already registered/);
+    expect(existsSync(file)).toBe(true);
+    expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(list);
+    // A third add finds the file and leaves it as the operator might have edited it.
+    await writeFile(file, "# edited\n");
+    await run(box, ["project", "add", repo, "--provider", "file"]);
+    expect(await readFile(file, "utf8")).toBe("# edited\n");
   });
 
   it("each stack template includes a setup install command along with its gates", () => {

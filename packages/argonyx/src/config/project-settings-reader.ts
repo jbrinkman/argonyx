@@ -1,24 +1,28 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { parse } from "yaml";
+import { sha256 } from "../db/hash.js";
 import type { Git } from "../git/types.js";
-import {
-  type ParsedProjectSettings,
-  type ProjectSettings,
-  parseProjectSettings,
-} from "./project-settings.js";
+import { type ProjectSettings, parseProjectSettings } from "./project-settings.js";
 
-export const PROJECT_SETTINGS_PATH = ".argonyx/settings.yaml";
+/** A project's settings file, relative to the config folder. */
+export function projectSettingsPath(alias: string): string {
+  return join("projects", alias, "settings.yaml");
+}
 
 export type ReadProjectSettingsResult =
   | {
       ok: true;
       settings: ProjectSettings;
-      commitSha: string;
-      source: "origin" | "local";
+      /** The file as loaded; empty when the file does not exist. */
+      text: string;
+      /** SHA-256 of `text`. */
+      contentHash: string;
       warnings: string[];
     }
   | { ok: false; errors: string[]; warnings: string[] };
 
-/** `origin/HEAD` when set, else `main`, else `master`. */
+/** `origin/HEAD` when set, else `main`, else `master`. Used for delivery, never for settings. */
 export async function defaultBranchName(git: Git, repoPath: string): Promise<string> {
   const head = await git.symbolicRef(repoPath, "refs/remotes/origin/HEAD");
   if (head !== undefined) {
@@ -37,89 +41,49 @@ export async function defaultBranchName(git: Git, repoPath: string): Promise<str
 }
 
 /**
- * Reads `.argonyx/settings.yaml` from the default branch through git, never from the working tree.
- * Prefers `origin/<default>` and falls back to the local branch when there is no remote.
+ * Reads `projects/<alias>/settings.yaml` from the config folder. It reads nothing from the
+ * project repository and takes no `Git`. A missing file means defaults.
  */
 export async function readProjectSettings(options: {
-  repoPath: string;
-  git: Git;
+  configDir: string;
+  alias: string;
 }): Promise<ReadProjectSettingsResult> {
-  const { repoPath, git } = options;
-  const branch = await defaultBranchName(git, repoPath);
-  let source: "origin" | "local";
-  let ref: string;
-  if ((await git.resolveCommit(repoPath, `origin/${branch}`)) !== undefined) {
-    source = "origin";
-    ref = `origin/${branch}`;
-  } else if ((await git.resolveCommit(repoPath, branch)) !== undefined) {
-    source = "local";
-    ref = branch;
-  } else {
+  const relative = projectSettingsPath(options.alias);
+  let text = "";
+  try {
+    text = await readFile(join(options.configDir, relative), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return {
+        ok: false,
+        errors: [`cannot read ${relative}: ${(error as Error).message}`],
+        warnings: [],
+      };
+    }
+  }
+  let raw: unknown;
+  try {
+    raw = text === "" ? undefined : parse(text);
+  } catch (error) {
     return {
       ok: false,
-      errors: [`default branch "${branch}" was not found in ${repoPath}`],
+      errors: [`${relative}: invalid YAML (${(error as Error).message.split("\n")[0]})`],
       warnings: [],
     };
   }
-  const commitSha = await git.resolveCommit(repoPath, ref);
-  if (commitSha === undefined) {
-    return { ok: false, errors: [`cannot resolve ${ref}`], warnings: [] };
+  const parsed = parseProjectSettings(raw);
+  if (parsed.errors.length > 0) {
+    return {
+      ok: false,
+      errors: parsed.errors.map((e) => `${relative}: ${e}`),
+      warnings: parsed.warnings,
+    };
   }
-  // Reading a path that is absent fails; listing the tree tells absence from other failures.
-  const listed = await settingsListing(git, repoPath, commitSha);
-  let parsed: ParsedProjectSettings;
-  if (listed.ok && listed.paths.length === 0) {
-    parsed = parseProjectSettings(undefined);
-  } else {
-    const shown = await settingsText(git, repoPath, commitSha);
-    if (shown === undefined) {
-      return {
-        ok: false,
-        errors: [`cannot read ${PROJECT_SETTINGS_PATH} at ${ref}`],
-        warnings: [],
-      };
-    }
-    let raw: unknown;
-    try {
-      raw = parse(shown);
-    } catch (error) {
-      return {
-        ok: false,
-        errors: [
-          `${PROJECT_SETTINGS_PATH}: invalid YAML (${(error as Error).message.split("\n")[0]})`,
-        ],
-        warnings: [],
-      };
-    }
-    parsed = parseProjectSettings(raw);
-  }
-  if (parsed.errors.length > 0)
-    return { ok: false, errors: parsed.errors, warnings: parsed.warnings };
-  return { ok: true, settings: parsed.settings, commitSha, source, warnings: parsed.warnings };
-}
-
-async function settingsListing(
-  git: Git,
-  repoPath: string,
-  commitSha: string,
-): Promise<{ ok: true; paths: string[] } | { ok: false }> {
-  try {
-    return { ok: true, paths: await git.lsTree(repoPath, commitSha, PROJECT_SETTINGS_PATH) };
-  } catch {
-    return { ok: false };
-  }
-}
-
-async function settingsText(
-  git: Git,
-  repoPath: string,
-  commitSha: string,
-): Promise<string | undefined> {
-  try {
-    return Buffer.from(await git.showBlob(repoPath, commitSha, PROJECT_SETTINGS_PATH)).toString(
-      "utf8",
-    );
-  } catch {
-    return undefined;
-  }
+  return {
+    ok: true,
+    settings: parsed.settings,
+    text,
+    contentHash: sha256(text),
+    warnings: parsed.warnings,
+  };
 }

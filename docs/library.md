@@ -1,6 +1,6 @@
 # The built-in library
 
-The built-in library ships inside the Argonyx package at `packages/argonyx/library/`. It is read in place and never copied. It holds five agents and one workflow, versioned together, and `library.yaml` carries its `schema_version` (currently `1`). A run refuses to start when the library's schema version and the running Argonyx disagree.
+The built-in library ships inside the Argonyx package at `packages/argonyx/library/`. `argonyx init` copies every built-in into your config folder, and `argonyx update` brings later changes into the copies you have not edited; the shipped copy is the upstream those commands read, and is never edited. It holds five agents and one workflow, versioned together, and `library.yaml` carries its `schema_version` (currently `1`). A run refuses to start when the library's schema version and the running Argonyx disagree.
 
 After the library is installed, a registered project with an issue that carries the trigger marker is planned, built, validated, and delivered as a pull request. See [self-hosting](self-hosting.md) for the setup that remains.
 
@@ -92,7 +92,7 @@ A punch-out pauses the run and sets `needs-human`. Removing `needs-human` approv
 
 ## Customizing by forking
 
-Built-ins are never edited in place. To customize a definition, fork it into a higher layer: the user library (the private config repo) or the project's `.argonyx/` directory. The closest layer wins, and the fork records `forked_from`. The tier names are conventions of this library: a user who prefers other names forks the agents and maps their own tiers. See [definitions](definitions.md).
+The package's built-ins are never edited. `argonyx init` copies each one into your config folder with a `forked_from` record, and you edit the copy there. To customize for one project only, put a copy under `projects/<alias>/`. The closest layer wins. `argonyx update list` shows which built-ins changed upstream. The tier names are conventions of this library: a user who prefers other names forks the agents and maps their own tiers. See [definitions](definitions.md).
 
 ## Known limits
 

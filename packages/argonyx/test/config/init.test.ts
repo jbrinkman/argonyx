@@ -2,36 +2,32 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { removeDir } from "../support/providers/file-support.js";
-import { gitFake, run, sandbox } from "./cli-helpers.js";
+import { run, sandbox } from "./cli-helpers.js";
 
 const roots: string[] = [];
 afterEach(async () => {
   while (roots.length) await removeDir(roots.pop() as string);
 });
 
-describe("argonyx init (spec 08 R2)", () => {
-  it("creates a git repo with settings, an empty project list, and library directories, committing nothing", async () => {
+describe("argonyx init (spec 08 R2, vibe-arg-18 D8)", () => {
+  it("creates the config folder with settings, an empty project list, projects/, and the library directories", async () => {
     const box = await sandbox();
     roots.push(box.root);
     const { out, exitCode } = await run(box, ["init"]);
     expect(exitCode).toBe(0);
     expect(out).toContain(box.configRepo);
-    expect(gitFake.repoAt(box.configRepo).defaultBranch).toBe("main");
     expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe("projects: []\n");
     expect(await readFile(join(box.configRepo, "settings.yaml"), "utf8")).toMatch(/^# /);
-    for (const dir of ["agents", "skills", "workflows"]) {
-      expect(await readdir(join(box.configRepo, dir))).toEqual([".gitkeep"]);
-    }
-    expect((await readdir(box.configRepo)).sort()).toEqual(
-      [".gitignore", "agents", "projects.yaml", "settings.yaml", "skills", "workflows"].sort(),
-    );
-    // Nothing is committed: no HEAD commit exists, and everything is untracked.
-    expect(await gitFake.resolveCommit(box.configRepo, "HEAD")).toBeUndefined();
-    expect(gitFake.repoAt(box.configRepo).commits.size).toBe(0);
-    expect((await gitFake.statusPaths(box.configRepo)).length).toBeGreaterThan(0);
+    expect(await readdir(join(box.configRepo, "projects"))).toEqual([]);
+    // It is not a Git repository: the config folder is plain files.
+    expect(await readdir(box.configRepo)).not.toContain(".git");
+    expect(await readdir(box.configRepo)).toContain("library.lock.yaml");
+    // The shipped library is copied in.
+    expect(await readdir(join(box.configRepo, "agents"))).toContain("builder");
+    expect(await readdir(join(box.configRepo, "workflows"))).toContain("issue-to-pr");
   });
 
-  it("--path creates the repo elsewhere", async () => {
+  it("--path creates the folder elsewhere", async () => {
     const box = await sandbox();
     roots.push(box.root);
     const target = join(box.root, "elsewhere");

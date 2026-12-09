@@ -42,6 +42,7 @@ export async function run(
   box: Sandbox,
   args: string[],
   exec: ExecFn = noExternalTools,
+  extra: { builtInDir?: string } = {},
 ): Promise<{ out: string; exitCode: number }> {
   const lines: string[] = [];
   process.exitCode = undefined;
@@ -49,6 +50,7 @@ export async function run(
     pathEnv: box.env,
     exec,
     git: gitFake,
+    ...(extra.builtInDir ? { builtInDir: extra.builtInDir } : {}),
   });
   program.exitOverride();
   await program.parseAsync(["node", "argonyx", ...args]);

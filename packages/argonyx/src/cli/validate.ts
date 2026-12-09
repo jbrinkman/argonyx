@@ -1,12 +1,9 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
-import { userLibrarySource } from "../config/library.js";
 import {
   EXPECTED_LIBRARY_SCHEMA_VERSION,
   FsSource,
-  GitRefSource,
   type Issue,
   KNOWN_ACTIONS,
   KNOWN_CHECKS,
@@ -15,21 +12,16 @@ import {
   loadDefinitions,
   validateDefinitions,
 } from "../definitions/index.js";
-import type { Git } from "../git/types.js";
-import { configRepoPath, type PathEnv } from "../paths.js";
+import type { PathEnv } from "../paths.js";
+import { requireConfigFolder, shippedLibraryDir } from "./config-folder.js";
 
 export interface ValidateDeps {
   write: (line: string) => void;
   /** The built-in library directory. Default: `library/` inside this Argonyx package. */
   builtInDir?: string;
-  /** Default `--user-library` to the config repo's default branch. */
+  /** Default the user library to the config folder, and read project overrides from it. */
   useConfigRepo?: boolean;
   pathEnv?: PathEnv;
-  git: Git;
-}
-
-function shippedLibraryDir(): string {
-  return fileURLToPath(new URL("../../library/", import.meta.url));
 }
 
 function format(kind: "error" | "warning", issue: Issue): string {
@@ -40,47 +32,36 @@ function format(kind: "error" | "warning", issue: Issue): string {
 export function registerValidate(program: Command, deps: ValidateDeps): void {
   program
     .command("validate")
-    .description("validate the project, user-library, and built-in definitions")
-    .option(
-      "--project-dir <path>",
-      "the project whose .argonyx/ definitions to read (default: the current directory)",
-    )
+    .description("validate the project overrides, the user library, and the built-in definitions")
+    .option("--project <alias>", "the project whose overrides in the config folder to read")
     .option(
       "--user-library <path>",
-      "a git repository holding the user library, read from its committed default branch (default: the config repo)",
+      "a folder holding agents/, skills/ and workflows/ (default: the config folder)",
     )
     .option("--json", "print the report as JSON")
-    .action(async (options: { projectDir?: string; userLibrary?: string; json?: boolean }) => {
-      const projectRoot = resolve(options.projectDir ?? process.cwd());
-      const projectDefinitions = join(projectRoot, ".argonyx");
-      let userSource: GitRefSource | undefined;
-      if (options.userLibrary) {
-        userSource = new GitRefSource({
-          git: deps.git,
-          repoPath: resolve(options.userLibrary),
-          ref: "HEAD",
-        });
-      } else if (deps.useConfigRepo) {
-        const configRepo = configRepoPath(deps.pathEnv);
-        if (existsSync(configRepo)) {
-          userSource = await userLibrarySource(configRepo, deps.git);
-        }
+    .action(async (options: { project?: string; userLibrary?: string; json?: boolean }) => {
+      let configDir: string | undefined;
+      if (deps.useConfigRepo) {
+        configDir = requireConfigFolder(deps);
+        if (configDir === undefined) return;
       }
+      const userDir = options.userLibrary ? resolve(options.userLibrary) : configDir;
+      const projectDir =
+        options.project !== undefined && configDir !== undefined
+          ? join(configDir, "projects", options.project)
+          : undefined;
       let loaded: Awaited<ReturnType<typeof loadDefinitions>>;
       try {
         loaded = await loadDefinitions({
-          ...(existsSync(projectDefinitions) ? { project: new FsSource(projectDefinitions) } : {}),
-          ...(userSource ? { user: userSource } : {}),
+          ...(projectDir && existsSync(projectDir) ? { project: new FsSource(projectDir) } : {}),
+          ...(userDir && existsSync(userDir) ? { user: new FsSource(userDir) } : {}),
           builtIn: new FsSource(deps.builtInDir ?? shippedLibraryDir()),
           expectedLibrarySchemaVersion: EXPECTED_LIBRARY_SCHEMA_VERSION,
         });
       } catch (error) {
-        // Unexpected I/O (a non-repo or empty repo for --user-library, an unreadable file): one line, exit 1.
+        // Unexpected I/O (an unreadable file): one line, exit 1.
         const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];
-        const what = options.userLibrary
-          ? `user library ${resolve(options.userLibrary)}`
-          : "definitions";
-        deps.write(`error: cannot read ${what}: ${reason}`);
+        deps.write(`error: cannot read definitions: ${reason}`);
         process.exitCode = 1;
         return;
       }

@@ -1,6 +1,5 @@
 import type { StructuredLogger } from "@argonyx/subagents";
 import type { Store } from "../db/store.js";
-import type { DefinitionSource } from "../definitions/sources.js";
 import type { Git } from "../git/types.js";
 import type { RunManager } from "../runs/manager.js";
 import type { CapacityTracker } from "./capacity.js";
@@ -13,8 +12,6 @@ export interface WatcherDeps {
   manager: RunManager;
   logger: StructuredLogger;
   git: Git;
-  /** The built-in library, read in place. */
-  builtIn: DefinitionSource;
   now: () => Date;
   capacity: CapacityTracker;
   /** Project ids whose lost runs this process has already swept (spec 13 D6). */

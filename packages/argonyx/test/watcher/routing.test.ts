@@ -66,18 +66,3 @@ test("the matched rule is passed to the manager and recorded on the run", async 
   expect(rig.store.lastRunForIssue("p1", key)?.route_rule).toBe("routes[0]");
   expect(rig.store.lastRunForIssue("p1", rig.key)?.route_rule).toBe("default");
 });
-
-test("a definition layer that cannot be read is not a missing workflow: no notice, retried next poll", async () => {
-  const rig = await makeWatchRig();
-  rig.git.failOn("lsTree", "fatal: unable to read the tree", { throws: true });
-  const key = await rig.fx.human.createIssue({ title: "u", body: "x", markers: ["trigger"] });
-  await rig.poll();
-  expect(await rig.markers(key)).not.toContain("failed");
-  expect(await rig.comments(key)).toHaveLength(0);
-  expect(rig.store.lastRunForIssue("p1", key)).toBeUndefined();
-  expect(rig.lines.warn.some((l) => l.includes("could not be read"))).toBe(true);
-  rig.git.clearFailures();
-  rig.clock.advanceMinutes(1);
-  await rig.poll();
-  expect(rig.store.lastRunForIssue("p1", key)).toBeDefined();
-});

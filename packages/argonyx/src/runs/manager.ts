@@ -6,7 +6,7 @@ import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config
 import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
 import type { RunRow } from "../db/types.js";
-import type { DefinitionSet, DefinitionSource } from "../definitions/index.js";
+import type { DefinitionSet } from "../definitions/index.js";
 import { executeRun, resumeRun } from "../engine/interpreter.js";
 import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps, RunOutcome as EngineOutcome, RunContext } from "../engine/types.js";
@@ -14,7 +14,7 @@ import type { ProcessRunner } from "../gates/process.js";
 import { runGates } from "../gates/runner.js";
 import type { Git } from "../git/types.js";
 import type { Issue, Marker } from "../providers/types.js";
-import { buildEngineDeps, configRepoState, loadRunDefinitions } from "./engine-wiring.js";
+import { buildEngineDeps, checkRunDefinitions } from "./engine-wiring.js";
 import { errorText } from "./errors.js";
 import { sharedModelRuntime } from "./model-runtime.js";
 import {
@@ -37,8 +37,6 @@ export interface ManagerDeps {
   logger: StructuredLogger;
   scheduler: RunScheduler;
   runAgent: typeof runAgent;
-  /** The built-in library, read in place from the running Argonyx version. */
-  builtIn: DefinitionSource;
   git: Git;
   /** Starts setup commands. Default: a real process. */
   exec?: ProcessRunner;
@@ -273,7 +271,6 @@ export class RunManager {
       return { ok: false, reason: "worktree_failed", detail: errorText(error) };
     }
     for (const warning of plan.warnings) deps.logger.warn({ project_id: projectId }, warning);
-    const lib = await configRepoState(project, this.git);
     const snapshot = snapshotProfile(profile.profile);
     const runId = (deps.newId ?? randomUUID)();
     const created = store.createRun({
@@ -286,7 +283,7 @@ export class RunManager {
       ...(admission.previousRunId !== undefined ? { previousRunId: admission.previousRunId } : {}),
       bodyHash: store.putPayload(issue.body, "issue_body"),
       profileSnapshotHash: snapshot.hash,
-      ...(lib.sha !== undefined ? { libraryCommitSha: lib.sha } : {}),
+      settingsHash: store.putPayload(project.settingsRecord, "settings"),
       definitionCommitSha: plan.baseSha,
       branch: plan.branch,
       worktreePath: plan.path,
@@ -332,16 +329,8 @@ export class RunManager {
         return { ok: false, reason: "provider_unavailable", detail };
       }
 
-      const loaded = await loadRunDefinitions({
-        project,
-        worktreePath: plan.path,
-        librarySha: lib.sha,
-        git: this.git,
-        builtIn: deps.builtIn,
-        profile: profile.profile,
-      });
+      const loaded = checkRunDefinitions({ library: project.library, profile: profile.profile });
       this.recordDefinitions(runId, loaded.set);
-      if (lib.dirty) this.recordDirtyConfig(runId, project, lib.sha);
       const workflow = loaded.set.workflows.get(admission.workflowName);
       const errors = [
         ...loaded.errors,
@@ -443,19 +432,6 @@ export class RunManager {
       evalStatus: "never_evaluated" as const,
     }));
     this.store.recordRunDefinitions(runId, rows);
-  }
-
-  /** The audit trail has no warning event kind, so the warning is a closed preflight step. */
-  private recordDirtyConfig(runId: string, project: ProjectRuntime, sha: string | undefined): void {
-    const reason = `the config repo ${project.configRepoPath} has uncommitted changes; the user library is read from its committed default branch${sha ? ` (${sha})` : ""}, so those changes are ignored`;
-    this.deps.logger.warn({ project_id: project.record.project_id, run_id: runId }, reason);
-    const stepId = this.store.startStep({
-      runId,
-      path: "preflight/config_repo_dirty",
-      stepKey: "config_repo_dirty",
-      kind: "check",
-    });
-    this.store.appendStepEvent({ stepId, kind: "finished", outcome: "warning", reason });
   }
 
   private async runSetup(active: ActiveRun, baseSha: string): Promise<"ok" | "ended"> {
@@ -929,14 +905,7 @@ export class RunManager {
       });
       if (!profile.ok)
         return failed({ ok: false, reason: "definitions_invalid", detail: profile.error });
-      const loaded = await loadRunDefinitions({
-        project,
-        worktreePath,
-        librarySha: run.library_commit_sha ?? undefined,
-        git: this.git,
-        builtIn: deps.builtIn,
-        profile: profile.profile,
-      });
+      const loaded = checkRunDefinitions({ library: project.library, profile: profile.profile });
       const workflow = loaded.set.workflows.get(run.workflow);
       if (loaded.errors.length > 0 || !workflow) {
         const detail = [
