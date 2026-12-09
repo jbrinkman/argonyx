@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { applyLibraryPlan, planLibrary } from "../config/library-sync.js";
@@ -37,26 +37,50 @@ export async function initConfigFolder(options: {
   now?: () => Date;
 }): Promise<InitResult> {
   const path = resolve(options.path);
+  let existed = false;
   try {
     const existing = await readdir(path);
     if (existing.length > 0) return { ok: false, error: `${path} already exists and is not empty` };
+    existed = true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  await mkdir(path, { recursive: true });
-  await writeFile(join(path, "settings.yaml"), SETTINGS_TEXT);
-  await writeFile(join(path, "projects.yaml"), "projects: []\n");
-  await mkdir(join(path, "projects"));
-  for (const dir of LIBRARY_DIRS) await mkdir(join(path, dir));
-  const planned = await planLibrary({ configDir: path, builtIn: new FsSource(options.builtInDir) });
-  if (!planned.ok) return { ok: false, error: planned.errors.join("; ") };
-  const done = await applyLibraryPlan({
-    configDir: path,
-    plan: planned.plan,
-    version: options.version,
-    now: options.now ?? (() => new Date()),
-  });
-  return { ok: true, path, copied: done.length };
+  try {
+    await mkdir(path, { recursive: true });
+    await writeFile(join(path, "settings.yaml"), SETTINGS_TEXT);
+    await writeFile(join(path, "projects.yaml"), "projects: []\n");
+    await mkdir(join(path, "projects"));
+    for (const dir of LIBRARY_DIRS) await mkdir(join(path, dir));
+    const planned = await planLibrary({
+      configDir: path,
+      builtIn: new FsSource(options.builtInDir),
+    });
+    if (!planned.ok) {
+      await undoInit(path, existed);
+      return { ok: false, error: planned.errors.join("; ") };
+    }
+    const done = await applyLibraryPlan({
+      configDir: path,
+      plan: planned.plan,
+      version: options.version,
+      now: options.now ?? (() => new Date()),
+    });
+    return { ok: true, path, copied: done.length };
+  } catch (error) {
+    // A half-built folder has no lock, so neither `init` nor `update` could recover it.
+    await undoInit(path, existed);
+    throw error;
+  }
+}
+
+/** Removes what `initConfigFolder` made: the folder, or only its contents if it was already there. */
+async function undoInit(path: string, existed: boolean): Promise<void> {
+  if (!existed) {
+    await rm(path, { recursive: true, force: true });
+    return;
+  }
+  for (const name of await readdir(path))
+    await rm(join(path, name), { recursive: true, force: true });
 }
 
 export interface InitDeps {

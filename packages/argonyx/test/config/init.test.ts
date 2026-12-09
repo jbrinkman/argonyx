@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { initConfigFolder } from "../../src/cli/init.js";
 import { removeDir } from "../support/providers/file-support.js";
 import { run, sandbox } from "./cli-helpers.js";
 
@@ -45,6 +46,30 @@ describe("argonyx init (spec 08 R2, vibe-arg-18 D8)", () => {
     expect(exitCode).toBe(1);
     expect(out).toMatch(/not empty/);
     expect(await readdir(box.configRepo)).toEqual(["mine.txt"]);
+  });
+
+  it("a failure after the folder was created removes what init made, so init can be run again", async () => {
+    const box = await sandbox();
+    roots.push(box.root);
+    // A built-in library whose `agents` is a file: reading it fails once the folder exists.
+    const broken = join(box.root, "broken-builtin");
+    await mkdir(broken, { recursive: true });
+    await writeFile(join(broken, "library.yaml"), "schema_version: 1\n");
+    await writeFile(join(broken, "agents"), "not a directory");
+    const target = join(box.root, "fresh");
+    await expect(
+      initConfigFolder({ path: target, builtInDir: broken, version: "0" }),
+    ).rejects.toThrow();
+    await expect(stat(target)).rejects.toThrow();
+    // A pre-existing empty directory ends up empty, not deleted.
+    await mkdir(target);
+    await expect(
+      initConfigFolder({ path: target, builtInDir: broken, version: "0" }),
+    ).rejects.toThrow();
+    expect(await readdir(target)).toEqual([]);
+    // And a good run afterwards works.
+    const ok = await run(box, ["init", "--path", target]);
+    expect(ok.exitCode).toBe(0);
   });
 
   it("accepts an existing empty directory", async () => {
