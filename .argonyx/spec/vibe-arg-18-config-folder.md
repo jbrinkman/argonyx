@@ -30,6 +30,7 @@ Two problems drive this. First, putting operator settings in the project reposit
 | D11 | At watcher start, if any definition is `update available`, `new` or in `conflict`, the watcher prints one line, `N definitions have updates; run argonyx update list`, and continues. It never updates anything itself. |
 | D12 | Writes are atomic. `update` writes each file to a temporary name in the same folder and renames it. `update` refuses to run while a watcher holds the watch lock and says to stop it first, so a running watcher never sees a half-updated library. |
 | D13 | `AGENTS.md` and the live docs describe how things are now. They are not point-in-time records. The implementing PR replaces the "Definitions are layered" bullet's "Built-ins are read in place and never copied" and the "Gates come from the default branch" bullet, and updates `docs/configuration.md`, `docs/definitions.md`, `docs/library.md`, `docs/self-hosting.md`, `docs/guards-and-gates.md`, `docs/runs.md`, `docs/watcher.md`, `GLOSSARY.md` and `README.md`. |
+| D14 | A pointer file records where the config folder is, so `argonyx init --path <dir>` needs no environment variable. It is `config-location.json` in the state directory (`$XDG_STATE_HOME/argonyx`, else `~/.local/state/argonyx`; `%LOCALAPPDATA%\argonyx\state` on Windows), next to `paths.json`, because it is machine-specific and must sit at a fixed place that does not depend on the config folder. It holds `{ "config_dir": "<absolute path>" }` and nothing else. The config folder is resolved in this order: `ARGONYX_CONFIG_REPO` if set, else the pointer file, else the platform default. `init --path <dir>` resolves the path to an absolute one, creates the folder, and writes the pointer. `init` with no `--path` writes no pointer. If the pointer names a folder that does not exist, every command stops with an error naming the pointer file and the path and saying to restore the folder or run `argonyx config set-path <dir>`. It never falls back to the default, which would silently start a second configuration. `init` run while a pointer or an initialized default already exists refuses and names the existing location. `argonyx config path` prints the resolved folder and which of the three decided it. `argonyx config set-path <dir>` rewrites the pointer for a folder that was moved, and refuses a folder that holds no `settings.yaml`. |
 
 ## 3. Scope Coverage
 
@@ -43,12 +44,15 @@ Two problems drive this. First, putting operator settings in the project reposit
 | R6 | The watcher loads the library once at start from the config folder and notes available updates | `library-at-start` |
 | R7 | `project add` writes and imports settings in the config folder | `project-add` |
 | R8 | Messages, `validate`, `AGENTS.md` and the docs state the new design | `docs-and-messages` |
+| R9 | The config folder is found through the environment variable, then the pointer file, then the platform default; `init --path` writes the pointer; `config path` and `config set-path` exist | `config-location` |
 
 ## 4. Deferred work
 
 none. Non-goals: a merge tool for conflicts (a conflict is resolved by taking upstream, keeping the local copy, or editing by hand), re-reading settings while the watcher runs, sandboxing agent shells so a deliberate write to the config folder is impossible (issue 55, whose D6 already hides `~/.config`), checking that a mapped model exists in Pi's catalog, and keeping a project's gates in version control for a team (the config folder may be put in Git by its owner at any time and nothing requires it).
 
 ## 5. Design
+
+**Locating the config folder (`paths.ts`).** `configRepoPath` becomes: the value of `ARGONYX_CONFIG_REPO` when set and non-empty, else `config_dir` from `config-location.json`, else the platform default. Reading the pointer is the one read outside the config folder. A pointer that is unreadable, not JSON, has no `config_dir`, or names a relative path is returned as a typed error and the command prints it. The pointer is written atomically.
 
 **Reading settings (`config/`).** `readProjectSettings` takes the config folder and an alias and reads `projects/<alias>/settings.yaml` with `node:fs/promises`. It returns `{ ok: true, settings, text, contentHash, warnings }` or `{ ok: false, errors, warnings }` using the existing parse and validation. A missing file returns defaults with the hash of the empty string. It takes no `Git`. `defaultBranchName` stays for delivery. `cli/watch.ts` loads the user settings, then every project's settings and the library, before the first poll. `prepareProject` in `watcher/poll.ts` no longer reads settings. It keeps the fetch, the provider preflights and the backoff. A project whose settings are invalid at start is marked unavailable with the reason and stays so until restart. `argonyx watch` prints each file it loaded with its hash.
 
@@ -62,14 +66,15 @@ none. Non-goals: a merge tool for conflicts (a conflict is resolved by taking up
 
 ## 6. Relevant Files
 
-`packages/argonyx/src/config/` (`project-settings-reader.ts`, `library.ts`, new `library-status.ts` and `library-lock.ts`), `src/cli/init.ts`, `src/cli/project.ts`, `src/cli/watch.ts`, `src/cli/validate.ts`, new `src/cli/update.ts`, `src/watcher/poll.ts`, `src/watcher/routing.ts`, `src/runs/manager.ts`, `src/runs/engine-wiring.ts`, `src/definitions/sources.ts`, `src/db/migrations/` (new `0003`), `src/db/repositories/runs.ts`, the tests beside each, `AGENTS.md`, `README.md`, `GLOSSARY.md` and the docs listed in D13.
+`packages/argonyx/src/paths.ts`, new `src/cli/config.ts`, `packages/argonyx/src/config/` (`project-settings-reader.ts`, `library.ts`, new `library-status.ts` and `library-lock.ts`), `src/cli/init.ts`, `src/cli/project.ts`, `src/cli/watch.ts`, `src/cli/validate.ts`, new `src/cli/update.ts`, `src/watcher/poll.ts`, `src/watcher/routing.ts`, `src/runs/manager.ts`, `src/runs/engine-wiring.ts`, `src/definitions/sources.ts`, `src/db/migrations/` (new `0003`), `src/db/repositories/runs.ts`, the tests beside each, `AGENTS.md`, `README.md`, `GLOSSARY.md` and the docs listed in D13.
 
 ## 7. Step-by-step breakdown
 
-1. Write the tests for R4 from the acceptance criteria, then the pure status function and the lock file.
-2. Move project settings and per-project definitions to the config folder, load everything once at watcher start, add the migration.
-3. Add `init` copying and `update`, then `project add`.
-4. Reword messages and `validate`, then update `AGENTS.md` and the docs.
+1. Add the config-folder location (pointer file, precedence, `config path`).
+2. Write the tests for R4 from the acceptance criteria, then the pure status function and the lock file.
+3. Move project settings and per-project definitions to the config folder, load everything once at watcher start, add the migration.
+4. Add `init` copying and `update`, then `project add`.
+5. Reword messages and `validate`, then update `AGENTS.md` and the docs.
 
 ## 8. Machine-readable plan
 
@@ -90,6 +95,25 @@ tasks:
       - packages/argonyx/src/config/library-status.ts
       - packages/argonyx/src/config/library-lock.ts
       - packages/argonyx/test/config
+  - id: config-location
+    agent: builder
+    description: Resolve the config folder from the environment variable, then a pointer file in the state directory, then the platform default, write the pointer from init --path, and add config path and config set-path.
+    dependencies: []
+    acceptance_criteria:
+      - With no environment variable and no pointer the config folder is the platform default
+      - With a pointer file and no environment variable the config folder is the path in the pointer
+      - ARGONYX_CONFIG_REPO wins over the pointer, and config path says which one decided
+      - init --path writes the absolute path to the pointer and a later command run with no environment variable finds that folder
+      - init with no --path writes no pointer, and init refuses when a pointer or an initialized default already exists and names the existing folder
+      - A pointer naming a folder that does not exist stops the command with an error naming the pointer file and the path, and does not fall back to the default
+      - A malformed pointer is reported as an error naming the file
+      - config set-path rewrites the pointer and refuses a folder with no settings.yaml
+    scope:
+      - packages/argonyx/src/paths.ts
+      - packages/argonyx/src/cli/init.ts
+      - packages/argonyx/src/cli/config.ts
+      - packages/argonyx/src/cli/main.ts
+      - packages/argonyx/test
   - id: config-folder
     agent: builder
     description: Read project settings and per-project definitions from projects/<alias> in the config folder with no git access, load the user settings, every project's settings and the library once when the watcher starts, remove the per-poll re-read and the dirty-config check, and record the settings hash on each run through an additive migration.
@@ -112,7 +136,7 @@ tasks:
   - id: init-and-update
     agent: builder
     description: Add argonyx update and update list, make init copy every built-in definition into the config folder with fork records, and apply updates atomically without touching modified or conflicting definitions.
-    dependencies: [config-folder]
+    dependencies: [config-folder, config-location]
     acceptance_criteria:
       - init creates the config folder holding a copy of every built-in agent, skill and workflow and a lock file recording both hashes
       - Each copy carries forked_from naming the built-in and its content hash
@@ -161,7 +185,8 @@ tasks:
       - AGENTS.md states that operator-edited files live in the config folder, that built-ins are copied by init and updated by update, and that settings and gates are never read from a run's worktree
       - No document says gates must be committed to the default branch for a run to use them
       - The README getting-started steps no longer tell the user to commit the config folder
-      - docs/configuration.md documents the folder layout, init, update and update list
+      - docs/configuration.md documents the folder layout, the pointer file and its precedence, init, update and update list
+      - No document tells the user to set ARGONYX_CONFIG_REPO after init --path
     scope:
       - AGENTS.md
       - README.md
