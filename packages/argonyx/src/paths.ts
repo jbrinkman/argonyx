@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
+import Type from "typebox";
+import Value from "typebox/value";
 import { writeFileAtomic } from "./providers/file/atomic.js";
 
 /** Everything a path function reads from the machine, injectable so tests never touch the real one. */
@@ -62,6 +64,9 @@ export function configLocationFile(options: PathEnv = {}): string {
   return resolveEnv(options).join(stateDir(options), "config-location.json");
 }
 
+/** The pointer file: where the config folder is. Other keys are ignored. */
+const PointerSchema = Type.Object({ config_dir: Type.String({ minLength: 1 }) });
+
 export type ConfigFolder =
   | { ok: true; dir: string; source: "env" | "pointer" | "default" }
   | { ok: false; error: string };
@@ -95,21 +100,22 @@ export function resolveConfigFolder(options: PathEnv = {}): ConfigFolder {
     }
   }
   if (text === undefined) return { ok: true, dir: configRepoPath(options), source: "default" };
-  let dir: unknown;
+  let parsed: unknown;
   try {
-    dir = (JSON.parse(text) as { config_dir?: unknown } | null)?.config_dir;
+    parsed = JSON.parse(text);
   } catch {
     return {
       ok: false,
       error: `${file} is not valid JSON; fix it or run "argonyx config set-path <dir>"`,
     };
   }
-  if (typeof dir !== "string" || dir === "" || !r.isAbsolute(dir)) {
+  if (!Value.Check(PointerSchema, parsed) || !r.isAbsolute(parsed.config_dir)) {
     return {
       ok: false,
       error: `${file} must hold {"config_dir": "<absolute path>"}; fix it or run "argonyx config set-path <dir>"`,
     };
   }
+  const dir = parsed.config_dir;
   if (!existsSync(dir)) {
     return {
       ok: false,
