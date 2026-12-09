@@ -108,13 +108,32 @@ describe("config-location: init --path and the config commands", () => {
     await expect(readFile(configLocationFile(env), "utf8")).rejects.toThrow();
   });
 
-  it("init refuses when a pointer already exists and names the existing folder", async () => {
+  it("init --path over an existing pointer proceeds, says where the existing configuration is, and repoints", async () => {
     const { box, pathEnv } = await bare();
     const existing = join(box.root, "existing");
     expect((await run({ ...box, env: pathEnv }, ["init", "--path", existing])).exitCode).toBe(0);
-    const again = await run({ ...box, env: pathEnv }, ["init", "--path", join(box.root, "other")]);
-    expect(again.exitCode).toBe(1);
+    const other = join(box.root, "other");
+    const again = await run({ ...box, env: pathEnv }, ["init", "--path", other]);
+    expect(again.exitCode).toBe(0);
+    expect(again.out).toMatch(/already been initialized/);
     expect(again.out).toContain(existing);
+    expect(await readFile(join(other, "projects.yaml"), "utf8")).toBe("projects: []\n");
+    expect(resolveConfigFolder(pathEnv)).toEqual({ ok: true, dir: other, source: "pointer" });
+    // The existing folder is left as it was.
+    expect(await readFile(join(existing, "projects.yaml"), "utf8")).toBe("projects: []\n");
+  });
+
+  it("init --path with an initialized default folder proceeds and says where the default is", async () => {
+    const { box, pathEnv } = await bare();
+    const xdg = join(box.root, "xdg");
+    const env: PathEnv = { ...pathEnv, env: { ...pathEnv.env, XDG_CONFIG_HOME: xdg } };
+    expect((await run({ ...box, env }, ["init"])).exitCode).toBe(0);
+    const other = join(box.root, "second");
+    const again = await run({ ...box, env }, ["init", "--path", other]);
+    expect(again.exitCode).toBe(0);
+    expect(again.out).toMatch(/already been initialized/);
+    expect(again.out).toContain(join(xdg, "argonyx"));
+    expect(await readFile(join(other, "projects.yaml"), "utf8")).toBe("projects: []\n");
   });
 
   it("init refuses when the default folder is already initialized and names it", async () => {

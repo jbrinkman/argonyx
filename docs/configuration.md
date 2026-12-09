@@ -30,7 +30,7 @@ library.lock.yaml            what init and update recorded for each copy (machin
 .backup/<timestamp>/         copies that update replaced at your request
 ```
 
-`init` refuses a target that exists and is not empty, and refuses to run when a pointer or an initialized default already exists, naming the existing folder. `init` with no `--path` writes no pointer.
+`init` refuses a target that exists and is not empty. With no `--path` it also refuses when a pointer or an initialized default already exists, naming the existing folder, and it writes no pointer. `init --path` over an existing configuration is allowed: it prints a note naming the existing folder, creates the new one, and repoints later commands at it. The existing folder is left as it was, and `argonyx config set-path <dir>` switches back.
 
 Everything in the folder is read once, when the watcher starts. Restart the watcher for an edit to apply. Every run records the hash of the settings that applied to it, and the text is stored with the run.
 

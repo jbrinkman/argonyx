@@ -78,21 +78,25 @@ export function registerInit(program: Command, deps: InitDeps): void {
         process.exitCode = 1;
         return;
       }
-      if (found.source === "pointer") {
+      const initializedHere =
+        found.source === "pointer" || existsSync(join(found.dir, "settings.yaml"));
+      if (options.path === undefined && initializedHere) {
         deps.write(
-          `error: a config folder already exists at ${found.dir} (see ${configLocationFile(deps.pathEnv)})`,
+          found.source === "pointer"
+            ? `error: a config folder already exists at ${found.dir} (see ${configLocationFile(deps.pathEnv)})`
+            : `error: the config folder ${found.dir} is already initialized; run "argonyx update" to bring in new built-ins`,
         );
         process.exitCode = 1;
         return;
+      }
+      // A second initialization with --path is allowed, but never silently: say where the existing
+      // configuration is and that this one replaces it as the default for later commands.
+      if (options.path !== undefined && initializedHere) {
+        deps.write(
+          `Note: Argonyx has already been initialized; its configuration is at ${found.dir}. Initializing a new one at ${resolve(options.path)}; later commands will use it. The existing folder is left as it was; "argonyx config set-path ${found.dir}" switches back.`,
+        );
       }
       const target = options.path !== undefined ? resolve(options.path) : found.dir;
-      if (options.path === undefined && existsSync(join(target, "settings.yaml"))) {
-        deps.write(
-          `error: the config folder ${target} is already initialized; run "argonyx update" to bring in new built-ins`,
-        );
-        process.exitCode = 1;
-        return;
-      }
       const result = await initConfigFolder({
         path: target,
         builtInDir: deps.builtInDir ?? shippedLibraryDir(),
