@@ -5,6 +5,7 @@ import { basename, join, normalize, resolve } from "node:path";
 import type { Command } from "commander";
 import { parse as parseYaml } from "yaml";
 import { nodeExec } from "../config/exec.js";
+import { configFolderInsideRepo, configInsideRepoMessage } from "../config/placement.js";
 import { DEFAULT_PROJECT_SETTINGS, parseProjectSettings } from "../config/project-settings.js";
 import {
   planProjectSettingsFile,
@@ -92,6 +93,10 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
   if (top === undefined) return fail(deps, `${resolve(target)} is not a git repository`);
   const root = resolve(normalize(top));
 
+  // The folder holding settings and gates must not be inside the repository being registered.
+  if (configFolderInsideRepo(configRepo, [root]) !== undefined) {
+    return fail(deps, configInsideRepoMessage(configRepo, root));
+  }
   const paths = await readPathsFile(pathsFile(env));
   if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));
   const known = Object.entries(paths.projects).find(([, p]) => resolve(p.path) === root);

@@ -2,11 +2,12 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
+import { readProjectList, writeProjectPaths } from "../../src/config/registry.js";
 import { openStore } from "../../src/db/open.js";
 import type { Store } from "../../src/db/store.js";
-import { dataDir } from "../../src/paths.js";
+import { dataDir, pathsFile } from "../../src/paths.js";
 import { acquireWatchLock } from "../../src/watcher/lock.js";
-import { run, type Sandbox, sandbox } from "../config/cli-helpers.js";
+import { makeRepo, run, type Sandbox, sandbox } from "../config/cli-helpers.js";
 import { FakeGit } from "../support/fake-git.js";
 import { removeDir } from "../support/providers/file-support.js";
 
@@ -91,6 +92,26 @@ test("invalid user settings exit 1 with the error and release the lock the watch
   expect(result.exitCode).toBe(1);
   expect(result.out).toContain("error:");
   expect(result.out).toContain("concurrency");
+  expect(result.opened).toHaveLength(0);
+  const free = await acquireWatchLock(dataDir(box.env));
+  expect(free.ok).toBe(true);
+  if (free.ok) await free.release();
+});
+
+test("watch refuses a config folder inside a registered repository and takes nothing", async () => {
+  const box = await setup();
+  expect((await run(box, ["init"])).exitCode).toBe(0);
+  const repo = await makeRepo(box.root, "app");
+  expect((await run(box, ["project", "add", repo, "--provider", "file"])).exitCode).toBe(0);
+  // The registered repository now sits above the config folder.
+  const [record] = (await readProjectList(box.configRepo)).projects;
+  await writeProjectPaths(pathsFile(box.env), (record as { project_id: string }).project_id, {
+    path: box.root,
+  });
+  const result = await watchOnce(box);
+  expect(result.exitCode).toBe(1);
+  expect(result.out).toContain(box.configRepo);
+  expect(result.out).toMatch(/outside/);
   expect(result.opened).toHaveLength(0);
   const free = await acquireWatchLock(dataDir(box.env));
   expect(free.ok).toBe(true);

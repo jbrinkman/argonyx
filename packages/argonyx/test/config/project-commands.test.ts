@@ -48,6 +48,25 @@ describe("project add (spec 08 R7)", () => {
     expect(await readdir(join(box.configRepo, "projects"))).toEqual([]);
   });
 
+  it("refuses a repository that contains the config folder and registers nothing", async () => {
+    const box = await sandbox();
+    roots.push(box.root);
+    const repo = await makeRepo(box.root, "app");
+    const inside = join(repo, "cfg");
+    const nested: Sandbox = {
+      ...box,
+      configRepo: inside,
+      env: { ...box.env, env: { ...box.env.env, ARGONYX_CONFIG_REPO: inside } },
+    };
+    expect((await run(nested, ["init"])).exitCode).toBe(0);
+    const { out, exitCode } = await run(nested, ["project", "add", repo, "--provider", "file"]);
+    expect(exitCode).toBe(1);
+    expect(out).toContain(inside);
+    expect(out).toContain(repo);
+    expect((await readProjectList(inside)).projects).toEqual([]);
+    expect(existsSync(pathsFile(nested.env))).toBe(false);
+  });
+
   it("writes the record, the path, the DB registration, and the exclude entry, and commits nothing", async () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "my-app");

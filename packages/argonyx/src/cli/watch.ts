@@ -3,6 +3,7 @@ import { runAgent } from "@argonyx/subagents";
 import type { Command } from "commander";
 import { nodeExec } from "../config/exec.js";
 import { loadLibrary } from "../config/library.js";
+import { configFolderInsideRepo, configInsideRepoMessage } from "../config/placement.js";
 import { readProjectSettings } from "../config/project-settings-reader.js";
 import { resolveProjectProviders } from "../config/providers.js";
 import { readPathsFile, readProjectList } from "../config/registry.js";
@@ -61,6 +62,11 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
     if (errors.length > 0) return fail(deps, errors.join("; "));
     const paths = await readPathsFile(pathsFile(env));
     if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));
+    const inside = configFolderInsideRepo(
+      configDir,
+      records.map((r) => paths.projects[r.project_id]?.path ?? ""),
+    );
+    if (inside !== undefined) return fail(deps, configInsideRepoMessage(configDir, inside));
     // Everything an operator edits is read here, once. A change applies after a restart.
     const user = await loadUserSettings(configDir);
     if (user.errors.length > 0) return fail(deps, user.errors.join("; "));
