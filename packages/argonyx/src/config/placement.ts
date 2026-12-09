@@ -1,8 +1,23 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-/** True when `child` is `parent` or lies below it. Compares path segments, never string prefixes. */
+/** The real path of `path`. Links in the part that exists resolve; a missing tail keeps its names. */
+function canonical(path: string): string {
+  const absolute = resolve(path);
+  let existing = absolute;
+  const tail: string[] = [];
+  while (!existsSync(existing)) {
+    const parent = dirname(existing);
+    if (parent === existing) return absolute;
+    tail.unshift(basename(existing));
+    existing = parent;
+  }
+  return join(realpathSync.native(existing), ...tail);
+}
+
+/** True when `child` is `parent` or lies below it, after links resolve. Compares path segments, never string prefixes. */
 function isInside(child: string, parent: string): boolean {
-  const rel = relative(resolve(parent), resolve(child));
+  const rel = relative(canonical(parent), canonical(child));
   if (rel === "") return true;
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
