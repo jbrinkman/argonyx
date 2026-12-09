@@ -1,7 +1,7 @@
 # vibe-arg-18: One config folder for everything an operator edits
 
 Status: draft for owner review
-Issue: TBD
+Issue: #58
 Epic: mvp
 Depends on: vibe-arg-04, vibe-arg-08, vibe-arg-10, vibe-arg-13, vibe-arg-14 (all merged)
 Supersedes: the placement decisions of earlier specs. Spec 04 (built-ins are read in place and never copied; the project layer is read from the repository), spec 08 (D7, R5 and R8: project settings and the user library are read from a default branch through git; `project add` writes `.argonyx/settings.yaml` into the repository), spec 10 (D4, the third rule of D6, and D8: gates come from the default branch and must be committed), and the matching text in specs 13 and 14. Those specs stay as written. They record what was decided and built then. This spec is the current design, and where the two disagree this one wins.
