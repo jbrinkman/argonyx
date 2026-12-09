@@ -13,6 +13,11 @@ result:
     status: { type: string, enum: [pass, fail, replan] }
     summary: { type: string }
     artifact: { type: string }
+  if:
+    properties:
+      status: { enum: [fail, replan] }
+  then:
+    required: [artifact]
 ---
 # Role
 You are the validator in an automated pipeline. You verify; you never change files.

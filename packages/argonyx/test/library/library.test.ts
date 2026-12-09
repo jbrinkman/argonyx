@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { TSchema } from "typebox";
+import Value from "typebox/value";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { buildProgram } from "../../src/cli/main.js";
@@ -122,5 +124,31 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
     } finally {
       process.exitCode = undefined;
     }
+  });
+});
+
+describe("the validator's result schema", () => {
+  async function errorsFor(result: Record<string, unknown>) {
+    const { set } = await loadLibrary();
+    const schema = set.agents.get("validator")?.result as TSchema;
+    return [...Value.Errors(schema, result)];
+  }
+
+  it("[qa-fix-findings] a fail without an artifact is invalid, because the fix step reads the artifact", async () => {
+    expect(await errorsFor({ status: "fail", summary: "CSV header missing" })).not.toHaveLength(0);
+  });
+
+  it("[qa-fix-findings] a replan without an artifact is invalid", async () => {
+    expect(await errorsFor({ status: "replan", summary: "design is wrong" })).not.toHaveLength(0);
+  });
+
+  it("[qa-fix-findings] a fail with an artifact is valid", async () => {
+    expect(
+      await errorsFor({ status: "fail", summary: "one finding", artifact: "- header missing" }),
+    ).toHaveLength(0);
+  });
+
+  it("[qa-fix-findings] a pass without an artifact stays valid", async () => {
+    expect(await errorsFor({ status: "pass", summary: "all criteria met" })).toHaveLength(0);
   });
 });
