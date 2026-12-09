@@ -1,8 +1,8 @@
 # vibe-arg-17: Sandboxed execution of agent tools and gates
 
 Status: DRAFT, needs refinement. Do not implement. This spec captures intent and open questions only. Its decisions are proposals, its plan is provisional, and implementation starts only after a design discussion with the owner turns the open questions in section 6 into decisions and the status changes to "draft for owner review".
-Issue: TBD
-Epic: TBD
+Issue: #55
+Epic: mvp
 Depends on: vibe-arg-09, vibe-arg-10, vibe-arg-13 (all merged before this starts)
 Read first: `.argonyx/spec/README.md`
 
