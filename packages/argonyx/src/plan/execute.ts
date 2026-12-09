@@ -627,6 +627,8 @@ export const executePlanHandler: StepHandler = async (deps, ctx, rawStep, view) 
     const loaded = loadPlan(deps.store, ctx.runId, planRow);
     if (!loaded) return { kind: "failed", reason: `no_plan:${step.executePlan}` };
     const { plan, spec } = loaded;
+    // Later steps reading the plan's artifact must see the latest accepted spec, not the first one.
+    view.setArtifact?.(step.executePlan, spec);
     const env: Env = { deps, ctx, view, step, spec, state, notices, plan };
 
     let again = false;

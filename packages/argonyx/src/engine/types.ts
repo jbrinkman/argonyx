@@ -113,6 +113,8 @@ export interface StepView {
   notices?: string[];
   /** Adds step executions a handler ran outside the interpreter, so the run's cap sees them. */
   addExecutions?(n: number): void;
+  /** Replaces the artifact later steps see for `key`, for a handler whose step revises it. */
+  setArtifact?(key: string, text: string): void;
   /** Counters consumed before the last budget grant for `key` (a step path). */
   baseline(key: string): { attempts: number; iterations: number };
 }
