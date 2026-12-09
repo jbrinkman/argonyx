@@ -44,6 +44,15 @@ export function registerConfig(program: Command, deps: ConfigDeps): void {
         return fail(deps, `${target} holds no settings.yaml, so it is not a config folder`);
       }
       await writeConfigLocation(deps.pathEnv ?? {}, target);
+      // The variable outranks the pointer, so say what later commands will actually use.
+      const effective = resolveConfigFolder(deps.pathEnv);
+      if (effective.ok && effective.source === "env") {
+        deps.write(`The pointer file ${configLocationFile(deps.pathEnv)} now names ${target}.`);
+        deps.write(
+          `warning: ARGONYX_CONFIG_REPO is set (${effective.dir}) and still takes precedence; unset it to use ${target}.`,
+        );
+        return;
+      }
       deps.write(
         `The config folder is now ${target} (recorded in ${configLocationFile(deps.pathEnv)}).`,
       );

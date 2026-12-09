@@ -160,6 +160,26 @@ describe("config-location: init --path and the config commands", () => {
     expect(again.out).toContain(join(xdg, "argonyx"));
   });
 
+  it("config set-path with ARGONYX_CONFIG_REPO set records the pointer but warns that the variable still wins", async () => {
+    const { box, pathEnv } = await bare();
+    const fromEnv = join(box.root, "from-env");
+    const moved = join(box.root, "moved-here");
+    await mkdir(moved, { recursive: true });
+    await writeFile(join(moved, "settings.yaml"), "");
+    const withVar: PathEnv = {
+      ...pathEnv,
+      env: { ...pathEnv.env, ARGONYX_CONFIG_REPO: fromEnv },
+    };
+    const { out, exitCode } = await run({ ...box, env: withVar }, ["config", "set-path", moved]);
+    expect(exitCode).toBe(0);
+    expect(out).toContain("ARGONYX_CONFIG_REPO");
+    expect(out).not.toContain("The config folder is now");
+    expect(JSON.parse(await readFile(configLocationFile(withVar), "utf8"))).toEqual({
+      config_dir: moved,
+    });
+    expect(resolveConfigFolder(withVar)).toEqual({ ok: true, dir: fromEnv, source: "env" });
+  });
+
   it("config set-path rewrites the pointer and refuses a folder with no settings.yaml", async () => {
     const { box, pathEnv } = await bare();
     const moved = join(box.root, "moved");
