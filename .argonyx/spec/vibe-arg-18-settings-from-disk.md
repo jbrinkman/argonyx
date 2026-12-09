@@ -19,8 +19,9 @@ Spec 08 D7 and spec 10 D4 made Argonyx read project settings from the default br
 |---|---|
 | D1 | Project settings are read from `<project repo path>/.argonyx/settings.yaml` in the registered repository's working tree on disk. This is the path in `paths.json`, which is the user's checkout, not a run's worktree. Nothing is read from git. |
 | D2 | The protection of spec 10 D4 is kept by location. A run's agents work only in `<repo>/.argonyx/worktrees/<run>`. That directory holds a separate checkout, so a change an agent makes to `.argonyx/settings.yaml` there changes nothing that applies to any run. Settings, gates and setup never come from a worktree. |
-| D3 | Settings are read once, when a run is admitted, and the text is the snapshot for the whole run. A person editing the file during a run affects the next run, not the one in progress. Gates and setup of a resumed run come from that snapshot. |
-| D4 | The audit identity of the settings is a content hash. The snapshot text is stored as a payload (content-addressed) and its SHA-256 is recorded on the run, in place of the commit SHA that identified it before. |
+| D3 | Settings have two scopes. **Run settings** change what happens inside one run: `setup`, `gates`, `protected_paths` and the `limits` overrides. They are read when the run is admitted and that text is the run's snapshot. Editing the file during a run affects the next run, not the one in progress, and a resumed run uses its own snapshot. Two runs admitted at different times may therefore hold different run settings, which is correct because each run has its own worktree, branch and pull request. **Live settings** govern what the watcher does across runs: `concurrency`, `polling`, `routing`, `labels` and the `providers` block. They are read again on every poll and apply to the next admission decision. They are never part of any run's snapshot. Lowering a concurrency cap does not stop a run in progress. It limits how many new ones are admitted. |
+| D3a | User settings (`settings.yaml` in the config repo: `concurrency.global`, `polling`, `limits.defaults` and `limits.ceilings`, `profiles`, `active_profile`, `allowed_models`) are also read from disk on every poll, not once at watcher start as today, so a change needs no restart. The same two scopes apply: the global concurrency cap and polling are live, and a run snapshots the resolved profile as it does today (`profile_snapshot_hash`) and its limits. |
+| D4 | The audit identity of a run's settings is a content hash. The snapshot text (the whole file, so the run's inputs can be reconstructed) is stored as a payload, content-addressed, and its SHA-256 is recorded on the run, in place of the commit SHA that identified it before. |
 | D5 | The user library (`agents/`, `skills/`, `workflows/` in the config repo) is read from the config repo's working tree on disk. Uncommitted edits apply. The config-repo-dirty warning and its record on the run are removed. `settings.yaml` in the config repo is already read from disk and does not change. |
 | D6 | Definitions already carry their own `content_hash` (spec 04) and the run records each one. That replaces `library_commit_sha` as the identity of the user library. New runs leave `library_commit_sha` null. The column stays for old rows. |
 | D7 | A missing project settings file means defaults, as before. A project with no gates still cannot pass QA (spec 10), and that rule is unchanged. Only the rule that gates must be committed to the default branch is removed, together with the notice that said so. |
@@ -33,8 +34,9 @@ Spec 08 D7 and spec 10 D4 made Argonyx read project settings from the default br
 | # | Requirement | Delivered by |
 |---|---|---|
 | R1 | `readProjectSettings` reads the settings file from disk and returns the settings, the content hash and the text | `project-settings-disk` |
-| R2 | The watcher snapshots settings at admission and the run keeps the snapshot and records its hash | `settings-snapshot` |
-| R3 | Gates, setup, routing, labels and limits all use the snapshot, and no code path reads settings from git or a worktree | `settings-snapshot` |
+| R2 | A run snapshots its run settings at admission, keeps them and records their hash | `settings-snapshot` |
+| R3 | Gates, setup, protected paths and limits use the run's snapshot, and no code path reads settings from git or a worktree | `settings-snapshot` |
+| R3a | Concurrency, polling, routing, labels, providers and the user settings are read again on every poll and apply to the next admission without a restart; running runs are not affected | `live-settings` |
 | R4 | The user library is loaded from the config repo's working tree, with no dirty-repo warning | `library-from-disk` |
 | R5 | `validate`, `project add`, notices and messages no longer mention default-branch commits | `messages-and-validate` |
 | R6 | `AGENTS.md` and the docs state the new rule | `docs` |
@@ -47,7 +49,9 @@ none. Non-goals: reading project-layer definitions from disk (D9), sandboxing ag
 
 **Reader (`config/project-settings-reader.ts`).** `readProjectSettings({ repoPath })` reads `<repoPath>/.argonyx/settings.yaml` with `node:fs/promises`. It returns `{ ok: true, settings, text, contentHash, warnings }`, or `{ ok: false, errors, warnings }` for invalid YAML or a schema error, using the same parse and validation functions as today. A missing file returns defaults with the hash of the empty string. The function takes no `Git` and no default-branch logic. `defaultBranchName` stays where it is, because branch naming is still used for delivery.
 
-**Snapshot.** The watcher (`watcher/poll.ts`) reads the settings when it polls a project and passes `{ settings, contentHash, text }` in the admission. The run manager stores the text with `putPayload` and records the hash in a new nullable `settings_hash` column on `runs` (migration `0003`, additive). Everything that read settings later in a run reads the snapshot held on the run, so a resumed run uses the same text.
+**Snapshot.** The watcher (`watcher/poll.ts`) already reads project settings on every poll and hands the project runtime to the run manager at admission, so a run already keeps the settings it was admitted with. This spec keeps that behavior and makes it explicit and auditable: the admission carries `{ settings, contentHash, text }`, the run manager stores the text with `putPayload` and records the hash in a new nullable `settings_hash` column on `runs` (migration `0003`, additive), and a resumed run is rebuilt from that stored text, not from the file.
+
+**Live settings.** `cli/watch.ts` today loads the user settings once and builds the scheduler with a fixed `globalCap`. The watcher instead reloads `settings.yaml` from the config repo at the start of each tick and the scheduler reads the global cap through a function, the way `perProjectCap` already reads the per-project cap from the map that `updateProjectCap` fills on each poll. A reload that fails validation keeps the last good settings, logs one warning naming the file and the error, and retries on the next tick. Active runs are never cancelled or paused by a settings change. A `labels` change while runs are active is not supported until they finish (a run keeps the marker label names it was admitted with, and the watcher reconciles the markers it finds).
 
 **Library.** `config/library.ts` returns an `FsSource` rooted at the config repo, not a `GitRefSource`. `configRepoIsDirty`, the `config_repo_dirty` preflight step and its warning are deleted. Run start loads definitions from that source. `engine-wiring.ts` no longer pins a library commit.
 
@@ -87,10 +91,11 @@ tasks:
       - packages/argonyx/test/config
   - id: settings-snapshot
     agent: builder
-    description: Snapshot the settings at admission, store the text as a payload, record its hash on the run through an additive migration, and make every later read in the run use the snapshot.
+    description: Snapshot the run settings (setup, gates, protected paths, limits) at admission, store the text as a payload, record its hash on the run through an additive migration, and make every later read in the run use the snapshot.
     dependencies: [project-settings-disk]
     acceptance_criteria:
-      - A run keeps the settings it was admitted with when the file is edited during the run, and the next run uses the edit
+      - A run keeps the run settings it was admitted with when the file is edited during the run, and the next run uses the edit
+      - Two runs admitted before and after an edit hold different gates and each uses its own
       - The run records the settings hash and the payload holds the snapshot text
       - A resumed run uses the snapshot taken at admission for its gates and setup
       - No module under packages/argonyx/src reads project settings through git
@@ -99,10 +104,24 @@ tasks:
       - packages/argonyx/src/runs
       - packages/argonyx/src/db
       - packages/argonyx/test
+  - id: live-settings
+    agent: builder
+    description: Reload the user settings and read the project's live settings on every poll so concurrency, polling, routing, labels and providers apply to the next admission without a restart, keeping the last good settings when a reload is invalid.
+    dependencies: [settings-snapshot]
+    acceptance_criteria:
+      - Lowering concurrency.per_project in the project settings file limits the next admission without a restart and does not cancel or pause a run in progress
+      - Lowering concurrency.global in the user settings does the same
+      - An invalid edit keeps the last good settings, logs one warning naming the file and the error, and the next valid edit takes effect
+      - Editing the file twice between polls uses the last text
+    scope:
+      - packages/argonyx/src/cli/watch.ts
+      - packages/argonyx/src/watcher
+      - packages/argonyx/src/runs/scheduler.ts
+      - packages/argonyx/test
   - id: library-from-disk
     agent: builder
     description: Load the user library from the config repo's working tree, remove the config-repo-dirty check and warning, and warn on resume when a definition's content hash changed.
-    dependencies: [settings-snapshot]
+    dependencies: [live-settings]
     acceptance_criteria:
       - An uncommitted agent in the config repo's agents directory is found by validate and by a run
       - Admitting a run on a config repo with uncommitted changes logs no dirty-repo warning
@@ -146,6 +165,7 @@ Advances none directly. It is enabling work that removes friction from running t
 
 ## 11. Risks and notes
 
+- A concurrency or polling change does not reach a poll already in flight. It applies from the next tick, at most `poll_interval_minutes` later for a project.
 - The settings now follow the checkout. A project whose working copy is on a feature branch, or has uncommitted edits, runs with those settings. That is what this spec asks for.
 - An agent shell runs as the user with no sandbox (spec 10 D6). It can edit the registered repository's file if it tries. The worktree separation prevents accidents and not deliberate action. A real sandbox is issue 55.
 - A run that starts from a snapshot and a project whose settings file is invalid: the invalid file is returned as a typed error at admission and the issue is failed with a notice, as invalid settings are today.
