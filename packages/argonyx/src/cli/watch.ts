@@ -73,10 +73,8 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
     for (const warning of user.warnings) deps.write(`warning: ${warning}`);
     deps.write(fileHashLine(join(configDir, "settings.yaml"), user.text));
     const builtIn = new FsSource(deps.builtInDir ?? shippedLibraryDir());
-    const loadedProjects = new Map<
-      string,
-      Pick<WatchedProject, "settings" | "settingsRecord" | "library">
-    >();
+    const projectCaps = new Map<string, number>();
+    const watched: WatchedProject[] = [];
     for (const record of records) {
       const settings = await readProjectSettings({ configDir, alias: record.alias });
       for (const warning of settings.warnings) deps.write(`warning: ${record.alias}: ${warning}`);
@@ -85,7 +83,10 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
           fileHashLine(join(configDir, "projects", record.alias, "settings.yaml"), settings.text),
         );
       }
-      loadedProjects.set(record.project_id, {
+      watched.push({
+        record,
+        repoPath: paths.projects[record.project_id]?.path ?? "",
+        userSettings: user.settings,
         settings,
         settingsRecord: settingsRecordText({
           userText: user.text,
@@ -93,21 +94,6 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
           projectText: settings.ok ? settings.text : "",
         }),
         library: await loadLibrary({ configDir, alias: record.alias, builtIn }),
-      });
-    }
-    const notice = await updateNotice({ configDir, builtIn });
-    if (notice !== undefined) deps.write(notice);
-
-    const store = (deps.openStore ?? (() => openStore(dbPath(env))))();
-    try {
-      const projectCaps = new Map<string, number>();
-      const watched: WatchedProject[] = records.map((record) => ({
-        record,
-        repoPath: paths.projects[record.project_id]?.path ?? "",
-        userSettings: user.settings,
-        ...(loadedProjects.get(record.project_id) as NonNullable<
-          ReturnType<typeof loadedProjects.get>
-        >),
         providers: (settings) => {
           const cap = settings.concurrency?.per_project;
           updateProjectCap(projectCaps, record.project_id, cap);
@@ -124,7 +110,13 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
           );
           return resolved.ok ? { ok: true, ...resolved.value } : resolved;
         },
-      }));
+      });
+    }
+    const notice = await updateNotice({ configDir, builtIn });
+    if (notice !== undefined) deps.write(notice);
+
+    const store = (deps.openStore ?? (() => openStore(dbPath(env))))();
+    try {
       const manager = new RunManager({
         store,
         logger: rootLogger,
