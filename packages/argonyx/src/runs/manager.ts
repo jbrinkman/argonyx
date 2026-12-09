@@ -421,7 +421,8 @@ export class RunManager {
   /** What differs between what the run recorded at start and what this watcher loaded now. */
   private driftSinceStart(run: RunRow, set: DefinitionSet, settingsRecord: string): string[] {
     const drift: string[] = [];
-    for (const recorded of this.store.exportRun(run.run_id)?.definitions ?? []) {
+    const recordedList = this.store.exportRun(run.run_id)?.definitions ?? [];
+    for (const recorded of recordedList) {
       const group =
         recorded.kind === "agent"
           ? set.agents
@@ -432,6 +433,19 @@ export class RunManager {
       if (!now) drift.push(`${recorded.kind} "${recorded.name}" is gone since the run started`);
       else if (now.provenance.contentHash !== recorded.content_hash) {
         drift.push(`${recorded.kind} "${recorded.name}" changed since the run started`);
+      }
+    }
+    // A definition added since the start would reach the plan's catalog without being recorded.
+    const recordedKeys = new Set(recordedList.map((r) => `${r.kind}:${r.name}`));
+    for (const [kind, group] of [
+      ["agent", set.agents],
+      ["skill", set.skills],
+      ["workflow", set.workflows],
+    ] as const) {
+      for (const name of group.keys()) {
+        if (!recordedKeys.has(`${kind}:${name}`)) {
+          drift.push(`${kind} "${name}" was added since the run started`);
+        }
       }
     }
     if (run.settings_hash !== null && sha256(redact(settingsRecord)) !== run.settings_hash) {

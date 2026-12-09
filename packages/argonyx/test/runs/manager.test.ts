@@ -374,6 +374,19 @@ test("[run-end] a resume is refused, and the run stays paused, when an agent cha
   expect(state(rig, runId)).toBe("paused");
 });
 
+test("[run-end] a resume is refused when an agent was added since the run started, so the audit rows describe what ran", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await mkdir(join(r.configRepo, "projects", "arg", "agents", "extra"), { recursive: true });
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "agents", "extra", "agent.md"),
+      agentMd("extra", { prompt: "You are extra." }),
+    );
+  });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  if (!result.ok) expect(result.detail).toContain('agent "extra"');
+  expect(state(rig, runId)).toBe("paused");
+});
+
 test("[run-end] a resume is refused when the workflow changed, so a stored position never skips a step", async () => {
   const withoutGate = PAUSING.replace("  - id: gate\n    punch_out: approve\n", "");
   const { rig, runId, result } = await pausedThenRestarted(async (r) => {
