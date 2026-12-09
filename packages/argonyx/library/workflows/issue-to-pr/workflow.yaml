@@ -128,7 +128,7 @@ punch_outs:
   intake-needs-input:
     message: The issue is missing information the pipeline needs. Answer the questions in the comment on the issue (or add the details to the issue text), then remove the needs-human label.
   intake-failed:
-    message: The issue could not be standardized after three rounds. Edit the issue to follow the standard structure, then remove the needs-human label to try again.
+    message: Intake still needed information after three rounds of questions. Edit the issue to follow the standard structure, then remove the needs-human label to try again.
   plan-needs-input:
     message: The architect needs answers before it can plan. Answer in a comment on the issue, then remove the needs-human label.
   plan-approval:

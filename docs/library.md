@@ -73,7 +73,7 @@ Every agent that can write files, and the architect, returns a `commit_message`.
 | `qa` (loop, at most 3 rounds) | `validate` runs the project's final gates, then the validator. When it returns `fail`, `fix` runs the builder with the findings and commits. A `replan` result is not `pass` and does not trigger `fix`, so the loop ends at `qa-failed` for a human. |
 | `deliver` | Commits and pushes, opens the pull request, creates follow-up issues from the plan, posts the pull request and follow-up comments, and sets the `done` marker. |
 
-On failure the workflow posts a failure comment and sets the `failed` marker. There is no per-task review loop by default. A project that wants one adds a `review` policy in a forked workflow.
+If the intake agent's output keeps failing validation, the step runs out of attempts and the run fails (there is no punch-out for an exhausted agent step yet); the failure comment says why. On failure the workflow posts a failure comment and sets the `failed` marker. There is no per-task review loop by default. A project that wants one adds a `review` policy in a forked workflow.
 
 ### Punch-outs
 
@@ -82,7 +82,7 @@ A punch-out pauses the run and sets `needs-human`. Removing `needs-human` approv
 | Punch-out | Reached when | To continue |
 |---|---|---|
 | `intake-needs-input` | Intake cannot standardize the issue without guessing | Answer the questions in a comment, then remove `needs-human` |
-| `intake-failed` | Three intake rounds did not produce an acceptable body | Edit the issue to follow the standard structure, then remove `needs-human` |
+| `intake-failed` | Intake still needed information after three rounds of questions | Edit the issue to follow the standard structure, then remove `needs-human` |
 | `plan-needs-input` | The architect needs answers | Answer in a comment, then remove `needs-human` |
 | `plan-approval` | The plan is high risk | Review the plan summary comment, then remove `needs-human` |
 | `plan-failed` | No plan passed the plan rules and review | Edit the issue or comment, then remove `needs-human` |
