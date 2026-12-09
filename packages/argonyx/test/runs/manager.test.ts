@@ -347,6 +347,61 @@ test("[run-end] a resume uses the definitions this watcher loaded at start, not 
   expect(rig.scripted.callsFor("helper")[0]?.promptAppend).toContain("version one");
 });
 
+/** A run paused at the punch-out, then a watcher restart: the startup read happens again. */
+async function pausedThenRestarted(
+  edit: (rig: Awaited<ReturnType<typeof makeRig>>) => Promise<void>,
+) {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK, OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  expect(state(rig, runId)).toBe("paused");
+  await edit(rig);
+  Object.assign(rig.project, await rig.loadStartup());
+  const result = await rig.manager.resume(rig.project, runId, { kind: "approved" });
+  await rig.manager.whenIdle();
+  return { rig, runId, result };
+}
+
+test("[run-end] a resume is refused, and the run stays paused, when an agent changed since the run started", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "agents", "worker", "agent.md"),
+      agentMd("worker", { prompt: "You are a different worker." }),
+    );
+  });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  if (!result.ok) expect(result.detail).toContain('agent "worker"');
+  expect(state(rig, runId)).toBe("paused");
+});
+
+test("[run-end] a resume is refused when the workflow changed, so a stored position never skips a step", async () => {
+  const withoutGate = PAUSING.replace("  - id: gate\n    punch_out: approve\n", "");
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "workflows", "flow", "workflow.yaml"),
+      withoutGate,
+    );
+  });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  if (!result.ok) expect(result.detail).toContain('workflow "flow"');
+  expect(state(rig, runId)).toBe("paused");
+});
+
+test("[run-end] a resume is refused when the settings changed since the run started", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await writeFile(join(r.configRepo, "settings.yaml"), "concurrency:\n  global: 3\n");
+  });
+  expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
+  if (!result.ok) expect(result.detail).toContain("settings");
+  expect(state(rig, runId)).toBe("paused");
+});
+
+test("[run-end] a resume after a restart that changed nothing continues normally", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async () => {});
+  expect(result).toMatchObject({ ok: true });
+  expect(state(rig, runId)).toBe("success");
+});
+
 test("[run-end] a resumed re-run keeps the previous-run filter: comments older than the previous run's finish stay out of its input", async () => {
   const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK, OK, OK] } });
   const first = await started(rig);

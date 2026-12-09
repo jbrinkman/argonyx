@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import type { ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
 import { createActionRegistry } from "../actions/registry.js";
 import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config/profiles.js";
+import { sha256 } from "../db/hash.js";
 import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
 import type { RunRow } from "../db/types.js";
@@ -415,6 +416,28 @@ export class RunManager {
     };
     this.active.set(run.runId, run);
     return run;
+  }
+
+  /** What differs between what the run recorded at start and what this watcher loaded now. */
+  private driftSinceStart(run: RunRow, set: DefinitionSet, settingsRecord: string): string[] {
+    const drift: string[] = [];
+    for (const recorded of this.store.exportRun(run.run_id)?.definitions ?? []) {
+      const group =
+        recorded.kind === "agent"
+          ? set.agents
+          : recorded.kind === "skill"
+            ? set.skills
+            : set.workflows;
+      const now = group.get(recorded.name);
+      if (!now) drift.push(`${recorded.kind} "${recorded.name}" is gone since the run started`);
+      else if (now.provenance.contentHash !== recorded.content_hash) {
+        drift.push(`${recorded.kind} "${recorded.name}" changed since the run started`);
+      }
+    }
+    if (run.settings_hash !== null && sha256(redact(settingsRecord)) !== run.settings_hash) {
+      drift.push("the settings changed since the run started");
+    }
+    return drift;
   }
 
   private recordDefinitions(runId: string, set: DefinitionSet): void {
@@ -913,6 +936,18 @@ export class RunManager {
           ...(workflow ? [] : [`workflow "${run.workflow}" not found`]),
         ].join("; ");
         return failed({ ok: false, reason: "definitions_invalid", detail });
+      }
+
+      // The definitions and settings must be the ones the run started with. A stored resume
+      // position only means something against the same workflow, and the audit rows describe what
+      // ran. On a change the run stays paused: restore the file, or cancel and re-run the issue.
+      const drift = this.driftSinceStart(run, loaded.set, project.settingsRecord);
+      if (drift.length > 0) {
+        return failed({
+          ok: false,
+          reason: "definitions_invalid",
+          detail: `${drift.join("; ")}; restore it, or cancel this run and run the issue again`,
+        });
       }
 
       const pausedAt = [...(store.exportRun(runId)?.events ?? [])]
