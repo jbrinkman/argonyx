@@ -90,7 +90,7 @@ describe("project settings come from the config folder and are read once (vibe-a
 });
 
 describe("nothing re-reads or reads through git (vibe-arg-18 criteria 4 and D1)", () => {
-  it("[settings-at-start] only the watch command loads settings, so nothing re-reads them on a poll", () => {
+  it("[settings-at-start] only CLI commands load settings (watch at start, validate on request), so nothing re-reads them on a poll", () => {
     const readers = sources()
       .filter((f) =>
         /\b(loadUserSettings|readProjectSettings|loadLibrary)\(/.test(readFileSync(f, "utf8")),
@@ -104,7 +104,14 @@ describe("nothing re-reads or reads through git (vibe-arg-18 criteria 4 and D1)"
             "config/library.ts",
           ].includes(f),
       );
-    expect(readers).toEqual(["cli/watch.ts"]);
+    // Only one-shot CLI commands read settings: `watch` at start, `validate` to check them. No
+    // run or poll module does, so nothing re-reads them while the watcher runs.
+    expect(readers).toContain("cli/watch.ts");
+    expect(readers.filter((f) => !f.startsWith("cli/"))).toEqual([]);
+    expect(readers.filter((f) => f.startsWith("cli/")).sort()).toEqual([
+      "cli/validate.ts",
+      "cli/watch.ts",
+    ]);
   });
 
   it("[settings-at-start] no module under src reads files out of a git tree except the Git implementation", () => {

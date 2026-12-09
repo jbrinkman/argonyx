@@ -95,4 +95,64 @@ describe("validate reads the config folder (vibe-arg-18 D1)", () => {
     await writeFile(join(box.configRepo, "projects.yaml"), "projects: []\n");
     expect((await validate(box, builtIn)).exitCode).toBe(0);
   });
+
+  describe("validate checks settings too", () => {
+    const REGISTERED = [
+      "projects:",
+      "  - project_id: p-1",
+      "    name: Arg",
+      "    alias: arg",
+      "    issue_source: { kind: file }",
+      "    code_host: { kind: local }",
+      "",
+    ].join("\n");
+
+    it("a user settings.yaml with an invalid value is an error naming the file", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(box.configRepo, { recursive: true });
+      await writeFile(join(box.configRepo, "settings.yaml"), "concurrency:\n  global: 0\n");
+      const { out, exitCode } = await validate(box, builtIn);
+      expect(exitCode).toBe(1);
+      expect(out).toContain("settings.yaml");
+      expect(out).toContain("concurrency");
+    });
+
+    it("an unknown settings key is a warning, not an error", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(box.configRepo, { recursive: true });
+      await writeFile(join(box.configRepo, "settings.yaml"), "not_a_setting: 1\n");
+      const { out, exitCode } = await validate(box, builtIn);
+      expect(exitCode).toBe(0);
+      expect(out).toContain("not_a_setting");
+      expect(out).toMatch(/0 error\(s\), [1-9]\d* warning\(s\)/);
+    });
+
+    it("a registered project's settings.yaml is checked without --project", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(join(box.configRepo, "projects", "arg"), { recursive: true });
+      await writeFile(join(box.configRepo, "projects.yaml"), REGISTERED);
+      await writeFile(join(box.configRepo, "projects", "arg", "settings.yaml"), "setup: 5\n");
+      const { out, exitCode } = await validate(box, builtIn);
+      expect(exitCode).toBe(1);
+      expect(out).toContain("projects/arg/settings.yaml");
+    });
+
+    it("--json carries settings errors in the same report", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(box.configRepo, { recursive: true });
+      await writeFile(join(box.configRepo, "settings.yaml"), "concurrency:\n  global: 0\n");
+      const { out, exitCode } = await validate(box, builtIn, ["--json"]);
+      expect(exitCode).toBe(1);
+      const report = JSON.parse(out) as { errors: { locator: string }[] };
+      expect(report.errors.some((e) => e.locator.includes("settings.yaml"))).toBe(true);
+    });
+
+    it("valid settings and a registered project without a settings file validate cleanly", async () => {
+      const { box, builtIn } = await setup();
+      await mkdir(box.configRepo, { recursive: true });
+      await writeFile(join(box.configRepo, "settings.yaml"), "# mine\n");
+      await writeFile(join(box.configRepo, "projects.yaml"), REGISTERED);
+      expect((await validate(box, builtIn)).exitCode).toBe(0);
+    });
+  });
 });

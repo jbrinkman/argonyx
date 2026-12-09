@@ -39,7 +39,7 @@ profiles:
       build: provider/model-id
 ```
 
-Restart the watcher after you save: settings are read once, when it starts. A run fails before it starts when the active profile does not map both tiers. `argonyx validate` reads the config folder, so it checks your edits as they are on disk.
+Restart the watcher after you save: settings are read once, when it starts. A run fails before it starts when the active profile does not map both tiers. `argonyx validate` reads the config folder as it is on disk and checks `settings.yaml`, each project's settings, and the definitions for syntax and valid values. It does not check that the active profile maps every tier an agent uses; that is reported when a run starts.
 
 ## 5. Create the labels
 

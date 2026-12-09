@@ -1,6 +1,9 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
+import { projectSettingsPath, readProjectSettings } from "../config/project-settings-reader.js";
+import { readProjectList } from "../config/registry.js";
+import { loadUserSettings } from "../config/user-settings.js";
 import {
   EXPECTED_LIBRARY_SCHEMA_VERSION,
   FsSource,
@@ -28,11 +31,48 @@ function format(kind: "error" | "warning", issue: Issue): string {
   return `${kind} ${issue.code} ${issue.locator}: ${issue.message}`;
 }
 
+/**
+ * Problems in `settings.yaml` and in each project's `projects/<alias>/settings.yaml`: the project
+ * named by `--project`, else every registered project. The messages already name their file.
+ */
+async function settingsIssues(
+  configDir: string,
+  only: string | undefined,
+): Promise<{ errors: Issue[]; warnings: Issue[] }> {
+  const errors: Issue[] = [];
+  const warnings: Issue[] = [];
+  const add = (file: string, found: { errors: string[]; warnings: string[] }): void => {
+    for (const message of found.errors)
+      errors.push({ code: "settings_invalid", locator: file, message });
+    for (const message of found.warnings) {
+      warnings.push({ code: "settings_warning", locator: file, message });
+    }
+  };
+  add("settings.yaml", await loadUserSettings(configDir));
+  let aliases: string[];
+  if (only !== undefined) aliases = [only];
+  else {
+    const list = await readProjectList(configDir);
+    for (const message of list.errors) {
+      errors.push({ code: "settings_invalid", locator: "projects.yaml", message });
+    }
+    aliases = list.projects.map((p) => p.alias);
+  }
+  for (const alias of aliases) {
+    const file = projectSettingsPath(alias);
+    const read = await readProjectSettings({ configDir, alias });
+    add(file, read.ok ? { errors: [], warnings: read.warnings } : read);
+  }
+  return { errors, warnings };
+}
+
 /** `argonyx validate`: load and validate every definition, report all problems, exit 1 on any error. */
 export function registerValidate(program: Command, deps: ValidateDeps): void {
   program
     .command("validate")
-    .description("validate the project overrides, the user library, and the built-in definitions")
+    .description(
+      "validate the settings, the project overrides, the user library, and the built-in definitions",
+    )
     .option("--project <alias>", "the project whose overrides in the config folder to read")
     .option(
       "--user-library <path>",
@@ -89,13 +129,20 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
         },
         loaded.report,
       );
+      // Settings are part of what `validate` promises to check: the user file and each project's.
+      const settings =
+        configDir !== undefined && existsSync(configDir)
+          ? await settingsIssues(configDir, options.project)
+          : { errors: [], warnings: [] };
+      const errors = [...result.errors, ...settings.errors];
+      const warnings = [...result.warnings, ...settings.warnings];
       if (options.json) {
-        deps.write(JSON.stringify({ errors: result.errors, warnings: result.warnings }, null, 2));
+        deps.write(JSON.stringify({ errors, warnings }, null, 2));
       } else {
-        for (const error of result.errors) deps.write(format("error", error));
-        for (const warning of result.warnings) deps.write(format("warning", warning));
-        deps.write(`${result.errors.length} error(s), ${result.warnings.length} warning(s)`);
+        for (const error of errors) deps.write(format("error", error));
+        for (const warning of warnings) deps.write(format("warning", warning));
+        deps.write(`${errors.length} error(s), ${warnings.length} warning(s)`);
       }
-      if (result.errors.length > 0) process.exitCode = 1;
+      if (errors.length > 0) process.exitCode = 1;
     });
 }
