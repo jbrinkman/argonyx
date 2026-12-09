@@ -251,11 +251,36 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
   );
 }
 
+/**
+ * The commands in an imported settings file. They come from repository text and run as trusted
+ * operator config from now on, so the operator sees them at the moment they cross the boundary.
+ */
+function importedCommands(text: string, path: string): string[] {
+  let settings: ReturnType<typeof parseProjectSettings> | undefined;
+  try {
+    settings = parseProjectSettings(parseYaml(text));
+  } catch {
+    settings = undefined;
+  }
+  if (settings === undefined || settings.errors.length > 0) {
+    return [`  warning: ${path} could not list its commands; review it before running a watcher`];
+  }
+  const { setup, gates } = settings.settings;
+  const lines = [
+    ...setup.map((e) => `    setup ${e.name}: ${e.run}`),
+    ...gates.after_each_task.map((g) => `    gate after_each_task ${g.name}: ${g.run}`),
+    ...gates.final.map((g) => `    gate final ${g.name}: ${g.run}`),
+  ];
+  if (lines.length === 0) return [];
+  return ["  These imported commands will run as trusted config:", ...lines];
+}
+
 function describeSettingsFile(plan: SettingsFilePlan): string[] {
   if (plan.kind === "import") {
     return [
       `  wrote ${plan.path} (copied from ${plan.from})`,
       "  The repository file is no longer read and may be deleted.",
+      ...importedCommands(plan.text, plan.path),
     ];
   }
   if (plan.kind === "suggest") {

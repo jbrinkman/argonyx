@@ -185,6 +185,41 @@ describe("project add (spec 08 R7)", () => {
     expect(await readFile(join(repo, ".argonyx", "settings.yaml"), "utf8")).toBe(mine);
   });
 
+  it("prints the imported setup and gate commands, so the operator sees what will run", async () => {
+    const box = await ready();
+    const yaml = [
+      "setup:",
+      "  - { name: deps, run: 'make install-deps' }",
+      "gates:",
+      "  after_each_task:",
+      "    - { name: lint, run: 'make lint-it' }",
+      "  final:",
+      "    - { name: full, run: 'make test-everything' }",
+      "",
+    ].join("\n");
+    const repo = await makeRepo(box.root, "cmds", {
+      "go.mod": "module x\n",
+      ".argonyx/settings.yaml": yaml,
+    });
+    const { out, exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    expect(exitCode).toBe(0);
+    expect(out).toContain("make install-deps");
+    expect(out).toContain("make lint-it");
+    expect(out).toContain("make test-everything");
+    expect(out).toMatch(/run as trusted/);
+  });
+
+  it("says so when the imported settings file cannot be summarized, and still names the file to review", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "broken", {
+      "go.mod": "module x\n",
+      ".argonyx/settings.yaml": "setup: [unclosed\n",
+    });
+    const { out } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    expect(out).toMatch(/could not list its commands/);
+    expect(out).toContain("settings.yaml");
+  });
+
   it("imports an uncommitted repository settings file too", async () => {
     const box = await ready();
     const wip = await makeRepo(box.root, "wip", { "go.mod": "module x\n" });
