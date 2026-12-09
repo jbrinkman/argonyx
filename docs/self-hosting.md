@@ -16,10 +16,12 @@ pnpm install
 pnpm build
 ```
 
+Run every `argonyx` command in this guide from the clone as `pnpm argonyx <command>`, for example `pnpm argonyx init`. Building does not put `argonyx` on your `PATH`.
+
 ## 3. Create the config repo
 
 ```
-argonyx init
+pnpm argonyx init
 ```
 
 This creates the private config repo with `settings.yaml`, `projects.yaml`, and an empty user library. Use `--path <dir>` to choose a location, and set `ARGONYX_CONFIG_REPO` to the same directory so later commands find it. Commit it and push it to a private remote. Nothing is committed for you.
@@ -60,7 +62,7 @@ Argonyx does not read or write a project board. If you keep a GitHub Project, fi
 ## 7. Register the project
 
 ```
-argonyx project add /path/to/repository --alias arg
+pnpm argonyx project add /path/to/repository --alias arg
 ```
 
 For the Argonyx repository itself, use a short alias such as `arg`. The command takes `owner/repo` from the `origin` remote, runs both provider preflights (a failure registers nothing and prints the reason), writes the record, and adds `.argonyx/worktrees/` to the repository's git exclude file. Pass `--provider file` to use the local file provider instead of GitHub.
@@ -90,8 +92,8 @@ Commit `.argonyx/settings.yaml` to the default branch.
 ## 9. Check the setup
 
 ```
-argonyx validate
-argonyx project list
+pnpm argonyx validate
+pnpm argonyx project list
 ```
 
 `validate` reports every problem in the project, user-library, and built-in definitions. `project list` shows `ok` for a project that is ready.
@@ -99,7 +101,7 @@ argonyx project list
 ## 10. Run the watcher
 
 ```
-argonyx watch
+pnpm argonyx watch
 ```
 
 One watcher runs per installation. Use `argonyx watch --once` to poll every project once, wait for the runs it started, and exit. See [the watcher](watcher.md).
