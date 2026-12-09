@@ -68,6 +68,21 @@ export function rebuildFromStore(r: RunState): Rebuilt {
     }
   }
 
+  // A replan records a plan revision, not a step result, so the stored result still holds the
+  // first spec. A later step that reads the plan step's artifact must see the latest revision.
+  const latest = new Map<string, { revision: number; specHash: string }>();
+  for (const row of exported.plan_revisions) {
+    const best = latest.get(row.step_id);
+    if (best === undefined || row.revision > best.revision) {
+      latest.set(row.step_id, { revision: row.revision, specHash: row.spec_hash });
+    }
+  }
+  for (const [stepId, { specHash }] of latest) {
+    const key = exported.steps.find((s) => s.step_id === stepId)?.step_key;
+    const spec = store.getPayload(specHash);
+    if (key !== undefined && spec !== undefined) r.artifacts.set(key, spec);
+  }
+
   // Replay the human-visible input in event order: a patched body, then each approval's comments.
   // A comment already in the context (same-process resume) is not added twice.
   const seen = new Map<string, number>();

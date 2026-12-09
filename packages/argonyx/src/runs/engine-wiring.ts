@@ -22,6 +22,7 @@ import {
 } from "../definitions/index.js";
 import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps } from "../engine/types.js";
+import type { ProcessRunner } from "../gates/process.js";
 import type { Git } from "../git/types.js";
 import { guardEngineDeps } from "../guards/engine-deps.js";
 import { planChecks, planGuards, planHandlers } from "../plan/index.js";
@@ -121,6 +122,8 @@ export interface EngineWiring {
   now: () => Date;
   newId: () => string;
   git: Git;
+  /** Starts gate commands; default a real process. Tests inject a fake. */
+  exec?: ProcessRunner | undefined;
 }
 
 /** The provider extensions the user lists, named explicitly for every agent session. */
@@ -137,7 +140,11 @@ export function buildEngineDeps(w: EngineWiring): EngineDeps {
   const { settings } = w.project.projectSettings;
   const user = w.project.userSettings;
   const extensions = extensionRefs(user.provider_extensions);
-  const guard = guardEngineDeps(settings, { git: w.git, extra: planGuards });
+  const guard = guardEngineDeps(settings, {
+    git: w.git,
+    extra: planGuards,
+    ...(w.exec ? { exec: w.exec } : {}),
+  });
   const baseRun = w.runAgent;
   const wrapped: typeof runAgent = (spec, hooks, signal, options) =>
     baseRun(

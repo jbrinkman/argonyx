@@ -1,0 +1,146 @@
+name: issue-to-pr
+steps:
+  - id: check-issue
+    check: issue_standard
+  - loop: intake
+    if: ${{ steps.check-issue.result.status == 'nonconforming' }}
+    max_iterations: 3
+    until: ${{ steps.standardize.result.status == 'ok' }}
+    on_exhausted: intake-failed
+    steps:
+      - id: standardize
+        agent: intake
+        inputs:
+          findings: ${{ steps.check-issue.artifact }}
+        guards:
+          post:
+            - schema
+            - issue_body
+      - id: ask-for-details
+        if: ${{ steps.standardize.result.status == 'blocked' }}
+        actions:
+          - post_comment:
+              kind: intake_questions
+              from: standardize
+      - id: intake-needs-input
+        if: ${{ steps.standardize.result.status == 'blocked' }}
+        punch_out: intake-needs-input
+  - id: update-issue
+    if: ${{ steps.check-issue.result.status == 'nonconforming' }}
+    actions:
+      - update_issue:
+          from: standardize
+  - loop: planning
+    max_iterations: 3
+    until: ${{ steps.plan.result.status == 'ok' }}
+    on_exhausted: plan-failed
+    steps:
+      - id: plan
+        plan:
+          planner: architect
+          reviewers:
+            - validator
+          max_rounds: 3
+          on_exhausted: plan-failed
+      - id: ask-questions
+        if: ${{ steps.plan.result.status == 'blocked' }}
+        actions:
+          - post_comment:
+              kind: plan_summary
+      - id: plan-questions
+        if: ${{ steps.plan.result.status == 'blocked' }}
+        punch_out: plan-needs-input
+  - id: announce-plan
+    actions:
+      - post_comment:
+          kind: plan_summary
+  - id: approve-plan
+    if: ${{ steps.plan.result.risk == 'high' }}
+    punch_out: plan-approval
+  - id: execute
+    execute_plan: plan
+    max_replans: 2
+    on_exhausted: build-failed
+    policies:
+      builder:
+        max_attempts: 3
+        guards:
+          post:
+            - schema
+            - scope
+            - no_binaries
+            - gates.after_each_task
+      documenter:
+        max_attempts: 2
+        guards:
+          post:
+            - schema
+            - scope
+      validator:
+        max_attempts: 2
+        guards:
+          post:
+            - schema
+  - loop: qa
+    max_iterations: 3
+    until: ${{ steps.validate.result.status == 'pass' }}
+    on_exhausted: qa-failed
+    steps:
+      - id: validate
+        agent: validator
+        gates: final
+        inputs:
+          plan: ${{ steps.plan.artifact }}
+        guards:
+          post:
+            - schema
+      - id: fix
+        if: ${{ steps.validate.result.status == 'fail' }}
+        agent: builder
+        commit: true
+        inputs:
+          findings: ${{ steps.validate.artifact }}
+        guards:
+          post:
+            - schema
+            - scope
+            - no_binaries
+            - gates.after_each_task
+      - id: qa-needs-redesign
+        if: ${{ steps.validate.result.status == 'replan' }}
+        punch_out: qa-replan
+  - id: deliver
+    actions:
+      - commit_and_push
+      - open_pull_request
+      - create_issues:
+          from: plan
+      - post_comment:
+          kind: pull_request
+      - post_comment:
+          kind: follow_ups
+      - set_marker:
+          marker: done
+on_failure:
+  actions:
+    - post_comment:
+        kind: failure
+    - set_marker:
+        marker: failed
+punch_outs:
+  intake-needs-input:
+    message: The issue is missing information the pipeline needs. Answer the questions in the comment on the issue (or add the details to the issue text), then remove the needs-human label.
+  intake-failed:
+    message: Intake still needed information after three rounds of questions. Edit the issue to follow the standard structure, then remove the needs-human label to try again.
+  plan-needs-input:
+    message: The architect needs answers before it can plan. Answer in a comment on the issue, then remove the needs-human label.
+  plan-approval:
+    message: High-risk plan. Review the plan summary comment and remove the needs-human label to approve building.
+  plan-failed:
+    message: The architect could not produce a plan that passed the plan rules and review. Edit the issue or add comments, then remove the needs-human label to try again.
+  build-failed:
+    message: A task could not be completed within its attempt and replan limits. Review the failure, then remove the needs-human label to grant one more budget.
+  qa-replan:
+    message: The validator says the design itself is wrong and fixing the code cannot satisfy the criteria. Read its findings in the run record, then edit the issue or add a comment with the direction to take, and remove the needs-human label to run final validation again.
+  qa-failed:
+    message: Final validation still failed after three rounds. Review the findings, then remove the needs-human label to grant a fresh budget of three more rounds.

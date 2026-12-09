@@ -227,7 +227,15 @@ function checkCondition(text: string, locator: string, w: Walk, markStatus: bool
     }
     return;
   }
-  if (target.kind !== "agent") {
+  // A plan step's result carries the planner's `status` and `risk` (spec 11), so a condition on it
+  // is checked against the planner agent's result schema.
+  const resultAgent =
+    target.kind === "agent"
+      ? target.agent
+      : target.kind === "plan"
+        ? target.plan.planner
+        : undefined;
+  if (resultAgent === undefined) {
     w.out.error(
       "condition_no_result",
       `step "${c.step}" (${target.kind}) has no result a condition can read`,
@@ -235,7 +243,7 @@ function checkCondition(text: string, locator: string, w: Walk, markStatus: bool
     );
     return;
   }
-  const agent = w.set.agents.get(target.agent);
+  const agent = w.set.agents.get(resultAgent);
   if (!agent) return; // reported as unknown_agent
   const props = resultProperties(agent);
   const property = props?.[c.field];

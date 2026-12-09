@@ -181,7 +181,13 @@ async function runStep(
       if (ctx.signal.aborted && out.kind !== "completed") out = { kind: "cancelled" };
       switch (out.kind) {
         case "completed": {
-          const hash = storeResult(r, step.id, out.result, out.artifact);
+          // The artifact is stored inside the result too: a resume rebuilds artifacts from stored
+          // results alone, so a handler's artifact would otherwise be lost across a punch-out.
+          const stored =
+            out.artifact !== undefined && typeof out.result.artifact !== "string"
+              ? { ...out.result, artifact: out.artifact }
+              : out.result;
+          const hash = storeResult(r, step.id, stored, out.artifact);
           finishStep(r, stepId, "completed", { resultHash: hash });
           return OK;
         }

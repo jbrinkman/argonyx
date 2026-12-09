@@ -1,1 +1,2 @@
 schema_version: 1
+description: The built-in Argonyx library with five agents and the issue-to-pr workflow.

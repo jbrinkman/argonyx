@@ -468,3 +468,62 @@ test("[replan] a revision whose last unfinished task changes code is rejected by
   expect(architect).toHaveLength(3);
   expect(architect[2]?.task).toContain("validation_task");
 });
+
+test("[replan] a later step reading the plan artifact gets the latest accepted spec, not the original", async () => {
+  const { h } = replanRig({
+    execute: `  - id: qa
+    agent: validator
+    inputs:
+      plan: \${{ steps.plan.artifact }}
+`,
+    script: {
+      architect: [{ ok: THREE }, { ok: REVISED }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        writes("src/report/partial.ts", "feat: partial", { status: "failed", summary: "half" }),
+        writes("src/report/partial.ts", "feat: partial", { status: "failed", summary: "half" }),
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      // The plan's `check` task, then the qa step.
+      validator: [PASS, PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const qa = h.scripted.callsFor("validator")[1]?.task ?? "";
+  expect(qa).toContain("<!-- revised plan -->");
+  expect(qa).not.toContain("<!-- a plan -->");
+});
+
+test("[replan] after a pause and approval, a later step reading the plan artifact still gets the latest accepted spec", async () => {
+  const { h } = replanRig({
+    execute: `  - id: qa
+    agent: validator
+    inputs:
+      plan: \${{ steps.plan.artifact }}
+  - id: hold
+    punch_out: stuck
+  - id: qa-again
+    agent: validator
+    inputs:
+      plan: \${{ steps.plan.artifact }}
+`,
+    script: {
+      architect: [{ ok: THREE }, { ok: REVISED }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        writes("src/report/partial.ts", "feat: partial", { status: "failed", summary: "half" }),
+        writes("src/report/partial.ts", "feat: partial", { status: "failed", summary: "half" }),
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      // The plan's `check` task, the first qa step, then the qa step after the approval.
+      validator: [PASS, PASS, PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({ state: "paused", punchOut: "stuck" });
+  expect(await resumeRun(h.deps, h.ctx, { kind: "approved", actor: "ana" })).toMatchObject({
+    state: "success",
+  });
+  const after = h.scripted.callsFor("validator")[2]?.task ?? "";
+  expect(after).toContain("<!-- revised plan -->");
+  expect(after).not.toContain("<!-- a plan -->");
+});
