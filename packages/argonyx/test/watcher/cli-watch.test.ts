@@ -72,7 +72,19 @@ test("a second watcher exits 1 with an already running message and never opens t
   if (held.ok) await held.release();
 });
 
-test("invalid user settings exit 1 with the error, before the lock is taken", async () => {
+test("a held watch lock is reported before any settings or library are read (vibe-arg-18 D12)", async () => {
+  const box = await setup();
+  await writeFile(join(box.configRepo, "settings.yaml"), "concurrency:\n  global: 0\n");
+  const held = await acquireWatchLock(dataDir(box.env), { pid: 4242 });
+  expect(held.ok).toBe(true);
+  const result = await watchOnce(box);
+  expect(result.exitCode).toBe(1);
+  expect(result.out).toContain("already running");
+  expect(result.out).not.toContain("concurrency");
+  if (held.ok) await held.release();
+});
+
+test("invalid user settings exit 1 with the error and release the lock the watcher took first", async () => {
   const box = await setup();
   await writeFile(join(box.configRepo, "settings.yaml"), "concurrency:\n  global: 0\n");
   const result = await watchOnce(box);
