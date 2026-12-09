@@ -350,6 +350,7 @@ test("[run-end] a resume uses the definitions this watcher loaded at start, not 
 /** A run paused at the punch-out, then a watcher restart: the startup read happens again. */
 async function pausedThenRestarted(
   edit: (rig: Awaited<ReturnType<typeof makeRig>>) => Promise<void>,
+  kind: "approved" | "rejected" = "approved",
 ) {
   const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK, OK] } });
   const runId = await started(rig);
@@ -357,7 +358,7 @@ async function pausedThenRestarted(
   expect(state(rig, runId)).toBe("paused");
   await edit(rig);
   Object.assign(rig.project, await rig.loadStartup());
-  const result = await rig.manager.resume(rig.project, runId, { kind: "approved" });
+  const result = await rig.manager.resume(rig.project, runId, { kind });
   await rig.manager.whenIdle();
   return { rig, runId, result };
 }
@@ -407,6 +408,39 @@ test("[run-end] a resume is refused when the settings changed since the run star
   expect(result).toMatchObject({ ok: false, reason: "definitions_invalid" });
   if (!result.ok) expect(result.detail).toContain("settings");
   expect(state(rig, runId)).toBe("paused");
+});
+
+test("[run-end] a rejection ends the run as cancelled and releases the claim even when an agent changed since the run started", async () => {
+  const { rig, runId, result } = await pausedThenRestarted(async (r) => {
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "agents", "worker", "agent.md"),
+      agentMd("worker", { prompt: "You are a different worker." }),
+    );
+  }, "rejected");
+  expect(result).toMatchObject({ ok: true });
+  expect(state(rig, runId)).toBe("cancelled");
+  expect(rig.scheduler.running()).toBe(0);
+  expect(await rig.markers()).toEqual(["trigger"]);
+  // The claim is free: the issue can be admitted again.
+  const again = await rig.manager.start(rig.project, await rig.admission());
+  expect(again.ok).toBe(true);
+});
+
+test("[run-end] a rejection ends the run even when the settings changed or an added definition is invalid", async () => {
+  const settings = await pausedThenRestarted(async (r) => {
+    await writeFile(join(r.configRepo, "settings.yaml"), "concurrency:\n  global: 3\n");
+  }, "rejected");
+  expect(settings.result).toMatchObject({ ok: true });
+  expect(state(settings.rig, settings.runId)).toBe("cancelled");
+  const broken = await pausedThenRestarted(async (r) => {
+    await mkdir(join(r.configRepo, "projects", "arg", "agents", "bad"), { recursive: true });
+    await writeFile(
+      join(r.configRepo, "projects", "arg", "agents", "bad", "agent.md"),
+      "not an agent",
+    );
+  }, "rejected");
+  expect(broken.result).toMatchObject({ ok: true });
+  expect(state(broken.rig, broken.runId)).toBe("cancelled");
 });
 
 test("[run-end] a resume after a restart that changed nothing continues normally", async () => {

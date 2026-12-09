@@ -940,8 +940,21 @@ export class RunManager {
         flag: deps.profile?.flag,
         env: deps.profile?.env,
       });
-      if (!profile.ok)
-        return failed({ ok: false, reason: "definitions_invalid", detail: profile.error });
+      // A rejection does not depend on the changed definitions or settings, so it ends the run
+      // even when they block an approval. Otherwise the paused run would keep the issue's claim.
+      const refuse = async (detail: string): Promise<ResumeResult> => {
+        if (resolution.kind !== "rejected") {
+          return failed({ ok: false, reason: "definitions_invalid", detail });
+        }
+        active.abandon();
+        await this.cancel(
+          runId,
+          `rejected while the definitions or settings had changed: ${detail}`,
+          resolution.actor,
+        );
+        return { ok: true, runId };
+      };
+      if (!profile.ok) return refuse(profile.error);
       const loaded = checkRunDefinitions({ library: project.library, profile: profile.profile });
       const workflow = loaded.set.workflows.get(run.workflow);
       if (loaded.errors.length > 0 || !workflow) {
@@ -949,7 +962,7 @@ export class RunManager {
           ...loaded.errors,
           ...(workflow ? [] : [`workflow "${run.workflow}" not found`]),
         ].join("; ");
-        return failed({ ok: false, reason: "definitions_invalid", detail });
+        return refuse(detail);
       }
 
       // The definitions and settings must be the ones the run started with. A stored resume
@@ -957,11 +970,9 @@ export class RunManager {
       // ran. On a change the run stays paused: restore the file, or cancel and re-run the issue.
       const drift = this.driftSinceStart(run, loaded.set, project.settingsRecord);
       if (drift.length > 0) {
-        return failed({
-          ok: false,
-          reason: "definitions_invalid",
-          detail: `${drift.join("; ")}; restore it, or cancel this run and run the issue again`,
-        });
+        return refuse(
+          `${drift.join("; ")}; restore it, or cancel this run and run the issue again`,
+        );
       }
 
       const pausedAt = [...(store.exportRun(runId)?.events ?? [])]
