@@ -131,8 +131,11 @@ export function registerInit(program: Command, deps: InitDeps): void {
       // A second initialization with --path is allowed, but never silently: say where the existing
       // configuration is and that this one replaces it as the default for later commands.
       if (options.path !== undefined && initializedHere) {
+        const next = resolve(options.path);
         deps.write(
-          `Note: Argonyx has already been initialized; its configuration is at ${found.dir}. Initializing a new one at ${resolve(options.path)}; later commands will use it. The existing folder is left as it was; "argonyx config set-path ${found.dir}" switches back.`,
+          found.source === "env"
+            ? `Note: ARGONYX_CONFIG_REPO selects the configuration at ${found.dir} and takes precedence over the pointer written for the new one. Initializing a new one at ${next}; unset or change ARGONYX_CONFIG_REPO before later commands will use it.`
+            : `Note: Argonyx has already been initialized; its configuration is at ${found.dir}. Initializing a new one at ${next}; later commands will use it. The existing folder is left as it was; "argonyx config set-path ${found.dir}" switches back.`,
         );
       }
       const target = options.path !== undefined ? resolve(options.path) : found.dir;

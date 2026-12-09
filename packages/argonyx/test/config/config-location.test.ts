@@ -157,6 +157,21 @@ describe("config-location: init --path and the config commands", () => {
     expect(await readFile(join(other, "projects.yaml"), "utf8")).toBe("projects: []\n");
   });
 
+  it("init --path while ARGONYX_CONFIG_REPO selects a folder says the variable still wins and must be unset", async () => {
+    const { box, pathEnv } = await bare();
+    const selected = join(box.root, "selected");
+    const env: PathEnv = { ...pathEnv, env: { ...pathEnv.env, ARGONYX_CONFIG_REPO: selected } };
+    expect((await run({ ...box, env }, ["init"])).exitCode).toBe(0);
+    const other = join(box.root, "other");
+    const again = await run({ ...box, env }, ["init", "--path", other]);
+    expect(again.exitCode).toBe(0);
+    expect(again.out).toContain("ARGONYX_CONFIG_REPO");
+    expect(again.out).toMatch(/unset|change/);
+    expect(again.out).not.toMatch(/later commands will use it/);
+    // The variable still takes precedence over the pointer just written.
+    expect(resolveConfigFolder(env)).toEqual({ ok: true, dir: selected, source: "env" });
+  });
+
   it("init refuses when the default folder is already initialized and names it", async () => {
     const { box, pathEnv } = await bare();
     const xdg = join(box.root, "xdg");
