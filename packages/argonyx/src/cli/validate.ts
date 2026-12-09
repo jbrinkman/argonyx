@@ -50,6 +50,18 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
         options.project !== undefined && configDir !== undefined
           ? join(configDir, "projects", options.project)
           : undefined;
+      // A source the operator asked for by name must exist: skipping it would report a pass that
+      // never read it. Only the implicit config folder may be absent.
+      if (options.userLibrary !== undefined && userDir !== undefined && !existsSync(userDir)) {
+        deps.write(`error: --user-library ${userDir} does not exist`);
+        process.exitCode = 1;
+        return;
+      }
+      if (options.project !== undefined && projectDir !== undefined && !existsSync(projectDir)) {
+        deps.write(`error: no overrides for project "${options.project}" at ${projectDir}`);
+        process.exitCode = 1;
+        return;
+      }
       let loaded: Awaited<ReturnType<typeof loadDefinitions>>;
       try {
         loaded = await loadDefinitions({

@@ -66,6 +66,22 @@ describe("validate reads the config folder (vibe-arg-18 D1)", () => {
     expect(out).not.toContain("unknown_tool");
   });
 
+  it("an explicit --user-library that does not exist is an error, not a pass on the built-ins alone", async () => {
+    const { box, builtIn } = await setup();
+    const missing = join(box.root, "no-such-library");
+    const { out, exitCode } = await validate(box, builtIn, ["--user-library", missing]);
+    expect(exitCode).toBe(1);
+    expect(out).toContain(missing);
+  });
+
+  it("a --project with no folder in the config folder is an error naming the alias", async () => {
+    const { box, builtIn } = await setup();
+    await mkdir(join(box.configRepo, "projects"), { recursive: true });
+    const { out, exitCode } = await validate(box, builtIn, ["--project", "typo"]);
+    expect(exitCode).toBe(1);
+    expect(out).toContain("typo");
+  });
+
   it("validates against the built-ins only when there is no config folder yet", async () => {
     const { box, builtIn } = await setup();
     const { out, exitCode } = await validate(box, builtIn);
