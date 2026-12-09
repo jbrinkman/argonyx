@@ -92,11 +92,11 @@ Commit `.argonyx/settings.yaml` to the default branch.
 ## 9. Check the setup
 
 ```
-pnpm argonyx validate
+pnpm argonyx validate --project-dir /path/to/repository
 pnpm argonyx project list
 ```
 
-`validate` reports every problem in the project, user-library, and built-in definitions. `project list` shows `ok` for a project that is ready.
+`validate` reports every problem in that project's definitions, the user library, and the built-ins. Without `--project-dir` it reads the current directory, so run it from the registered repository or pass the flag. `project list` shows `ok` for a project that is ready.
 
 ## 10. Run the watcher
 
