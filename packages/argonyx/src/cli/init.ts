@@ -134,7 +134,7 @@ export function registerInit(program: Command, deps: InitDeps): void {
         const next = resolve(options.path);
         deps.write(
           found.source === "env"
-            ? `Note: ARGONYX_CONFIG_REPO selects the configuration at ${found.dir} and takes precedence over the pointer written for the new one. Initializing a new one at ${next}; unset or change ARGONYX_CONFIG_REPO before later commands will use it.`
+            ? `Note: ARGONYX_CONFIG_REPO selects the configuration at ${found.dir} and takes precedence over the pointer written for the new one. Initializing a new one at ${next}; later commands keep using that folder until you unset or change ARGONYX_CONFIG_REPO.`
             : `Note: Argonyx has already been initialized; its configuration is at ${found.dir}. Initializing a new one at ${next}; later commands will use it. The existing folder is left as it was; "argonyx config set-path ${found.dir}" switches back.`,
         );
       }
