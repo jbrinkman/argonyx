@@ -220,6 +220,26 @@ describe("update list and update (vibe-arg-18 criteria 6 and 7)", () => {
     expect(await readFile(join(box.configRepo, "skills", "sk", "SKILL.md"), "utf8")).toBe(mine);
   });
 
+  it("--keep-mine resolves an operator-made definition that has a built-in's name but no lock entry, and keeps it", async () => {
+    const { box, builtIn, go } = await setup();
+    // No init: the config folder holds only the operator's own skill, named like a built-in.
+    await mkdir(join(box.configRepo, "skills", "sk"), { recursive: true });
+    const mineText = "---\nname: sk\ndescription: Mine.\n---\nMine.\n";
+    await writeFile(join(box.configRepo, "skills", "sk", "SKILL.md"), mineText);
+    expect((await go(["update", "list"])).out).toMatch(/skill\/sk\s+conflict/);
+    const { out, exitCode } = await go(["update", "skill/sk", "--keep-mine"]);
+    expect(exitCode).toBe(0);
+    expect(out).not.toMatch(/Nothing to update/);
+    expect(await readFile(join(box.configRepo, "skills", "sk", "SKILL.md"), "utf8")).toBe(mineText);
+    expect((await go(["update", "list"])).out).not.toMatch(/skill\/sk\s+conflict/);
+    // Edit detection is kept: a later built-in change is a conflict, never a silent overwrite.
+    await writeFile(
+      join(builtIn, "skills", "sk", "SKILL.md"),
+      "---\nname: sk\ndescription: Again.\n---\nAgain.\n",
+    );
+    expect((await go(["update", "list"])).out).toMatch(/skill\/sk\s+conflict/);
+  });
+
   it("a safe update keeps the operator's edit to a copied eval and still delivers new built-in evals", async () => {
     const { box, builtIn, go } = await setup();
     await go(["init"]);

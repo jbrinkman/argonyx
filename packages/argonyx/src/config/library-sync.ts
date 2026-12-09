@@ -234,15 +234,18 @@ export async function applyLibraryPlan(options: ApplyOptions): Promise<AppliedAc
       } else {
         const up = plan.upstream.get(key);
         const mine = plan.local.get(key);
+        if (!up || !mine) continue;
         const prior = entries.get(key);
-        if (!up || !mine || !prior) continue;
         entries.set(key, {
           kind,
           name,
           upstream_hash: up.hash,
           // Keep the old installed hash: the copy stays "modified", so a later built-in change is
-          // a conflict and never a safe update that overwrites the operator's edit.
-          installed_hash: prior.installed_hash,
+          // a conflict and never a safe update that overwrites the operator's edit. With no lock
+          // entry there is no old hash, so use the hash the built-in would install: the operator's
+          // differing copy is then just as "modified".
+          installed_hash:
+            prior?.installed_hash ?? contentHash(asInstalled(kind, name, up.files, up.hash)),
           argonyx_version: options.version,
         });
         done.push({ action: "kept", kind, name });
