@@ -220,6 +220,29 @@ describe("update list and update (vibe-arg-18 criteria 6 and 7)", () => {
     expect(await readFile(join(box.configRepo, "skills", "sk", "SKILL.md"), "utf8")).toBe(mine);
   });
 
+  it("a safe update keeps the operator's edit to a copied eval and still delivers new built-in evals", async () => {
+    const { box, builtIn, go } = await setup();
+    await go(["init"]);
+    const rubric = join(box.configRepo, "skills", "sk", "evals", "rubric.md");
+    await writeFile(rubric, "my rubric\n");
+    // The built-in changes, so the copy (SKILL.md untouched) is `update available`.
+    await writeFile(
+      join(builtIn, "skills", "sk", "SKILL.md"),
+      "---\nname: sk\ndescription: A skill.\n---\nBody v2.\n",
+    );
+    await writeFile(join(builtIn, "skills", "sk", "evals", "rubric.md"), "upstream rubric v2\n");
+    await mkdir(join(builtIn, "skills", "sk", "evals", "cases"), { recursive: true });
+    await writeFile(join(builtIn, "skills", "sk", "evals", "cases", "one.md"), "case\n");
+    expect((await go(["update"])).exitCode).toBe(0);
+    expect(await readFile(join(box.configRepo, "skills", "sk", "SKILL.md"), "utf8")).toContain(
+      "Body v2.",
+    );
+    expect(await readFile(rubric, "utf8")).toBe("my rubric\n");
+    expect(
+      await readFile(join(box.configRepo, "skills", "sk", "evals", "cases", "one.md"), "utf8"),
+    ).toBe("case\n");
+  });
+
   it("a flag on a definition that is not a conflict exits 1 and changes nothing", async () => {
     const { box, go } = await diverged();
     const before = await snapshot(box.configRepo);

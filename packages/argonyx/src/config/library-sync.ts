@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { contentHash } from "../definitions/hash.js";
@@ -160,6 +161,8 @@ async function install(
   const dir = join(configDir, KIND_DIRECTORY[kind], name);
   for (const file of files) {
     const target = join(dir, ...file.path.split("/"));
+    // Hashes ignore evals/, so an edit to a copied eval cannot be told from a stale copy: keep it.
+    if (file.path.startsWith("evals/") && existsSync(target)) continue;
     await mkdir(dirname(target), { recursive: true });
     await writeFileAtomic(target, decode(file.bytes));
   }
