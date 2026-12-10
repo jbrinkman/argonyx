@@ -99,6 +99,10 @@ export function nodeGit(): Git {
             .sort()
         : [];
     },
+    async isShallow(cwd) {
+      const r = await run(cwd, ["rev-parse", "--is-shallow-repository"]);
+      return r.code === 0 && text(r).trim() === "true";
+    },
     async symbolicRef(cwd, ref) {
       const r = await run(cwd, ["symbolic-ref", "--short", ref]);
       return r.code === 0 ? text(r).trim() : undefined;

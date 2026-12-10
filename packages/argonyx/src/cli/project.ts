@@ -76,6 +76,7 @@ type Identity =
 async function decideIdentity(
   alias: string,
   rootCommits: readonly string[],
+  shallow: boolean,
   options: AddOptions,
   deps: ProjectDeps,
 ): Promise<Identity> {
@@ -94,7 +95,9 @@ async function decideIdentity(
     reuse: true,
     name: project.name,
   } as const;
-  if (rootCommit !== undefined) {
+  // A shallow checkout reports its oldest fetched commit as a root, so it can neither confirm nor
+  // contradict the recorded one. Leave it to the operator, as with no recorded root commit.
+  if (rootCommit !== undefined && !shallow) {
     if (rootCommits.includes(rootCommit)) return same;
     return {
       ok: false,
@@ -102,7 +105,7 @@ async function decideIdentity(
     };
   }
   if (options.reuse) return same;
-  const question = `Alias "${alias}" is already registered with no recorded root commit: project_id ${project.project_id}, name ${project.name}, created ${project.created_at}. Is this repository that project?`;
+  const question = `Alias "${alias}" is already registered and ${shallow ? "this is a shallow checkout, so its root commit cannot be compared" : "has no recorded root commit"}: project_id ${project.project_id}, name ${project.name}, created ${project.created_at}. Is this repository that project?`;
   if (deps.confirm !== undefined && (await deps.confirm(question))) return same;
   return {
     ok: false,
@@ -182,9 +185,15 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     codeHost = { kind: "github", ...slug };
   }
 
-  const rootCommits = await git.rootCommits(root);
-  const identity = await decideIdentity(alias, rootCommits, options, deps);
+  const shallow = await git.isShallow(root);
+  const rootCommits = shallow ? [] : await git.rootCommits(root);
+  const identity = await decideIdentity(alias, rootCommits, shallow, options, deps);
   if (!identity.ok) return fail(deps, identity.error);
+  if (shallow) {
+    deps.write(
+      "note: this repository has shallow history, so no root commit is recorded and the project's identity is unconfirmed. Run git fetch --unshallow and add the project again to record it.",
+    );
+  }
   const name = options.name ?? identity.name ?? basename(root);
 
   const record: ProjectRecord = {

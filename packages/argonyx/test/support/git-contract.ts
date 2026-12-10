@@ -75,6 +75,12 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
       expect(await git.rootCommits(tmp())).toEqual([]);
     });
 
+    test("isShallow is false for a full repository and for a directory that is not one (vibe-arg-19 shallow history)", async () => {
+      const { git, root } = await repo();
+      expect(await git.isShallow(root)).toBe(false);
+      expect(await git.isShallow(tmp())).toBe(false);
+    });
+
     test("a directory that is not a repository is reported as one", async () => {
       const git = makeGit();
       const dir = tmp();

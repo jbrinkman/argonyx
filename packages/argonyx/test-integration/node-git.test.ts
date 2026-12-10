@@ -53,6 +53,18 @@ function seededRepo(): { root: string; remote: string } {
 }
 
 describe("nodeGit against a local bare remote", () => {
+  test("isShallow is true for a --depth 1 clone of a repository with more than one commit", async () => {
+    const git = nodeGit();
+    const { root } = seededRepo();
+    writeFileSync(join(root, "b.txt"), "b\n");
+    raw(root, "add", "-A");
+    raw(root, "commit", "-q", "-m", "second");
+    const clone = join(tmp(), "clone");
+    raw(tmp(), "clone", "-q", "--depth", "1", `file://${root}`, clone);
+    expect(await git.isShallow(clone)).toBe(true);
+    expect(await git.isShallow(root)).toBe(false);
+  });
+
   test("remote url, fetch with a refspec, and ls-remote exit codes", async () => {
     const git = nodeGit();
     const { root, remote } = seededRepo();

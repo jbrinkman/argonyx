@@ -560,6 +560,43 @@ describe("project alias and identity (vibe-arg-19)", () => {
     expect(countRows(box.dbFile)).toEqual(rows);
   });
 
+  describe("shallow history (review comment on vibe-arg-19 D3-D5)", () => {
+    it("a shallow checkout records no root commit and says identity is unconfirmed", async () => {
+      const box = await ready();
+      const repo = await makeRepo(box.root, "shallow");
+      gitFake.repoAt(repo).shallow = true;
+      const r = await addAs(box, repo, "shal");
+      expect(r.exitCode).toBe(0);
+      expect(r.out).toMatch(/shallow/);
+      const store = openStore(box.dbFile);
+      expect(store.projectByAlias("shal")?.project.alias).toBe("shal");
+      expect(store.projectByAlias("shal")?.rootCommit).toBeUndefined();
+      store.close();
+    });
+
+    it("a shallow checkout of a project with a recorded root commit goes to the prompt, never to the different-project refusal", async () => {
+      const box = await ready();
+      const full = await makeRepo(box.root, "full");
+      expect((await addAs(box, full, "arg")).exitCode).toBe(0);
+      const next = withConfigAt(box, join(box.root, "shallow-config"));
+      expect((await run(next, ["init"])).exitCode).toBe(0);
+      // Same alias, a checkout whose oldest fetched commit is not the recorded root.
+      const clone = await makeRepo(box.root, "clone", { "other.txt": "different oldest commit" });
+      gitFake.repoAt(clone).shallow = true;
+      const refused = await addAs(next, clone, "arg");
+      expect(refused.exitCode).toBe(1);
+      expect(refused.out).not.toMatch(/different project/);
+      expect(refused.out).toContain("--reuse");
+      const rows = countRows(box.dbFile);
+      const reused = await addAs(next, clone, "arg", ["--reuse"]);
+      expect(reused.exitCode).toBe(0);
+      expect((await readProjectList(next.configRepo)).projects[0]?.project_id).toBe(
+        (await readProjectList(box.configRepo)).projects[0]?.project_id,
+      );
+      expect(countRows(box.dbFile)).toEqual(rows);
+    });
+  });
+
   describe("criterion 9: an alias in the database with no recorded root commit", () => {
     async function legacy() {
       const box = await ready();
