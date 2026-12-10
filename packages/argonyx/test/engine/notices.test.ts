@@ -66,6 +66,17 @@ test("[limit-notices] the documented step timeout example is reproduced in the f
   );
 });
 
+test("[limit-notices] advice that names the project settings file names the one in the config folder", () => {
+  const advice = keys.flatMap((k) => LIMIT_KEYS[k].adjust).join("\n");
+  expect(advice).not.toContain(".argonyx/settings.yaml");
+  expect(LIMIT_KEYS.gate_timeout_seconds.adjust.join("\n")).toContain(
+    "projects/<alias>/settings.yaml",
+  );
+  expect(LIMIT_KEYS.concurrency_per_project.adjust.join("\n")).toContain(
+    "projects/<alias>/settings.yaml",
+  );
+});
+
 test("[limit-notices] a notice contains no secret", () => {
   const text = formatLimitNotice(
     example("max_attempts", {

@@ -58,7 +58,7 @@ describe("resolveLimits (spec 08 D12)", () => {
     expect(limits.max_attempts).toMatchObject({
       value: 2,
       source: "project_settings",
-      locator: ".argonyx/settings.yaml: limits.max_attempts",
+      locator: "projects/<alias>/settings.yaml: limits.max_attempts",
     });
     expect(limits.max_rounds).toMatchObject({
       value: 1,
@@ -133,7 +133,7 @@ describe("resolveLimits (spec 08 D12)", () => {
     expect(limits.gate_timeout_seconds).toMatchObject({
       value: 120,
       source: "gate",
-      locator: ".argonyx/settings.yaml: gates.final[0].timeout_seconds",
+      locator: "projects/<alias>/settings.yaml: gates.final[0].timeout_seconds",
     });
     expect(limits.concurrency_per_project).toMatchObject({ value: 2, source: "project_settings" });
   });

@@ -114,6 +114,13 @@ describe("nothing re-reads or reads through git (vibe-arg-18 criteria 4 and D1)"
     ]);
   });
 
+  it("[settings-at-start] no message or locator names the repository settings file, which is read only once by project add", () => {
+    const mentions = sources()
+      .filter((f) => readFileSync(f, "utf8").includes(".argonyx/settings.yaml"))
+      .map(rel);
+    expect(mentions).toEqual(["config/project-settings-file.ts"]);
+  });
+
   it("[settings-at-start] no module under src reads files out of a git tree except the Git implementation", () => {
     const offenders = sources()
       .filter((f) => !rel(f).startsWith("git/"))

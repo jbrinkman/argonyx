@@ -1,3 +1,4 @@
+import { PROJECT_SETTINGS_FILE } from "../config/project-settings.js";
 /** Which settings file supplied a cap. */
 export type CapSource = "user_settings" | "project_settings";
 
@@ -65,8 +66,8 @@ export class RunScheduler {
         value: projectCap,
         setting:
           source === "project_settings"
-            ? "concurrency.per_project in the project's .argonyx/settings.yaml (a project may only lower the user's value)"
-            : "concurrency.per_project in the user settings.yaml, or concurrency.per_project in the project's .argonyx/settings.yaml (which may only lower it)",
+            ? `concurrency.per_project in the project's ${PROJECT_SETTINGS_FILE} (a project may only lower the user's value)`
+            : `concurrency.per_project in the user settings.yaml, or concurrency.per_project in the project's ${PROJECT_SETTINGS_FILE} (which may only lower it)`,
         // A cap lowered by the global cap is the user's setting whoever asked for more.
         source: projectCap < value ? "user_settings" : source,
       };

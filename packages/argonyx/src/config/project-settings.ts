@@ -1,6 +1,12 @@
 import { checkShape, deepMerge, type Shape, type ShapeReport } from "./shape.js";
 import { LIMIT_NAMES, LIMITS_SHAPE, type LimitName, type UserSettings } from "./user-settings.js";
 
+/**
+ * How messages name a project's settings file: it lives in the config folder, and the alias is the
+ * project's own. Display text only; the path itself comes from `projectSettingsPath`.
+ */
+export const PROJECT_SETTINGS_FILE = "projects/<alias>/settings.yaml";
+
 export interface Gate {
   name: string;
   run: string;
