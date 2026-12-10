@@ -89,6 +89,20 @@ export function nodeGit(): Git {
       ]);
       return r.code === 0 ? text(r).trim() : undefined;
     },
+    async rootCommits(cwd) {
+      const r = await run(cwd, ["rev-list", "--max-parents=0", "HEAD", "--"]);
+      return r.code === 0
+        ? text(r)
+            .split("\n")
+            .map((l) => l.trim())
+            .filter((l) => l !== "")
+            .sort()
+        : [];
+    },
+    async isShallow(cwd) {
+      const r = await run(cwd, ["rev-parse", "--is-shallow-repository"]);
+      return r.code === 0 && text(r).trim() === "true";
+    },
     async symbolicRef(cwd, ref) {
       const r = await run(cwd, ["symbolic-ref", "--short", ref]);
       return r.code === 0 ? text(r).trim() : undefined;

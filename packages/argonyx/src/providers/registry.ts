@@ -32,7 +32,7 @@ export interface ProviderContext {
   repoPath: string;
   /** The user data directory. */
   dataDir: string;
-  /** Machine-local storage override for the provider, from paths.json. */
+  /** Storage directory override for the provider; nothing in core sets it yet. */
   localPath?: string;
   logger: Logger;
   /** For `gh` and other external tools. Git goes through `git`. */

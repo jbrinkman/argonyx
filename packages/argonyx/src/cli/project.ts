@@ -13,19 +13,13 @@ import {
   writeProjectSettingsFile,
 } from "../config/project-settings-file.js";
 import { resolveProjectProviders } from "../config/providers.js";
-import {
-  appendProjectRecord,
-  type ProjectRecord,
-  readPathsFile,
-  readProjectList,
-  writeProjectPaths,
-} from "../config/registry.js";
+import { appendProjectRecord, type ProjectRecord, readProjectList } from "../config/registry.js";
 import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
 import { ensureExcluded } from "../git/exclude.js";
 import type { Git } from "../git/types.js";
 import { childLogger } from "../logger.js";
-import { dataDir, dbPath, type PathEnv, pathsFile } from "../paths.js";
+import { dataDir, dbPath, type PathEnv } from "../paths.js";
 import type { ExecFn } from "../providers/registry.js";
 import { requireConfigFolder } from "./config-folder.js";
 
@@ -34,22 +28,6 @@ const EXCLUDE_ENTRY = ".argonyx/worktrees/";
 
 export function isValidAlias(alias: string): boolean {
   return ALIAS.test(alias);
-}
-
-/** First three lowercase alphanumerics of the name, extended and then suffixed with digits until unique. */
-export function proposeAlias(name: string, taken: ReadonlySet<string>): string {
-  let letters = name.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (!/^[a-z]/.test(letters)) letters = `p${letters}`;
-  if (letters.length < 2) letters = `${letters}x`;
-  for (let length = 3; length <= Math.min(8, letters.length); length++) {
-    const candidate = letters.slice(0, length);
-    if (!taken.has(candidate)) return candidate;
-  }
-  const stem = letters.slice(0, 3);
-  for (let n = 2; ; n++) {
-    const candidate = `${stem.slice(0, 8 - String(n).length)}${n}`;
-    if (!taken.has(candidate)) return candidate;
-  }
 }
 
 /** `owner/repo` from an HTTPS, SSH, or `ssh://` remote URL. */
@@ -66,6 +44,8 @@ export interface ProjectDeps {
   git: Git;
   /** Opens the global store; tests pass a temporary one. */
   openStore?: () => Store;
+  /** Asks a yes/no question. Absent means no answer is possible, so the answer is no. */
+  confirm?: (question: string) => Promise<boolean>;
 }
 
 interface AddOptions {
@@ -74,11 +54,63 @@ interface AddOptions {
   provider?: string;
   owner?: string;
   repo?: string;
+  reuse?: boolean;
 }
+
+export const ALIAS_HELP =
+  "The alias is the project's short name. It names projects/<alias>/ in the config folder, the run branches, the spec files, and the --project selector of validate. Use 2 to 8 lowercase letters or digits, starting with a letter.";
 
 function fail(deps: ProjectDeps, message: string): void {
   deps.write(`error: ${message}`);
   process.exitCode = 1;
+}
+
+type Identity =
+  | { ok: true; projectId: string; reuse: boolean; name?: string }
+  | { ok: false; error: string };
+
+/**
+ * Whether `alias` is a new project or one the database already knows. The recorded root commit is
+ * the evidence that a repository is the same project after a config move.
+ */
+async function decideIdentity(
+  alias: string,
+  rootCommits: readonly string[],
+  shallow: boolean,
+  options: AddOptions,
+  deps: ProjectDeps,
+): Promise<Identity> {
+  const store = (deps.openStore ?? (() => openStore(dbPath(deps.pathEnv))))();
+  let found: ReturnType<Store["projectByAlias"]>;
+  try {
+    found = store.projectByAlias(alias);
+  } finally {
+    store.close();
+  }
+  if (found === undefined) return { ok: true, projectId: randomUUID(), reuse: false };
+  const { project, rootCommit } = found;
+  const same = {
+    ok: true,
+    projectId: project.project_id,
+    reuse: true,
+    name: project.name,
+  } as const;
+  // A shallow checkout reports its oldest fetched commit as a root, so it can neither confirm nor
+  // contradict the recorded one. Leave it to the operator, as with no recorded root commit.
+  if (rootCommit !== undefined && !shallow) {
+    if (rootCommits.includes(rootCommit)) return same;
+    return {
+      ok: false,
+      error: `alias "${alias}" belongs to a different project in the database (${project.name}, ${project.project_id}): its root commit is not in this repository. Choose another alias.`,
+    };
+  }
+  if (options.reuse) return same;
+  const question = `Alias "${alias}" is already registered and ${shallow ? "this is a shallow checkout, so its root commit cannot be compared" : "has no recorded root commit"}: project_id ${project.project_id}, name ${project.name}, created ${project.created_at}. Is this repository that project?`;
+  if (deps.confirm !== undefined && (await deps.confirm(question))) return same;
+  return {
+    ok: false,
+    error: `alias "${alias}" is already registered (project_id ${project.project_id}, name ${project.name}, created ${project.created_at}) and cannot be matched to this repository. Pass --reuse to confirm it is the same project, or choose another alias. Nothing was written.`,
+  };
 }
 
 async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps): Promise<void> {
@@ -97,20 +129,34 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
   if (configFolderInsideRepo(configRepo, [root]) !== undefined) {
     return fail(deps, configInsideRepoMessage(configRepo, root));
   }
-  const paths = await readPathsFile(pathsFile(env));
-  if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));
-  const known = Object.entries(paths.projects).find(([, p]) => resolve(p.path) === root);
+  const { projects: existing, errors: listErrors } = await readProjectList(configRepo);
+  if (listErrors.length > 0) return fail(deps, listErrors.join("; "));
+  const known = existing.find((p) => resolve(p.path) === root);
   if (known) {
-    deps.write(`${root} is already registered as project ${known[0]}; nothing changed.`);
-    const { projects: listed } = await readProjectList(configRepo);
-    const alias = listed.find((p) => p.project_id === known[0])?.alias;
-    if (alias !== undefined) {
-      const plan = await planProjectSettingsFile({ configDir: configRepo, alias, repoRoot: root });
-      if (await writeProjectSettingsFile(plan)) {
-        for (const line of describeSettingsFile(plan)) deps.write(line);
-      }
+    deps.write(`${root} is already registered as project ${known.project_id}; nothing changed.`);
+    const plan = await planProjectSettingsFile({
+      configDir: configRepo,
+      alias: known.alias,
+      repoRoot: root,
+    });
+    if (await writeProjectSettingsFile(plan)) {
+      for (const line of describeSettingsFile(plan)) deps.write(line);
     }
     return;
+  }
+
+  if (options.alias === undefined) {
+    return fail(deps, `--alias is required. ${ALIAS_HELP}`);
+  }
+  const alias = options.alias;
+  if (!isValidAlias(alias)) {
+    return fail(
+      deps,
+      `alias "${alias}" is invalid: use 2 to 8 lowercase letters or digits, starting with a letter`,
+    );
+  }
+  if (existing.some((p) => p.alias === alias)) {
+    return fail(deps, `alias "${alias}" is already used by another project`);
   }
 
   const provider = options.provider ?? "github";
@@ -139,29 +185,22 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
     codeHost = { kind: "github", ...slug };
   }
 
-  const { projects: existing, errors: listErrors } = await readProjectList(configRepo);
-  if (listErrors.length > 0) return fail(deps, listErrors.join("; "));
-  const taken = new Set(existing.map((p) => p.alias));
-  const name = options.name ?? basename(root);
-  let alias: string;
-  if (options.alias !== undefined) {
-    if (!isValidAlias(options.alias)) {
-      return fail(
-        deps,
-        `alias "${options.alias}" is invalid: use 2 to 8 lowercase letters or digits, starting with a letter`,
-      );
-    }
-    if (taken.has(options.alias))
-      return fail(deps, `alias "${options.alias}" is already used by another project`);
-    alias = options.alias;
-  } else {
-    alias = proposeAlias(name, taken);
+  const shallow = await git.isShallow(root);
+  const rootCommits = shallow ? [] : await git.rootCommits(root);
+  const identity = await decideIdentity(alias, rootCommits, shallow, options, deps);
+  if (!identity.ok) return fail(deps, identity.error);
+  if (shallow) {
+    deps.write(
+      "note: this repository has shallow history, so no root commit is recorded and the project's identity is unconfirmed. Moving the config later will ask you to confirm the alias or pass --reuse.",
+    );
   }
+  const name = options.name ?? identity.name ?? basename(root);
 
   const record: ProjectRecord = {
-    project_id: randomUUID(),
+    project_id: identity.projectId,
     name,
     alias,
+    path: root,
     issue_source: issueSource,
     code_host: codeHost,
   };
@@ -180,17 +219,12 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
       deps.write(`warning: project settings not used (${(error as Error).message.split("\n")[0]})`);
     }
   }
-  const resolved = resolveProjectProviders(
-    record,
-    settings,
-    { path: root },
-    {
-      dataDir: dataDir(env),
-      logger: childLogger({ project_id: record.project_id }),
-      exec: deps.exec ?? nodeExec,
-      git,
-    },
-  );
+  const resolved = resolveProjectProviders(record, settings, {
+    dataDir: dataDir(env),
+    logger: childLogger({ project_id: record.project_id }),
+    exec: deps.exec ?? nodeExec,
+    git,
+  });
   if (!resolved.ok) return fail(deps, resolved.errors.join("; "));
   for (const [role, instance] of [
     ["issue source", resolved.value.issueSource],
@@ -212,25 +246,29 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
 
   const store = (deps.openStore ?? (() => openStore(dbPath(env))))();
   try {
-    if (
-      store.getProject(record.project_id) ||
-      existing.some((p) => p.project_id === record.project_id)
-    ) {
-      return fail(deps, "project id collision; try again");
-    }
-    // The database checks both the id and the alias, so it goes first: an expected failure
-    // there must leave no file written.
-    const registered = store.registerProject({ projectId: record.project_id, alias, name });
-    if (!registered.ok) {
-      return fail(
-        deps,
-        registered.reason === "alias_taken"
-          ? `alias "${alias}" is already registered in the database; pass --alias`
-          : "project already registered in the database",
-      );
+    if (identity.reuse) {
+      // The database already knows this project; a config move changes no row.
+      if (!store.getProject(record.project_id)) return fail(deps, "project vanished; try again");
+    } else {
+      if (store.getProject(record.project_id)) return fail(deps, "project id collision; try again");
+      // The database checks both the id and the alias, so it goes first: an expected failure
+      // there must leave no file written.
+      const registered = store.registerProject({
+        projectId: record.project_id,
+        alias,
+        name,
+        ...(rootCommits[0] === undefined ? {} : { rootCommit: rootCommits[0] }),
+      });
+      if (!registered.ok) {
+        return fail(
+          deps,
+          registered.reason === "alias_taken"
+            ? `alias "${alias}" is already registered in the database; try again`
+            : "project already registered in the database",
+        );
+      }
     }
     await appendProjectRecord(configRepo, record);
-    await writeProjectPaths(pathsFile(env), record.project_id, { path: root });
   } finally {
     store.close();
   }
@@ -238,12 +276,13 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
   await mkdir(join(configRepo, "projects"), { recursive: true });
   const wroteSettings = await writeProjectSettingsFile(settingsPlan);
   const excluded = await ensureExcluded(git, root, EXCLUDE_ENTRY);
-  const written = [
-    `${join(configRepo, "projects.yaml")} (project record)`,
-    `${pathsFile(env)} (path)`,
-  ];
+  const written = [`${join(configRepo, "projects.yaml")} (project record, with the path)`];
   if (excluded) written.push(`${EXCLUDE_ENTRY} added to the git exclude file`);
-  deps.write(`Registered ${name} as project ${record.project_id} (alias ${alias}).`);
+  deps.write(
+    identity.reuse
+      ? `Registered ${name} again under its existing project ${record.project_id} (alias ${alias}); the database is unchanged.`
+      : `Registered ${name} as project ${record.project_id} (alias ${alias}).`,
+  );
   for (const line of written) deps.write(`  wrote ${line}`);
   if (wroteSettings) for (const line of describeSettingsFile(settingsPlan)) deps.write(line);
   deps.write(
@@ -295,12 +334,10 @@ async function projectList(options: { json?: boolean }, deps: ProjectDeps): Prom
   if (configRepo === undefined) return;
   const { projects, errors } = await readProjectList(configRepo);
   if (errors.length > 0) return fail(deps, errors.join("; "));
-  const paths = await readPathsFile(pathsFile(env));
-  if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));
   const store = (deps.openStore ?? (() => openStore(dbPath(env))))();
   try {
     const rows = projects.map((p) => {
-      const path = paths.projects[p.project_id]?.path ?? "";
+      const path = p.path;
       let status = "ok";
       if (store.projectStatus(p.project_id) === "unavailable") {
         const reason = store.projectUnavailableReason(p.project_id);
@@ -346,9 +383,10 @@ export function registerProject(program: Command, deps: ProjectDeps): void {
     .description("register a git repository as a project")
     .argument("<path>", "the repository")
     .option("--name <name>", "project name (default: the directory name)")
+    .option("--alias <alias>", `required. ${ALIAS_HELP}`)
     .option(
-      "--alias <alias>",
-      "short alias: 2 to 8 lowercase letters or digits, starting with a letter",
+      "--reuse",
+      "confirm, without a prompt, that an alias already in the database with no recorded root commit is this project",
     )
     .option("--provider <kind>", "github (default) or file")
     .option("--owner <owner>", "GitHub owner (default: from the origin remote)")

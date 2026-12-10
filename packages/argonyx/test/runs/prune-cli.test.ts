@@ -2,9 +2,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
-import { appendProjectRecord, writeProjectPaths } from "../../src/config/registry.js";
+import { appendProjectRecord } from "../../src/config/registry.js";
 import { openStore } from "../../src/db/open.js";
-import { pathsFile } from "../../src/paths.js";
 import { createWorktree, planWorktree } from "../../src/runs/worktrees.js";
 import { type Sandbox, sandbox } from "../config/cli-helpers.js";
 import { FakeGit } from "../support/fake-git.js";
@@ -41,10 +40,10 @@ async function setup(outcome: "success" | "failed") {
     project_id: projectId,
     name: "App",
     alias: "app",
+    path: repo,
     issue_source: { kind: "file" },
     code_host: { kind: "local" },
   });
-  await writeProjectPaths(pathsFile(box.env), projectId, { path: repo });
   const store = openStore(box.dbFile, { durable: false });
   store.registerProject({ projectId, alias: "app", name: "App" });
   const plan = await planWorktree({

@@ -169,6 +169,7 @@ export async function makeRig(options: RigOptions = {}) {
       project_id: "p1",
       name: "Argonyx",
       alias: "arg",
+      path: repo,
       issue_source: { kind: "file" },
       code_host: { kind: "local" },
     },

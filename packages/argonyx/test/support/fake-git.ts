@@ -96,6 +96,8 @@ export class FakeRepo {
   readonly remotes = new Map<string, Remote>();
   readonly worktrees = new Map<string, Worktree>();
   ignorePatterns: string[] = [];
+  /** Set to make `isShallow` answer true, as for a clone made with `--depth`. */
+  shallow = false;
   readonly root: string;
   private counter = 0;
 
@@ -500,6 +502,30 @@ export class FakeGit implements Git {
     if (fail) throw new GitError(fail);
     const c = this.ctx(cwd);
     return c ? this.resolve(c.repo, c.wt, ref) : undefined;
+  }
+
+  async rootCommits(cwd: string): Promise<string[]> {
+    this.record("rootCommits", cwd);
+    const c = this.ctx(cwd);
+    const head = c && this.resolve(c.repo, c.wt, "HEAD");
+    if (!c || head === undefined) return [];
+    const roots = new Set<string>();
+    const seen = new Set<string>();
+    const stack = [head];
+    while (stack.length) {
+      const sha = stack.pop() as string;
+      if (seen.has(sha)) continue;
+      seen.add(sha);
+      const parents = c.repo.commits.get(sha)?.parents ?? [];
+      if (parents.length === 0) roots.add(sha);
+      stack.push(...parents);
+    }
+    return [...roots].sort();
+  }
+
+  async isShallow(cwd: string): Promise<boolean> {
+    this.record("isShallow", cwd);
+    return this.ctx(cwd)?.repo.shallow ?? false;
   }
 
   async symbolicRef(cwd: string, ref: string): Promise<string | undefined> {

@@ -1,13 +1,11 @@
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   appendProjectRecord,
   findCredentialKeys,
   type ProjectRecord,
-  readPathsFile,
   readProjectList,
-  writeProjectPaths,
 } from "../../src/config/registry.js";
 import { makeTempDir, removeDir } from "../support/providers/file-support.js";
 
@@ -24,6 +22,7 @@ const record = (over: Partial<ProjectRecord> = {}): ProjectRecord => ({
   project_id: "7f0c",
   name: "argonyx",
   alias: "arg",
+  path: "/work/argonyx",
   issue_source: { kind: "github", owner: "o", repo: "r" },
   code_host: { kind: "github", owner: "o", repo: "r" },
   ...over,
@@ -34,7 +33,7 @@ describe("registry files (spec 08 R6)", () => {
     const dir = await tmp();
     await writeFile(
       join(dir, "projects.yaml"),
-      "future: keep-me\nprojects:\n  - project_id: a1\n    name: one\n    alias: one\n    note: hi\n    issue_source: { kind: file }\n    code_host: { kind: local }\n",
+      "future: keep-me\nprojects:\n  - project_id: a1\n    name: one\n    alias: one\n    path: /work/one\n    note: hi\n    issue_source: { kind: file }\n    code_host: { kind: local }\n",
     );
     await appendProjectRecord(dir, record());
     const text = await readFile(join(dir, "projects.yaml"), "utf8");
@@ -51,29 +50,47 @@ describe("registry files (spec 08 R6)", () => {
     expect(await readdir(dir)).toEqual(["projects.yaml"]);
   });
 
-  it("paths.json preserves unknown keys and creates missing directories", async () => {
+  it("a record carries the repository path, and a record without one is reported (vibe-arg-19 criterion 1)", async () => {
     const dir = await tmp();
-    const file = join(dir, "state", "paths.json");
-    await mkdir(join(dir, "state"));
+    await appendProjectRecord(dir, record({ path: "/work/one" }));
+    expect((await readProjectList(dir)).projects[0]?.path).toBe("/work/one");
     await writeFile(
-      file,
-      JSON.stringify({ extra: 1, projects: { x: { path: "/x", other: true } } }),
+      join(dir, "projects.yaml"),
+      "projects:\n  - project_id: a\n    name: n\n    alias: aa\n    issue_source: { kind: file }\n    code_host: { kind: local }\n",
     );
-    await writeProjectPaths(file, "y", { path: "/y", provider_paths: { issue_source: "/d" } });
-    const raw = JSON.parse(await readFile(file, "utf8"));
-    expect(raw.extra).toBe(1);
-    expect(raw.projects.x).toEqual({ path: "/x", other: true });
-    expect((await readPathsFile(file)).projects.y).toEqual({
-      path: "/y",
-      provider_paths: { issue_source: "/d" },
-    });
-    await writeProjectPaths(join(dir, "new", "deep", "paths.json"), "z", { path: "/z" });
+    const { projects, errors } = await readProjectList(dir);
+    expect(projects).toEqual([]);
+    expect(errors.join()).toMatch(/path/);
+  });
+
+  it("a record without a path says which alias lacks it and how to add it (review comment on vibe-arg-19 D1)", async () => {
+    const dir = await tmp();
+    await writeFile(
+      join(dir, "projects.yaml"),
+      "projects:\n  - project_id: a\n    name: n\n    alias: aa\n    issue_source: { kind: file }\n    code_host: { kind: local }\n",
+    );
+    const { errors } = await readProjectList(dir);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('"aa"');
+    expect(errors[0]).toContain("path: <repository root>");
+    expect(errors[0]).toContain("paths.json");
+  });
+
+  it("a record without a path whose alias is not a string returns errors instead of throwing (review comment)", async () => {
+    const dir = await tmp();
+    await writeFile(
+      join(dir, "projects.yaml"),
+      "projects:\n  - project_id: a\n    name: n\n    alias: { toString: nope }\n    issue_source: { kind: file }\n    code_host: { kind: local }\n",
+    );
+    const { projects, errors } = await readProjectList(dir);
+    expect(projects).toEqual([]);
+    expect(errors.join()).toContain("projects[0]");
+    expect(errors.join()).toMatch(/alias/);
   });
 
   it("a missing file reads as empty", async () => {
     const dir = await tmp();
     expect((await readProjectList(dir)).projects).toEqual([]);
-    expect((await readPathsFile(join(dir, "nope.json"))).projects).toEqual({});
   });
 
   it("no file contains a credential or a credential reference", async () => {
@@ -88,8 +105,8 @@ describe("registry files (spec 08 R6)", () => {
       ),
     ).rejects.toThrow(/credentials are never stored/);
     await expect(
-      writeProjectPaths(join(dir, "p.json"), "a", { path: "/a", api_key: "x" } as never),
-    ).rejects.toThrow();
+      appendProjectRecord(dir, { ...record(), token: "x" } as unknown as ProjectRecord),
+    ).rejects.toThrow(/credentials are never stored/);
     expect(await readdir(dir)).toEqual([]);
     expect(findCredentialKeys({ a: { password: 1 }, b: [{ secret_ref: 2 }] })).toEqual([
       "a.password",
@@ -115,17 +132,6 @@ describe("registry files (spec 08 R6)", () => {
       const { projects, errors } = await readProjectList(dir);
       expect(projects).toEqual([]);
       expect(errors[0], text).toMatch(/^projects\.yaml: /);
-    }
-  });
-
-  it("invalid JSON or a wrong shape in paths.json is an error value, not a throw (review comment)", async () => {
-    const dir = await tmp();
-    const file = join(dir, "paths.json");
-    for (const text of ["{ nope", "[]", '{"projects": 3}']) {
-      await writeFile(file, text);
-      const { projects, errors } = await readPathsFile(file);
-      expect(projects).toEqual({});
-      expect(errors[0], text).toMatch(/^paths\.json: /);
     }
   });
 });

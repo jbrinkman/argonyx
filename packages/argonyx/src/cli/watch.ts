@@ -6,7 +6,7 @@ import { loadLibrary } from "../config/library.js";
 import { configFolderInsideRepo, configInsideRepoMessage } from "../config/placement.js";
 import { readProjectSettings } from "../config/project-settings-reader.js";
 import { resolveProjectProviders } from "../config/providers.js";
-import { readPathsFile, readProjectList } from "../config/registry.js";
+import { readProjectList } from "../config/registry.js";
 import { fileHashLine, settingsRecordText, updateNotice } from "../config/startup.js";
 import { loadUserSettings } from "../config/user-settings.js";
 import { openStore } from "../db/open.js";
@@ -14,7 +14,7 @@ import type { Store } from "../db/store.js";
 import { FsSource } from "../definitions/sources.js";
 import type { Git } from "../git/types.js";
 import { childLogger, rootLogger } from "../logger.js";
-import { dataDir, dbPath, type PathEnv, pathsFile } from "../paths.js";
+import { dataDir, dbPath, type PathEnv } from "../paths.js";
 import { registerBuiltinProviders } from "../providers/builtin.js";
 import type { ExecFn } from "../providers/registry.js";
 import { RunManager } from "../runs/manager.js";
@@ -60,11 +60,9 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
   try {
     const { projects: records, errors } = await readProjectList(configDir);
     if (errors.length > 0) return fail(deps, errors.join("; "));
-    const paths = await readPathsFile(pathsFile(env));
-    if (paths.errors.length > 0) return fail(deps, paths.errors.join("; "));
     const inside = configFolderInsideRepo(
       configDir,
-      records.map((r) => paths.projects[r.project_id]?.path ?? ""),
+      records.map((r) => r.path),
     );
     if (inside !== undefined) return fail(deps, configInsideRepoMessage(configDir, inside));
     // Everything an operator edits is read here, once. A change applies after a restart.
@@ -85,7 +83,7 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
       }
       watched.push({
         record,
-        repoPath: paths.projects[record.project_id]?.path ?? "",
+        repoPath: record.path,
         userSettings: user.settings,
         settings,
         settingsRecord: settingsRecordText({
@@ -97,17 +95,12 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
         providers: (settings) => {
           const cap = settings.concurrency?.per_project;
           updateProjectCap(projectCaps, record.project_id, cap);
-          const resolved = resolveProjectProviders(
-            record,
-            settings,
-            paths.projects[record.project_id],
-            {
-              dataDir: dataDir(env),
-              logger: childLogger({ project_id: record.project_id }),
-              exec: deps.exec ?? nodeExec,
-              git: deps.git,
-            },
-          );
+          const resolved = resolveProjectProviders(record, settings, {
+            dataDir: dataDir(env),
+            logger: childLogger({ project_id: record.project_id }),
+            exec: deps.exec ?? nodeExec,
+            git: deps.git,
+          });
           return resolved.ok ? { ok: true, ...resolved.value } : resolved;
         },
       });

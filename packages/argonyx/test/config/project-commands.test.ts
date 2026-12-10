@@ -1,13 +1,14 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { parseRemote, proposeAlias } from "../../src/cli/project.js";
+import { parseRemote } from "../../src/cli/project.js";
 import { detectStack, templateFor } from "../../src/config/gate-templates.js";
-import { readPathsFile, readProjectList } from "../../src/config/registry.js";
+import { readProjectList } from "../../src/config/registry.js";
 import { openStore } from "../../src/db/open.js";
-import { pathsFile } from "../../src/paths.js";
+import { legacyPathsFile } from "../../src/paths.js";
 import type { ExecFn } from "../../src/providers/registry.js";
 import { removeDir } from "../support/providers/file-support.js";
 import { gitFake, makeRepo, run, type Sandbox, sandbox } from "./cli-helpers.js";
@@ -37,11 +38,11 @@ describe("project add (spec 08 R7)", () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "app");
     gitFake.repoAt(repo).addRemote("origin", "https://github.com/o/app.git");
-    const { out, exitCode } = await run(box, ["project", "add", repo], noGh);
+    const { out, exitCode } = await run(box, ["project", "add", repo, "--alias", "app"], noGh);
     expect(exitCode).toBe(1);
     expect(out).toMatch(/preflight failed: gh is not installed/);
     expect((await readProjectList(box.configRepo)).projects).toEqual([]);
-    expect(existsSync(pathsFile(box.env))).toBe(false);
+    expect(existsSync(legacyPathsFile(box.env))).toBe(false);
     expect(await readExclude(repo)).not.toContain(".argonyx/worktrees/");
     expect(existsSync(join(repo, ".argonyx"))).toBe(false);
     expect(existsSync(join(box.configRepo, "projects"))).toBe(true);
@@ -59,32 +60,48 @@ describe("project add (spec 08 R7)", () => {
       env: { ...box.env, env: { ...box.env.env, ARGONYX_CONFIG_REPO: inside } },
     };
     expect((await run(nested, ["init"])).exitCode).toBe(0);
-    const { out, exitCode } = await run(nested, ["project", "add", repo, "--provider", "file"]);
+    const { out, exitCode } = await run(nested, [
+      "project",
+      "add",
+      repo,
+      "--provider",
+      "file",
+      "--alias",
+      "app",
+    ]);
     expect(exitCode).toBe(1);
     expect(out).toContain(inside);
     expect(out).toContain(repo);
     expect((await readProjectList(inside)).projects).toEqual([]);
-    expect(existsSync(pathsFile(nested.env))).toBe(false);
+    expect(existsSync(legacyPathsFile(nested.env))).toBe(false);
   });
 
   it("writes the record, the path, the DB registration, and the exclude entry, and commits nothing", async () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "my-app");
     const head = await gitFake.resolveCommit(repo, "HEAD");
-    const { exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    const { exitCode } = await run(box, [
+      "project",
+      "add",
+      repo,
+      "--provider",
+      "file",
+      "--alias",
+      "app",
+    ]);
     expect(exitCode).toBe(0);
     const { projects } = await readProjectList(box.configRepo);
     expect(projects).toHaveLength(1);
     const [p] = projects;
     expect(p).toMatchObject({
       name: "my-app",
-      alias: "mya",
+      alias: "app",
+      path: repo,
       issue_source: { kind: "file" },
       code_host: { kind: "local" },
     });
     expect(p?.project_id).toMatch(/^[0-9a-f-]{36}$/);
-    const paths = await readPathsFile(pathsFile(box.env));
-    expect(paths.projects[p?.project_id as string]?.path).toBeTruthy();
+    expect(p?.path).toBeTruthy();
     const store = openStore(box.dbFile);
     expect(store.getProject(p?.project_id as string)).toMatchObject({
       alias: p?.alias,
@@ -96,60 +113,18 @@ describe("project add (spec 08 R7)", () => {
     expect(await gitFake.resolveCommit(repo, "HEAD")).toBe(head);
   });
 
-  it("the alias proposal is valid and unique; an invalid or duplicate --alias is rejected", async () => {
-    const box = await ready();
-    const a = await makeRepo(box.root, "argonyx");
-    const b = await makeRepo(box.root, "argo-two");
-    expect((await run(box, ["project", "add", a, "--provider", "file"])).exitCode).toBe(0);
-    expect((await run(box, ["project", "add", b, "--provider", "file"])).exitCode).toBe(0);
-    const aliases = (await readProjectList(box.configRepo)).projects.map((p) => p.alias);
-    expect(aliases[0]).toBe("arg");
-    expect(aliases[1]).toBe("argo");
-    for (const alias of aliases) expect(alias).toMatch(/^[a-z][a-z0-9]{1,7}$/);
-
-    const c = await makeRepo(box.root, "third");
-    for (const bad of ["Bad", "1abc", "a", "toolongalias"]) {
-      const r = await run(box, ["project", "add", c, "--provider", "file", "--alias", bad]);
-      expect(r.exitCode, bad).toBe(1);
-      expect(r.out).toMatch(/invalid/);
-    }
-    const dup = await run(box, ["project", "add", c, "--provider", "file", "--alias", "arg"]);
-    expect(dup.exitCode).toBe(1);
-    expect(dup.out).toMatch(/already used/);
-    expect((await readProjectList(box.configRepo)).projects).toHaveLength(2);
-  });
-
-  it("an alias already registered in the database fails and registers nothing (review comment)", async () => {
-    const box = await ready();
-    const store = openStore(box.dbFile);
-    store.registerProject({ projectId: "other", alias: "taken", name: "other" });
-    store.close();
-    const repo = await makeRepo(box.root, "clash");
-    const before = await readFile(join(box.configRepo, "projects.yaml"), "utf8");
-    const { out, exitCode } = await run(box, [
-      "project",
-      "add",
-      repo,
-      "--provider",
-      "file",
-      "--alias",
-      "taken",
-    ]);
-    expect(exitCode).toBe(1);
-    expect(out).toMatch(/already registered in the database/);
-    expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(before);
-    expect(existsSync(pathsFile(box.env))).toBe(false);
-    expect(await readExclude(repo)).not.toContain(".argonyx/worktrees/");
-    // A retry with a free alias then succeeds instead of reporting "already registered".
-    expect(
-      (await run(box, ["project", "add", repo, "--provider", "file", "--alias", "free"])).exitCode,
-    ).toBe(0);
-  });
-
   it("writes the suggested settings to the config folder and not to the repository (vibe-arg-18 criterion 9)", async () => {
     const box = await ready();
     const fresh = await makeRepo(box.root, "fresh", { "package.json": "{}", "pnpm-lock.yaml": "" });
-    const { out } = await run(box, ["project", "add", fresh, "--provider", "file"]);
+    const { out } = await run(box, [
+      "project",
+      "add",
+      fresh,
+      "--provider",
+      "file",
+      "--alias",
+      "app",
+    ]);
     const [record] = (await readProjectList(box.configRepo)).projects;
     const file = join(box.configRepo, "projects", record?.alias as string, "settings.yaml");
     const suggested = parse(await readFile(file, "utf8"));
@@ -160,7 +135,7 @@ describe("project add (spec 08 R7)", () => {
     expect(out).not.toMatch(/default branch|commit/i);
     // No known stack: nothing is written.
     const plain = await makeRepo(box.root, "plain");
-    await run(box, ["project", "add", plain, "--provider", "file"]);
+    await run(box, ["project", "add", plain, "--provider", "file", "--alias", "plain"]);
     const [, second] = (await readProjectList(box.configRepo)).projects;
     expect(
       existsSync(join(box.configRepo, "projects", second?.alias as string, "settings.yaml")),
@@ -174,7 +149,15 @@ describe("project add (spec 08 R7)", () => {
       "go.mod": "module x\n",
       ".argonyx/settings.yaml": mine,
     });
-    const { out, exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    const { out, exitCode } = await run(box, [
+      "project",
+      "add",
+      repo,
+      "--provider",
+      "file",
+      "--alias",
+      "app",
+    ]);
     expect(exitCode).toBe(0);
     const [record] = (await readProjectList(box.configRepo)).projects;
     const file = join(box.configRepo, "projects", record?.alias as string, "settings.yaml");
@@ -201,7 +184,15 @@ describe("project add (spec 08 R7)", () => {
       "go.mod": "module x\n",
       ".argonyx/settings.yaml": yaml,
     });
-    const { out, exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    const { out, exitCode } = await run(box, [
+      "project",
+      "add",
+      repo,
+      "--provider",
+      "file",
+      "--alias",
+      "app",
+    ]);
     expect(exitCode).toBe(0);
     expect(out).toContain("make install-deps");
     expect(out).toContain("make lint-it");
@@ -215,7 +206,15 @@ describe("project add (spec 08 R7)", () => {
       "go.mod": "module x\n",
       ".argonyx/settings.yaml": "setup: [unclosed\n",
     });
-    const { out } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    const { out } = await run(box, [
+      "project",
+      "add",
+      repo,
+      "--provider",
+      "file",
+      "--alias",
+      "app",
+    ]);
     expect(out).toMatch(/could not list its commands/);
     expect(out).toContain("settings.yaml");
   });
@@ -225,7 +224,7 @@ describe("project add (spec 08 R7)", () => {
     const wip = await makeRepo(box.root, "wip", { "go.mod": "module x\n" });
     await mkdir(join(wip, ".argonyx"));
     await writeFile(join(wip, ".argonyx", "settings.yaml"), "# uncommitted\n");
-    await run(box, ["project", "add", wip, "--provider", "file"]);
+    await run(box, ["project", "add", wip, "--provider", "file", "--alias", "app"]);
     const [record] = (await readProjectList(box.configRepo)).projects;
     expect(
       await readFile(
@@ -261,19 +260,19 @@ describe("project add (spec 08 R7)", () => {
   it("adding an already registered path writes a missing settings file and otherwise changes nothing", async () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "again", { "go.mod": "module x\n" });
-    await run(box, ["project", "add", repo, "--provider", "file"]);
+    await run(box, ["project", "add", repo, "--provider", "file", "--alias", "app"]);
     const [record] = (await readProjectList(box.configRepo)).projects;
     const file = join(box.configRepo, "projects", record?.alias as string, "settings.yaml");
     await removeDir(file);
     const list = await readFile(join(box.configRepo, "projects.yaml"), "utf8");
-    const second = await run(box, ["project", "add", repo, "--provider", "file"]);
+    const second = await run(box, ["project", "add", repo, "--provider", "file", "--alias", "app"]);
     expect(second.exitCode).toBe(0);
     expect(second.out).toMatch(/already registered/);
     expect(existsSync(file)).toBe(true);
     expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(list);
     // A third add finds the file and leaves it as the operator might have edited it.
     await writeFile(file, "# edited\n");
-    await run(box, ["project", "add", repo, "--provider", "file"]);
+    await run(box, ["project", "add", repo, "--provider", "file", "--alias", "app"]);
     expect(await readFile(file, "utf8")).toBe("# edited\n");
   });
 
@@ -322,9 +321,9 @@ describe("project add (spec 08 R7)", () => {
   it("re-adding the same path changes nothing", async () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "again");
-    await run(box, ["project", "add", repo, "--provider", "file"]);
+    await run(box, ["project", "add", repo, "--provider", "file", "--alias", "app"]);
     const before = await readFile(join(box.configRepo, "projects.yaml"), "utf8");
-    const second = await run(box, ["project", "add", repo, "--provider", "file"]);
+    const second = await run(box, ["project", "add", repo, "--provider", "file", "--alias", "app"]);
     expect(second.exitCode).toBe(0);
     expect(second.out).toMatch(/already registered/);
     expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(before);
@@ -334,9 +333,9 @@ describe("project add (spec 08 R7)", () => {
     const box = await ready();
     const plain = join(box.root, "plain");
     await mkdir(plain);
-    expect((await run(box, ["project", "add", plain, "--provider", "file"])).out).toMatch(
-      /not a git repository/,
-    );
+    expect(
+      (await run(box, ["project", "add", plain, "--provider", "file", "--alias", "app"])).out,
+    ).toMatch(/not a git repository/);
     const bare = await sandbox();
     roots.push(bare.root);
     expect((await run(bare, ["project", "add", plain])).out).toMatch(/argonyx init/);
@@ -345,9 +344,8 @@ describe("project add (spec 08 R7)", () => {
   it("works from a subdirectory by resolving the repository top level", async () => {
     const box = await ready();
     const repo = await makeRepo(box.root, "top", { "src/x.txt": "x" });
-    await run(box, ["project", "add", join(repo, "src"), "--provider", "file"]);
-    const paths = await readPathsFile(pathsFile(box.env));
-    const [entry] = Object.values(paths.projects);
+    await run(box, ["project", "add", join(repo, "src"), "--provider", "file", "--alias", "app"]);
+    const [entry] = (await readProjectList(box.configRepo)).projects;
     expect(entry?.path.replace(/\\/g, "/")).toMatch(/\/top$/);
   });
 
@@ -357,14 +355,6 @@ describe("project add (spec 08 R7)", () => {
     expect(parseRemote("ssh://git@github.com/o/r")).toEqual({ owner: "o", repo: "r" });
     expect(parseRemote("nonsense")).toBeUndefined();
   });
-
-  it("proposeAlias extends and suffixes until unique and valid", () => {
-    expect(proposeAlias("Kairon", new Set())).toBe("kai");
-    expect(proposeAlias("Kairon", new Set(["kai"]))).toBe("kair");
-    expect(proposeAlias("ab", new Set(["ab"]))).toBe("ab2");
-    expect(proposeAlias("123", new Set())).toBe("p12");
-    expect(proposeAlias("-", new Set())).toMatch(/^[a-z][a-z0-9]{1,7}$/);
-  });
 });
 
 describe("project list (spec 08 R7)", () => {
@@ -373,8 +363,12 @@ describe("project list (spec 08 R7)", () => {
     const okRepo = await makeRepo(box.root, "okproj");
     const goneRepo = await makeRepo(box.root, "goneproj");
     const downRepo = await makeRepo(box.root, "downproj");
-    for (const r of [okRepo, goneRepo, downRepo]) {
-      await run(box, ["project", "add", r, "--provider", "file"]);
+    for (const [r, alias] of [
+      [okRepo, "okp"],
+      [goneRepo, "gonep"],
+      [downRepo, "downp"],
+    ] as const) {
+      await run(box, ["project", "add", r, "--provider", "file", "--alias", alias]);
     }
     const { projects } = await readProjectList(box.configRepo);
     const down = projects.find((p) => p.name === "downproj");
@@ -415,23 +409,277 @@ describe("malformed registry files (review comment)", () => {
     await writeFile(join(box.configRepo, "projects.yaml"), "projects: [1\n");
     for (const args of [
       ["project", "list"],
-      ["project", "add", repo, "--provider", "file"],
+      ["project", "add", repo, "--provider", "file", "--alias", "app"],
     ]) {
       const r = await run(box, args);
       expect(r.exitCode, args.join(" ")).toBe(1);
       expect(r.out).toMatch(/^error: projects\.yaml: /);
     }
-    await writeFile(join(box.configRepo, "projects.yaml"), "projects: []\n");
-    await mkdir(dirname(pathsFile(box.env)), { recursive: true });
-    await writeFile(pathsFile(box.env), "{ nope");
-    for (const args of [
-      ["project", "list"],
-      ["project", "add", repo, "--provider", "file"],
-    ]) {
-      const r = await run(box, args);
-      expect(r.exitCode, args.join(" ")).toBe(1);
-      expect(r.out).toMatch(/^error: paths\.json: /);
-    }
     expect((await readProjectList(box.configRepo)).projects).toEqual([]);
+  });
+});
+
+async function addAs(
+  box: Sandbox,
+  repo: string,
+  alias: string,
+  extra: string[] = [],
+  confirm?: (q: string) => Promise<boolean>,
+) {
+  return run(
+    box,
+    ["project", "add", repo, "--provider", "file", "--alias", alias, ...extra],
+    undefined,
+    confirm ? { confirm } : {},
+  );
+}
+
+/** A box whose config folder is a different, empty one but shares the data directory (and so the database). */
+function withConfigAt(box: Sandbox, configRepo: string): Sandbox {
+  return {
+    ...box,
+    configRepo,
+    env: { ...box.env, env: { ...box.env.env, ARGONYX_CONFIG_REPO: configRepo } },
+  };
+}
+
+function countRows(dbFile: string): { projects: number; events: number } {
+  if (!existsSync(dbFile)) return { projects: 0, events: 0 };
+  const db = new DatabaseSync(dbFile);
+  try {
+    const count = (table: string) =>
+      (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+    return { projects: count("projects"), events: count("project_events") };
+  } finally {
+    db.close();
+  }
+}
+
+describe("project alias and identity (vibe-arg-19)", () => {
+  it("criterion 1: the repository path goes into the project's record and nothing is written to paths.json", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "rec");
+    expect((await addAs(box, repo, "rec")).exitCode).toBe(0);
+    const [record] = (await readProjectList(box.configRepo)).projects;
+    expect(resolve(record?.path as string)).toBe(resolve(repo));
+    expect(existsSync(legacyPathsFile(box.env))).toBe(false);
+  });
+
+  it("criterion 2: a path is registered only when projects.yaml has a record for it, and then nothing changes", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "same");
+    // A leftover paths.json that names the repository does not make it registered.
+    await mkdir(dirname(legacyPathsFile(box.env)), { recursive: true });
+    await writeFile(
+      legacyPathsFile(box.env),
+      JSON.stringify({ projects: { stale: { path: repo } } }),
+    );
+    expect((await addAs(box, repo, "same")).exitCode).toBe(0);
+    const before = await readFile(join(box.configRepo, "projects.yaml"), "utf8");
+    const again = await addAs(box, repo, "same");
+    expect(again.exitCode).toBe(0);
+    expect(again.out).toMatch(/already registered/);
+    expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(before);
+  });
+
+  it("criterion 4: project add without --alias fails, writes nothing, and says what an alias is", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "noalias");
+    const { out, exitCode } = await run(box, ["project", "add", repo, "--provider", "file"]);
+    expect(exitCode).toBe(1);
+    expect(out).toMatch(/--alias is required/);
+    expect(out).toContain("projects/<alias>/");
+    expect(out).toMatch(/branches/);
+    expect((await readProjectList(box.configRepo)).projects).toEqual([]);
+    expect(countRows(box.dbFile)).toEqual({ projects: 0, events: 0 });
+    expect(await readExclude(repo)).not.toContain(".argonyx/worktrees/");
+  });
+
+  it("criterion 5: an alias already in projects.yaml is refused, and so is an invalid one, with nothing written", async () => {
+    const box = await ready();
+    const a = await makeRepo(box.root, "first");
+    const c = await makeRepo(box.root, "third");
+    expect((await addAs(box, a, "arg")).exitCode).toBe(0);
+    const before = await readFile(join(box.configRepo, "projects.yaml"), "utf8");
+    const rows = countRows(box.dbFile);
+    for (const bad of ["Bad", "1abc", "a", "toolongalias"]) {
+      const r = await addAs(box, c, bad);
+      expect(r.exitCode, bad).toBe(1);
+      expect(r.out).toMatch(/invalid/);
+    }
+    const dup = await addAs(box, c, "arg");
+    expect(dup.exitCode).toBe(1);
+    expect(dup.out).toMatch(/already used/);
+    expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(before);
+    expect(countRows(box.dbFile)).toEqual(rows);
+  });
+
+  it("criterion 6: registration records the repository's root commit in the registered event", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "rooted");
+    const [root] = await gitFake.rootCommits(repo);
+    expect((await addAs(box, repo, "rooted")).exitCode).toBe(0);
+    const store = openStore(box.dbFile);
+    expect(store.projectByAlias("rooted")?.rootCommit).toBe(root);
+    store.close();
+  });
+
+  it("criterion 7: init into a new folder and add with the same alias reuses the project_id and changes no database row", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "moved", { "go.mod": "module x\n" });
+    expect((await addAs(box, repo, "arg")).exitCode).toBe(0);
+    const [first] = (await readProjectList(box.configRepo)).projects;
+    const rows = countRows(box.dbFile);
+
+    const next = withConfigAt(box, join(box.root, "argonyx-config"));
+    expect((await run(next, ["init"])).exitCode).toBe(0);
+    expect((await readProjectList(next.configRepo)).projects).toEqual([]);
+    const second = await addAs(next, repo, "arg");
+    expect(second.exitCode).toBe(0);
+    const [moved] = (await readProjectList(next.configRepo)).projects;
+    expect(moved?.project_id).toBe(first?.project_id);
+    expect(moved?.alias).toBe("arg");
+    expect(resolve(moved?.path as string)).toBe(resolve(repo));
+    expect(existsSync(join(next.configRepo, "projects", "arg", "settings.yaml"))).toBe(true);
+    expect(countRows(box.dbFile)).toEqual(rows);
+  });
+
+  it("criterion 8: an alias whose recorded root commit differs from the repository is refused, and nothing is written", async () => {
+    const box = await ready();
+    const one = await makeRepo(box.root, "one");
+    const other = await makeRepo(box.root, "other", { "other.txt": "a different history" });
+    expect((await addAs(box, one, "arg")).exitCode).toBe(0);
+    const next = withConfigAt(box, join(box.root, "second-config"));
+    expect((await run(next, ["init"])).exitCode).toBe(0);
+    const rows = countRows(box.dbFile);
+    const r = await addAs(next, other, "arg");
+    expect(r.exitCode).toBe(1);
+    expect(r.out).toMatch(/different project/);
+    expect((await readProjectList(next.configRepo)).projects).toEqual([]);
+    expect(existsSync(join(next.configRepo, "projects", "arg"))).toBe(false);
+    expect(countRows(box.dbFile)).toEqual(rows);
+  });
+
+  describe("shallow history (review comment on vibe-arg-19 D3-D5)", () => {
+    it("a shallow checkout records no root commit and says identity is unconfirmed", async () => {
+      const box = await ready();
+      const repo = await makeRepo(box.root, "shallow");
+      gitFake.repoAt(repo).shallow = true;
+      const r = await addAs(box, repo, "shal");
+      expect(r.exitCode).toBe(0);
+      expect(r.out).toMatch(/shallow/);
+      const store = openStore(box.dbFile);
+      expect(store.projectByAlias("shal")?.project.alias).toBe("shal");
+      expect(store.projectByAlias("shal")?.rootCommit).toBeUndefined();
+      store.close();
+    });
+
+    it("a shallow checkout of a project with a recorded root commit goes to the prompt, never to the different-project refusal", async () => {
+      const box = await ready();
+      const full = await makeRepo(box.root, "full");
+      expect((await addAs(box, full, "arg")).exitCode).toBe(0);
+      const next = withConfigAt(box, join(box.root, "shallow-config"));
+      expect((await run(next, ["init"])).exitCode).toBe(0);
+      // Same alias, a checkout whose oldest fetched commit is not the recorded root.
+      const clone = await makeRepo(box.root, "clone", { "other.txt": "different oldest commit" });
+      gitFake.repoAt(clone).shallow = true;
+      const refused = await addAs(next, clone, "arg");
+      expect(refused.exitCode).toBe(1);
+      expect(refused.out).not.toMatch(/different project/);
+      expect(refused.out).toContain("--reuse");
+      const rows = countRows(box.dbFile);
+      const reused = await addAs(next, clone, "arg", ["--reuse"]);
+      expect(reused.exitCode).toBe(0);
+      expect((await readProjectList(next.configRepo)).projects[0]?.project_id).toBe(
+        (await readProjectList(box.configRepo)).projects[0]?.project_id,
+      );
+      expect(countRows(box.dbFile)).toEqual(rows);
+    });
+  });
+
+  describe("criterion 9: an alias in the database with no recorded root commit", () => {
+    async function legacy() {
+      const box = await ready();
+      const store = openStore(box.dbFile);
+      store.registerProject({ projectId: "old-id", alias: "taken", name: "Old Name" });
+      store.close();
+      const repo = await makeRepo(box.root, "legacy");
+      return { box, repo };
+    }
+
+    it("without confirmation or --reuse it writes nothing and says how to proceed", async () => {
+      const { box, repo } = await legacy();
+      const before = await readFile(join(box.configRepo, "projects.yaml"), "utf8");
+      const rows = countRows(box.dbFile);
+      const r = await addAs(box, repo, "taken");
+      expect(r.exitCode).toBe(1);
+      expect(r.out).toContain("--reuse");
+      expect(r.out).toContain("old-id");
+      expect(await readFile(join(box.configRepo, "projects.yaml"), "utf8")).toBe(before);
+      expect(await readExclude(repo)).not.toContain(".argonyx/worktrees/");
+      expect(countRows(box.dbFile)).toEqual(rows);
+    });
+
+    it("a declined prompt writes nothing; the prompt shows alias, project_id, name and created date", async () => {
+      const { box, repo } = await legacy();
+      const asked: string[] = [];
+      const r = await addAs(box, repo, "taken", [], async (q) => {
+        asked.push(q);
+        return false;
+      });
+      expect(r.exitCode).toBe(1);
+      expect(asked).toHaveLength(1);
+      for (const part of ["taken", "old-id", "Old Name", String(new Date().getFullYear())]) {
+        expect(asked[0]).toContain(part);
+      }
+      expect((await readProjectList(box.configRepo)).projects).toEqual([]);
+    });
+
+    it("an accepted prompt reuses the project_id and changes no database row", async () => {
+      const { box, repo } = await legacy();
+      const rows = countRows(box.dbFile);
+      const r = await addAs(box, repo, "taken", [], async () => true);
+      expect(r.exitCode).toBe(0);
+      const [record] = (await readProjectList(box.configRepo)).projects;
+      expect(record?.project_id).toBe("old-id");
+      expect(countRows(box.dbFile)).toEqual(rows);
+    });
+
+    it("--reuse confirms without a prompt", async () => {
+      const { box, repo } = await legacy();
+      const r = await addAs(box, repo, "taken", ["--reuse"], async () => {
+        throw new Error("must not prompt");
+      });
+      expect(r.exitCode).toBe(0);
+      expect((await readProjectList(box.configRepo)).projects[0]?.project_id).toBe("old-id");
+    });
+  });
+});
+
+describe("init and a leftover paths.json (vibe-arg-19 criterion 10)", () => {
+  it("removes it, reports it, and changes no database row", async () => {
+    const box = await sandbox();
+    roots.push(box.root);
+    await mkdir(dirname(legacyPathsFile(box.env)), { recursive: true });
+    await writeFile(legacyPathsFile(box.env), "{}");
+    const { out, exitCode } = await run(box, ["init"]);
+    expect(exitCode).toBe(0);
+    expect(existsSync(legacyPathsFile(box.env))).toBe(false);
+    expect(out).toContain(legacyPathsFile(box.env));
+    expect(existsSync(box.dbFile)).toBe(false);
+  });
+
+  it("clears nothing when the folder already lists projects", async () => {
+    const box = await ready();
+    const repo = await makeRepo(box.root, "listed");
+    expect((await addAs(box, repo, "lst")).exitCode).toBe(0);
+    await mkdir(dirname(legacyPathsFile(box.env)), { recursive: true });
+    await writeFile(legacyPathsFile(box.env), "{}");
+    const rows = countRows(box.dbFile);
+    const r = await run(box, ["init"]);
+    expect(r.exitCode).toBe(1);
+    expect(existsSync(legacyPathsFile(box.env))).toBe(true);
+    expect((await readProjectList(box.configRepo)).projects).toHaveLength(1);
+    expect(countRows(box.dbFile)).toEqual(rows);
   });
 });

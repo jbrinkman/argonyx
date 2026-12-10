@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultDbPath } from "../../src/db/open.js";
-import { configRepoPath, dataDir, dbPath, pathsFile, stateDir } from "../../src/paths.js";
+import { configRepoPath, dataDir, dbPath, legacyPathsFile, stateDir } from "../../src/paths.js";
 
 const linux = { platform: "linux" as const, home: "/h" };
 const mac = { platform: "darwin" as const, home: "/Users/u" };
@@ -30,9 +30,9 @@ describe("platform directories (spec 08 R1, paths)", () => {
     expect(configRepoPath({ ...win, env: {} })).toBe("C:\\Users\\u\\AppData\\Roaming\\argonyx");
   });
 
-  it("derives the DB and paths.json locations from the data and state directories", () => {
+  it("derives the DB and the legacy paths file locations from the data and state directories", () => {
     expect(dbPath({ ...linux, env: {} })).toBe("/h/.local/share/argonyx/argonyx.db");
-    expect(pathsFile({ ...linux, env: {} })).toBe("/h/.local/state/argonyx/paths.json");
+    expect(legacyPathsFile({ ...linux, env: {} })).toBe("/h/.local/state/argonyx/paths.json");
   });
 
   it("ARGONYX_CONFIG_REPO overrides the config repo path", () => {
