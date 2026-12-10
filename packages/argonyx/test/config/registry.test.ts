@@ -76,6 +76,18 @@ describe("registry files (spec 08 R6)", () => {
     expect(errors[0]).toContain("paths.json");
   });
 
+  it("a record without a path whose alias is not a string returns errors instead of throwing (review comment)", async () => {
+    const dir = await tmp();
+    await writeFile(
+      join(dir, "projects.yaml"),
+      "projects:\n  - project_id: a\n    name: n\n    alias: { toString: nope }\n    issue_source: { kind: file }\n    code_host: { kind: local }\n",
+    );
+    const { projects, errors } = await readProjectList(dir);
+    expect(projects).toEqual([]);
+    expect(errors.join()).toContain("projects[0]");
+    expect(errors.join()).toMatch(/alias/);
+  });
+
   it("a missing file reads as empty", async () => {
     const dir = await tmp();
     expect((await readProjectList(dir)).projects).toEqual([]);

@@ -113,7 +113,7 @@ export async function readProjectList(configRepo: string): Promise<ProjectList> 
     const problems = [
       ...(lacksPath
         ? [
-            `${PROJECTS_FILE}: projects[${i}] (alias "${String(entry.alias)}") has no path. Add "path: <repository root>" to the record; an older version kept it in paths.json in the state directory.`,
+            `${PROJECTS_FILE}: projects[${i}]${typeof entry.alias === "string" ? ` (alias "${entry.alias}")` : ""} has no path. Add "path: <repository root>" to the record; an older version kept it in paths.json in the state directory.`,
           ]
         : []),
       ...schemaErrors(RecordSchema, entry, `${PROJECTS_FILE}: projects[${i}]`).filter(
