@@ -191,7 +191,7 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
   if (!identity.ok) return fail(deps, identity.error);
   if (shallow) {
     deps.write(
-      "note: this repository has shallow history, so no root commit is recorded and the project's identity is unconfirmed. Run git fetch --unshallow and add the project again to record it.",
+      "note: this repository has shallow history, so no root commit is recorded and the project's identity is unconfirmed. Moving the config later will ask you to confirm the alias or pass --reuse.",
     );
   }
   const name = options.name ?? identity.name ?? basename(root);
