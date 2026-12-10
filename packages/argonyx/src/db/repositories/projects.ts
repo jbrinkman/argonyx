@@ -97,9 +97,16 @@ export function projectsRepo(ctx: Ctx) {
         "SELECT detail FROM project_events WHERE project_id = :projectId AND kind = 'registered' ORDER BY rowid ASC LIMIT 1",
         { projectId: project.project_id },
       );
-      const recorded = registered?.detail
-        ? (JSON.parse(registered.detail) as { root_commit?: unknown }).root_commit
-        : undefined;
+      // The redactor runs over the JSON text, so a detail can be unreadable (a name such as
+      // `password: a"b`). Treat that as no recorded root commit: the operator confirms instead.
+      let recorded: unknown;
+      try {
+        recorded = registered?.detail
+          ? (JSON.parse(registered.detail) as { root_commit?: unknown }).root_commit
+          : undefined;
+      } catch {
+        recorded = undefined;
+      }
       return { project, rootCommit: typeof recorded === "string" ? recorded : undefined };
     },
 

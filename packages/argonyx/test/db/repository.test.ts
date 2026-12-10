@@ -6,6 +6,20 @@ import { seeded, tempStore } from "./helpers.js";
 const T = "2026-01-01T00:00:00.000Z";
 
 describe("projects", () => {
+  it("projectByAlias does not throw when the redactor left the registered detail unreadable (review comment on vibe-arg-19 D4)", () => {
+    const { store } = tempStore();
+    // The shared redactor turns this name into invalid JSON inside the registered event's detail.
+    store.registerProject({
+      projectId: "p",
+      alias: "ab",
+      name: 'password: a"b',
+      rootCommit: "abc123",
+    });
+    const found = store.projectByAlias("ab");
+    expect(found?.project.project_id).toBe("p");
+    expect(found?.rootCommit).toBeUndefined();
+  });
+
   it("registers, rejects duplicates, and derives status and name", () => {
     const { store } = tempStore();
     expect(store.registerProject({ projectId: "p", alias: "ab", name: "One" })).toEqual({
