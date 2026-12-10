@@ -1,5 +1,5 @@
 import type { Gate } from "../config/project-settings.js";
-import { DEFAULT_GATE_TIMEOUT_SECONDS } from "../config/project-settings.js";
+import { DEFAULT_GATE_TIMEOUT_SECONDS, PROJECT_SETTINGS_FILE } from "../config/project-settings.js";
 import type { Guard, GuardInput, GuardVerdict } from "../engine/guards.js";
 import { emitLimitNotice } from "../engine/notices.js";
 import type { RunContext } from "../engine/types.js";
@@ -12,8 +12,6 @@ export type GateListName = "after_each_task" | "final";
 export function isGateListName(name: string): name is GateListName {
   return name === "after_each_task" || name === "final";
 }
-
-const PROJECT_FILE = ".argonyx/settings.yaml";
 
 interface GateSource {
   gates: Gate[];
@@ -80,7 +78,7 @@ async function execute(
           : source.locator(index, gate),
       effect: `the gate was killed after ${r.timeoutSeconds} seconds and counted as failed.`,
       adjust: source.adjust ?? [
-        `set timeout_seconds on gate "${r.name}" in ${PROJECT_FILE} on the default branch`,
+        `set timeout_seconds on gate "${r.name}" in ${PROJECT_SETTINGS_FILE}`,
       ],
     });
   });
@@ -103,7 +101,7 @@ function verdictOf(results: readonly GateRunResult[]): GuardVerdict {
 function listSource(input: GuardInput, list: GateListName): GateSource {
   return {
     gates: input.deps.projectSettings.gates[list],
-    locator: (i) => `${PROJECT_FILE}: gates.${list}[${i}].timeout_seconds`,
+    locator: (i) => `${PROJECT_SETTINGS_FILE}: gates.${list}[${i}].timeout_seconds`,
   };
 }
 
@@ -112,12 +110,12 @@ function emptyList(input: GuardInput, list: GateListName): GuardVerdict {
   if (list === "final") {
     return {
       outcome: "fail",
-      reason: `no_gates_configured: gates.final is empty in ${PROJECT_FILE} on the default branch`,
+      reason: `no_gates_configured: gates.final is empty in ${PROJECT_SETTINGS_FILE}`,
     };
   }
   input.deps.logger.warn(
     { run_id: input.ctx.runId, list },
-    `gates.${list} is empty in ${PROJECT_FILE}; no gates ran`,
+    `gates.${list} is empty in ${PROJECT_SETTINGS_FILE}; no gates ran`,
   );
   return { outcome: "pass", reason: `warning: gates.${list} is empty; no gates ran` };
 }
@@ -205,7 +203,7 @@ export function commandGuard(
         gates: [gate],
         locator: () => input.ctx.workflow.provenance.locator,
         adjust: [
-          `a workflow command has no timeout setting; declare it as a gate with timeout_seconds in ${PROJECT_FILE}`,
+          `a workflow command has no timeout setting; declare it as a gate with timeout_seconds in ${PROJECT_SETTINGS_FILE}`,
         ],
       };
       return verdictOf(await execute(input, source, git, exec));

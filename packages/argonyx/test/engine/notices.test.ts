@@ -5,6 +5,7 @@ import {
   type LimitKey,
   type LimitNotice,
 } from "../../src/engine/notices.js";
+import { SETTINGS_LABEL } from "../support/settings-label.js";
 
 const keys = Object.keys(LIMIT_KEYS) as LimitKey[];
 
@@ -64,6 +65,13 @@ test("[limit-notices] the documented step timeout example is reproduced in the f
       "To change it: set timeout_seconds on the step or in the agent file, or raise limits.defaults.step_timeout_seconds in settings.yaml. The most it can be set to is limits.ceilings.step_timeout_seconds (7200).",
     ].join("\n"),
   );
+});
+
+test("[limit-notices] advice that names the project settings file names the one in the config folder", () => {
+  const advice = keys.flatMap((k) => LIMIT_KEYS[k].adjust).join("\n");
+  expect(advice).not.toContain(".argonyx/settings.yaml");
+  expect(LIMIT_KEYS.gate_timeout_seconds.adjust.join("\n")).toContain(SETTINGS_LABEL);
+  expect(LIMIT_KEYS.concurrency_per_project.adjust.join("\n")).toContain(SETTINGS_LABEL);
 });
 
 test("[limit-notices] a notice contains no secret", () => {

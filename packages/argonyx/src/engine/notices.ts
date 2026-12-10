@@ -1,4 +1,5 @@
 import type { LimitKey, LimitSource } from "../config/limits.js";
+import { PROJECT_SETTINGS_FILE } from "../config/project-settings.js";
 import { redact } from "../db/redact.js";
 import type { EngineDeps, RunContext } from "./types.js";
 
@@ -109,7 +110,7 @@ export const LIMIT_KEYS: Record<LimitKey, LimitDescription> = {
     title: "gate timeout",
     unit: "seconds",
     what: "the time one validation gate or setup command may run",
-    adjust: ["set timeout_seconds on the gate in .argonyx/settings.yaml"],
+    adjust: [`set timeout_seconds on the gate in ${PROJECT_SETTINGS_FILE}`],
     ceilingSetting: "limits.ceilings.step_timeout_seconds",
   },
   concurrency_global: {
@@ -124,7 +125,7 @@ export const LIMIT_KEYS: Record<LimitKey, LimitDescription> = {
     what: "how many runs may be active in one project",
     adjust: [
       "raise concurrency.per_project in settings.yaml",
-      "raise concurrency.per_project in .argonyx/settings.yaml (it can only lower the user value)",
+      `raise concurrency.per_project in ${PROJECT_SETTINGS_FILE} (it can only lower the user value)`,
     ],
     ceilingSetting: "concurrency.global",
   },

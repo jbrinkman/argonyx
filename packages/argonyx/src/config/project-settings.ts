@@ -1,5 +1,15 @@
+import { join } from "node:path";
 import { checkShape, deepMerge, type Shape, type ShapeReport } from "./shape.js";
 import { LIMIT_NAMES, LIMITS_SHAPE, type LimitName, type UserSettings } from "./user-settings.js";
+
+/**
+ * How messages name a project's settings file: it lives in the config folder (not in the
+ * repository), and the alias is the project's own. Display text only, built with `join` so it uses
+ * the platform's separator like every other path an operator sees; the real path comes from
+ * `projectSettingsPath`. Inline code, because many messages become GitHub comments, where a bare
+ * `<alias>` is read as an HTML tag and disappears.
+ */
+export const PROJECT_SETTINGS_FILE = `\`${join("projects", "<alias>", "settings.yaml")}\` in the config folder`;
 
 export interface Gate {
   name: string;

@@ -1,5 +1,9 @@
 import type { AgentDoc, WorkflowDoc } from "../definitions/schemas.js";
-import { DEFAULT_GATE_TIMEOUT_SECONDS, type ProjectSettings } from "./project-settings.js";
+import {
+  DEFAULT_GATE_TIMEOUT_SECONDS,
+  PROJECT_SETTINGS_FILE,
+  type ProjectSettings,
+} from "./project-settings.js";
 import type { LimitName, UserSettings } from "./user-settings.js";
 
 /** Mirrors spec 09's `LimitKey`. */
@@ -49,7 +53,6 @@ export interface ResolveLimitsInput {
   step?: { timeoutSeconds?: number; locator: string };
 }
 
-const PROJECT_FILE = ".argonyx/settings.yaml";
 const USER_FILE = "settings.yaml";
 
 interface Candidate {
@@ -113,7 +116,7 @@ export function resolveLimits(input: ResolveLimitsInput): ResolvedLimits {
       candidates.push({
         value: p,
         source: "project_settings",
-        locator: `${PROJECT_FILE}: limits.${name}`,
+        locator: `${PROJECT_SETTINGS_FILE}: limits.${name}`,
       });
     }
     return candidates;
@@ -158,7 +161,7 @@ export function resolveLimits(input: ResolveLimitsInput): ResolvedLimits {
     timeoutCandidates.push({
       value: pt,
       source: "project_settings",
-      locator: `${PROJECT_FILE}: limits.step_timeout_seconds`,
+      locator: `${PROJECT_SETTINGS_FILE}: limits.step_timeout_seconds`,
     });
   }
   out.step_timeout_seconds = lowest(timeoutCandidates, user.limits.ceilings.step_timeout_seconds);
@@ -200,7 +203,7 @@ export function resolveLimits(input: ResolveLimitsInput): ResolvedLimits {
         gateCandidates.push({
           value: entry.timeout_seconds,
           source: "gate",
-          locator: `${PROJECT_FILE}: ${at}.timeout_seconds`,
+          locator: `${PROJECT_SETTINGS_FILE}: ${at}.timeout_seconds`,
         });
       }
     }
@@ -235,7 +238,7 @@ export function resolveLimits(input: ResolveLimitsInput): ResolvedLimits {
     perProject.push({
       value: project.concurrency.per_project,
       source: "project_settings",
-      locator: `${PROJECT_FILE}: concurrency.per_project`,
+      locator: `${PROJECT_SETTINGS_FILE}: concurrency.per_project`,
     });
   }
   out.concurrency_per_project = lowest(perProject, user.concurrency.global);

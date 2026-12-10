@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { RunScheduler } from "../../src/runs/scheduler.js";
+import { SETTINGS_LABEL } from "../support/settings-label.js";
 
 test("[scheduler] capacity honors the global cap", () => {
   const s = new RunScheduler({ globalCap: 2, perProjectCap: () => 5 });
@@ -56,7 +57,8 @@ test("[scheduler] a refusal names where the cap that stopped the run came from",
   s.tryAcquire("b");
   const fromProject = s.tryAcquire("a");
   expect(fromProject).toMatchObject({ ok: false, cap: "project", source: "project_settings" });
-  if (!fromProject.ok) expect(fromProject.setting).toContain(".argonyx/settings.yaml");
+  if (!fromProject.ok) expect(fromProject.setting).toContain(SETTINGS_LABEL);
+  if (!fromProject.ok) expect(fromProject.setting).not.toContain(".argonyx/settings.yaml");
   // A plain number is the user's setting.
   expect(s.tryAcquire("b")).toMatchObject({ ok: false, cap: "project", source: "user_settings" });
   const g = new RunScheduler({ globalCap: 1, perProjectCap: () => 5 });

@@ -52,7 +52,7 @@ export interface RunGatesOptions {
 /**
  * Runs the listed gates (or setup commands) in order. Each runs under three rules: it may not
  * change the worktree, it runs with a timeout, and its command text comes from the caller (the
- * default branch's settings), never from issue text or agent output.
+ * project's settings in the config folder), never from issue text or agent output.
  */
 export async function runGates(opts: RunGatesOptions): Promise<GateRunResult[]> {
   const results: GateRunResult[] = [];
