@@ -63,6 +63,19 @@ describe("registry files (spec 08 R6)", () => {
     expect(errors.join()).toMatch(/path/);
   });
 
+  it("a record without a path says which alias lacks it and how to add it (review comment on vibe-arg-19 D1)", async () => {
+    const dir = await tmp();
+    await writeFile(
+      join(dir, "projects.yaml"),
+      "projects:\n  - project_id: a\n    name: n\n    alias: aa\n    issue_source: { kind: file }\n    code_host: { kind: local }\n",
+    );
+    const { errors } = await readProjectList(dir);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('"aa"');
+    expect(errors[0]).toContain("path: <repository root>");
+    expect(errors[0]).toContain("paths.json");
+  });
+
   it("a missing file reads as empty", async () => {
     const dir = await tmp();
     expect((await readProjectList(dir)).projects).toEqual([]);

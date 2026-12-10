@@ -108,8 +108,17 @@ export async function readProjectList(configRepo: string): Promise<ProjectList> 
   const projects: ProjectRecord[] = [];
   const errors: string[] = [];
   raw.forEach((entry, i) => {
+    // A record written before the path moved into it: say how to repair it, not just that it is invalid.
+    const lacksPath = isRecord(entry) && entry.path === undefined;
     const problems = [
-      ...schemaErrors(RecordSchema, entry, `${PROJECTS_FILE}: projects[${i}]`),
+      ...(lacksPath
+        ? [
+            `${PROJECTS_FILE}: projects[${i}] (alias "${String(entry.alias)}") has no path. Add "path: <repository root>" to the record; an older version kept it in paths.json in the state directory.`,
+          ]
+        : []),
+      ...schemaErrors(RecordSchema, entry, `${PROJECTS_FILE}: projects[${i}]`).filter(
+        (e) => !(lacksPath && /required propert(y|ies) path$/.test(e)),
+      ),
       ...findCredentialKeys(entry).map(
         (k) => `${PROJECTS_FILE}: projects[${i}].${k}: credentials are never stored`,
       ),
