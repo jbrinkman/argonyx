@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   formatLimitNotice,
@@ -6,6 +5,7 @@ import {
   type LimitKey,
   type LimitNotice,
 } from "../../src/engine/notices.js";
+import { SETTINGS_LABEL } from "../support/settings-label.js";
 
 const keys = Object.keys(LIMIT_KEYS) as LimitKey[];
 
@@ -70,12 +70,8 @@ test("[limit-notices] the documented step timeout example is reproduced in the f
 test("[limit-notices] advice that names the project settings file names the one in the config folder", () => {
   const advice = keys.flatMap((k) => LIMIT_KEYS[k].adjust).join("\n");
   expect(advice).not.toContain(".argonyx/settings.yaml");
-  expect(LIMIT_KEYS.gate_timeout_seconds.adjust.join("\n")).toContain(
-    join("projects", "<alias>", "settings.yaml"),
-  );
-  expect(LIMIT_KEYS.concurrency_per_project.adjust.join("\n")).toContain(
-    join("projects", "<alias>", "settings.yaml"),
-  );
+  expect(LIMIT_KEYS.gate_timeout_seconds.adjust.join("\n")).toContain(SETTINGS_LABEL);
+  expect(LIMIT_KEYS.concurrency_per_project.adjust.join("\n")).toContain(SETTINGS_LABEL);
 });
 
 test("[limit-notices] a notice contains no secret", () => {

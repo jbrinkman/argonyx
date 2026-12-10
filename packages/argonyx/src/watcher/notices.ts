@@ -17,7 +17,7 @@ const NOTICE_TITLE: Record<NoticeReason, string> = {
 
 const NEXT_STEP: Record<NoticeReason, string> = {
   bad_dependency: "Fix the issue body, then re-apply the trigger to try again.",
-  missing_workflow: `Fix the routing in \`${PROJECT_SETTINGS_FILE}\` or add the workflow, then re-apply the trigger.`,
+  missing_workflow: `Fix the routing in ${PROJECT_SETTINGS_FILE} or add the workflow, then re-apply the trigger.`,
   crash_loop: "Remove needs-human when the cause is fixed to start a new run.",
 };
 
