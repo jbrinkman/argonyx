@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { Gate } from "../../src/config/project-settings.js";
 import {
@@ -24,7 +25,7 @@ test("[gate-guards] a final list that is missing or empty fails with no_gates_co
   expect(v.reason).toContain("no_gates_configured");
   // The gates are read from the config folder, so the message must not send the operator to a
   // repository file or a branch.
-  expect(v.reason).toContain("projects/<alias>/settings.yaml");
+  expect(v.reason).toContain(join("projects", "<alias>", "settings.yaml"));
   expect(v.reason).not.toMatch(/default branch|\.argonyx\/settings\.yaml/);
 });
 
@@ -64,7 +65,9 @@ test("[gate-guards] a timed-out gate emits a gate_timeout_seconds limit notice n
   const notice = rig.h.warnings.find((w) => w.includes("gate_timeout_seconds")) ?? "";
   expect(notice).toContain("slow");
   expect(notice).toContain("1 seconds");
-  expect(notice).toContain("projects/<alias>/settings.yaml: gates.final[0].timeout_seconds");
+  expect(notice).toContain(
+    `${join("projects", "<alias>", "settings.yaml")}: gates.final[0].timeout_seconds`,
+  );
   expect(notice).not.toContain("default branch");
   expect(notice).toContain("To change it:");
 }, 20_000);

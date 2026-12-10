@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   formatLimitNotice,
@@ -70,10 +71,10 @@ test("[limit-notices] advice that names the project settings file names the one 
   const advice = keys.flatMap((k) => LIMIT_KEYS[k].adjust).join("\n");
   expect(advice).not.toContain(".argonyx/settings.yaml");
   expect(LIMIT_KEYS.gate_timeout_seconds.adjust.join("\n")).toContain(
-    "projects/<alias>/settings.yaml",
+    join("projects", "<alias>", "settings.yaml"),
   );
   expect(LIMIT_KEYS.concurrency_per_project.adjust.join("\n")).toContain(
-    "projects/<alias>/settings.yaml",
+    join("projects", "<alias>", "settings.yaml"),
   );
 });
 

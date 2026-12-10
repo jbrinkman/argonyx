@@ -1,11 +1,13 @@
+import { join } from "node:path";
 import { checkShape, deepMerge, type Shape, type ShapeReport } from "./shape.js";
 import { LIMIT_NAMES, LIMITS_SHAPE, type LimitName, type UserSettings } from "./user-settings.js";
 
 /**
  * How messages name a project's settings file: it lives in the config folder, and the alias is the
- * project's own. Display text only; the path itself comes from `projectSettingsPath`.
+ * project's own. Display text only, built with `join` so it uses the platform's separator like
+ * every other path an operator sees; the real path comes from `projectSettingsPath`.
  */
-export const PROJECT_SETTINGS_FILE = "projects/<alias>/settings.yaml";
+export const PROJECT_SETTINGS_FILE = join("projects", "<alias>", "settings.yaml");
 
 export interface Gate {
   name: string;

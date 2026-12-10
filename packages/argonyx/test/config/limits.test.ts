@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type LimitKey, resolveLimits } from "../../src/config/limits.js";
 import { parseProjectSettings } from "../../src/config/project-settings.js";
@@ -58,7 +59,7 @@ describe("resolveLimits (spec 08 D12)", () => {
     expect(limits.max_attempts).toMatchObject({
       value: 2,
       source: "project_settings",
-      locator: "projects/<alias>/settings.yaml: limits.max_attempts",
+      locator: `${join("projects", "<alias>", "settings.yaml")}: limits.max_attempts`,
     });
     expect(limits.max_rounds).toMatchObject({
       value: 1,
@@ -133,7 +134,7 @@ describe("resolveLimits (spec 08 D12)", () => {
     expect(limits.gate_timeout_seconds).toMatchObject({
       value: 120,
       source: "gate",
-      locator: "projects/<alias>/settings.yaml: gates.final[0].timeout_seconds",
+      locator: `${join("projects", "<alias>", "settings.yaml")}: gates.final[0].timeout_seconds`,
     });
     expect(limits.concurrency_per_project).toMatchObject({ value: 2, source: "project_settings" });
   });

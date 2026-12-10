@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { chooseRoute } from "../../src/watcher/routing.js";
 import { makeWatchRig } from "./rig.js";
@@ -45,7 +46,7 @@ test("a route naming a missing workflow fails the issue with a notice and does n
   const comments = await rig.comments(key);
   expect(comments).toHaveLength(1);
   expect(comments[0]).toContain("nowhere");
-  expect(comments[0]).toContain("projects/<alias>/settings.yaml");
+  expect(comments[0]).toContain(join("projects", "<alias>", "settings.yaml"));
   expect(comments[0]).not.toContain(".argonyx/settings.yaml");
   expect(rig.store.lastRunForIssue("p1", key)).toBeUndefined();
   expect(rig.store.providerEvents("p1", { issueRef: key, kind: "admission_failed" })).toHaveLength(
