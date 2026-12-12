@@ -2,8 +2,8 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { executeRun } from "../../src/engine/interpreter.js";
-import { exported, harness, stepRows } from "../support/engine/harness.js";
+import { executeRun, resumeRun } from "../../src/engine/interpreter.js";
+import { exported, harness, runEvents, stepRows } from "../support/engine/harness.js";
 
 const ONE = `name: t
 steps:
@@ -326,4 +326,109 @@ test("[agent-step] the skills directory is removed when writing a skill throws",
     vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+const PAUSE_ON_EXHAUST = `name: t
+punch_outs:
+  fix-it: { message: "Fix the cause, then approve to retry" }
+steps:
+  - id: build
+    agent: builder
+    on_exhausted: fix-it
+`;
+
+test("[agent-step-exhausted-pauses] exhausted attempts with on_exhausted leave the run paused at the punch-out, not failed", async () => {
+  const h = harness({
+    workflow: PAUSE_ON_EXHAUST,
+    script: { builder: [{ invalid: ["still bad"] }] },
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out).toMatchObject({
+    state: "paused",
+    punchOut: "fix-it",
+    message: "Fix the cause, then approve to retry",
+  });
+  expect(h.store.getRunState(h.runId)).toBe("paused");
+  expect(h.scripted.calls).toHaveLength(3);
+  const [paused] = runEvents(h.store, h.runId, "paused");
+  expect(paused?.punch_out).toBe("fix-it");
+  expect(JSON.parse(paused?.detail ?? "{}").resume).toEqual({
+    kind: "retry",
+    path: "0",
+    budgetKey: "0",
+  });
+  expect(runEvents(h.store, h.runId, "failed")).toHaveLength(0);
+});
+
+test("[budget-grant] approving the exhausted-step punch-out gives the step a full fresh max_attempts before it exhausts again", async () => {
+  const h = harness({
+    workflow: PAUSE_ON_EXHAUST,
+    // Every attempt is invalid until the operator fixes the cause; the last entry repeats.
+    script: { builder: [{ invalid: ["still bad"] }] },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({ state: "paused", punchOut: "fix-it" });
+  expect(h.scripted.calls).toHaveLength(3);
+
+  // A grant gives three more attempts (max_attempts is 3 in the harness), then a second pause.
+  const again = await resumeRun(h.deps, h.ctx, { kind: "approved", actor: "frank" });
+  expect(again).toMatchObject({ state: "paused", punchOut: "fix-it" });
+  expect(h.scripted.calls).toHaveLength(6);
+  expect(runEvents(h.store, h.runId, "budget_granted")).toHaveLength(1);
+});
+
+test("[budget-grant] after approval a step that now succeeds completes the run", async () => {
+  const h = harness({
+    workflow: PAUSE_ON_EXHAUST,
+    script: {
+      builder: [{ invalid: ["bad"] }, { invalid: ["bad"] }, { invalid: ["bad"] }, { ok: {} }],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({ state: "paused" });
+  expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+  expect(h.scripted.calls).toHaveLength(4);
+});
+
+test("[unchanged-failure] an agent step without on_exhausted, or with on_exhausted: fail, still fails the run on exhaustion", async () => {
+  const plain = harness({ workflow: ONE, script: { builder: [{ invalid: ["bad"] }] } });
+  expect(await executeRun(plain.deps, plain.ctx)).toMatchObject({ state: "failed" });
+  expect(runEvents(plain.store, plain.runId, "paused")).toHaveLength(0);
+
+  const explicit = harness({
+    workflow: PAUSE_ON_EXHAUST.replace("on_exhausted: fix-it", "on_exhausted: fail"),
+    script: { builder: [{ invalid: ["bad"] }] },
+  });
+  const out = await executeRun(explicit.deps, explicit.ctx);
+  expect(out).toMatchObject({ state: "failed" });
+  expect(out.state === "failed" ? out.reason : "").toContain("attempts_exhausted:build");
+  expect(explicit.scripted.calls).toHaveLength(3);
+});
+
+test("[agent-step-exhausted-pauses] an agent step inside a loop with on_exhausted pauses at the punch-out and approval grants a fresh budget", async () => {
+  const h = harness({
+    workflow: `name: t
+punch_outs:
+  fix-it: { message: "Fix the cause" }
+steps:
+  - loop: lp
+    max_iterations: 2
+    until: "\${{ steps.work.result.status == 'done' }}"
+    on_exhausted: fail
+    steps:
+      - id: work
+        agent: worker
+        on_exhausted: fix-it
+`,
+    script: {
+      worker: [
+        { invalid: ["bad"] },
+        { invalid: ["bad"] },
+        { invalid: ["bad"] },
+        { ok: { status: "done" } },
+      ],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({ state: "paused", punchOut: "fix-it" });
+  expect(h.scripted.callsFor("worker")).toHaveLength(3);
+  expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+  expect(h.scripted.callsFor("worker")).toHaveLength(4);
 });
