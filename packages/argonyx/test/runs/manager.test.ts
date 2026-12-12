@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { sha256 } from "../../src/db/hash.js";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { agentMd } from "../definitions/fixtures.js";
-import { makeRig, PAUSING, waitFor } from "./rig.js";
+import { FLOW, makeRig, PAUSING, waitFor } from "./rig.js";
 
 // The shared factory reads Pi's standard configuration files, so no test may reach the real one.
 const SHARED = vi.hoisted(() => ({ sentinel: "shared-model-runtime" }));
@@ -799,4 +799,33 @@ test("[run-end] an approval whose needs-human marker cannot be cleared keeps the
   });
   await rig.manager.whenIdle();
   expect(await rig.markers()).not.toContain("needs-human");
+});
+
+/** A workflow that passes the run input as a named input: rule run_input_as_named_input, a warning by default. */
+const RUN_INPUT_REF_YAML = "${{ run.input }}";
+const RISKY_INPUT_FLOW = (flow: string) =>
+  flow.replace(
+    "    agent: worker\n",
+    `    agent: worker\n    inputs:\n      issue: "${RUN_INPUT_REF_YAML}"\n`,
+  );
+
+test("[run-start] a workflow rule warning is logged and does not block the run (review: warnings must reach the operator)", async () => {
+  const rig = await makeRig({ workflow: RISKY_INPUT_FLOW(FLOW), script: { worker: [OK] } });
+  const result = await rig.manager.start(rig.project, await rig.admission());
+  expect(result.ok).toBe(true);
+  await rig.manager.whenIdle();
+  expect(rig.warnings.some((w) => w.startsWith("run_input_as_named_input"))).toBe(true);
+});
+
+test("[run-end] a workflow rule warning is logged when a paused run resumes and does not block it (review: warnings must reach the operator)", async () => {
+  const rig = await makeRig({ workflow: RISKY_INPUT_FLOW(PAUSING), script: { worker: [OK, OK] } });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  expect(state(rig, runId)).toBe("paused");
+  rig.warnings.length = 0;
+  Object.assign(rig.project, await rig.loadStartup());
+  const result = await rig.manager.resume(rig.project, runId, { kind: "approved" });
+  expect(result.ok).toBe(true);
+  await rig.manager.whenIdle();
+  expect(rig.warnings.some((w) => w.startsWith("run_input_as_named_input"))).toBe(true);
 });
