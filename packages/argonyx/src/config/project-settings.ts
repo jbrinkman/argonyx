@@ -1,4 +1,9 @@
 import { join } from "node:path";
+import {
+  WORKFLOW_RULE_IDS,
+  type WorkflowRuleId,
+  type WorkflowSeverity,
+} from "../definitions/workflow-security.js";
 import { checkShape, deepMerge, type Shape, type ShapeReport } from "./shape.js";
 import { LIMIT_NAMES, LIMITS_SHAPE, type LimitName, type UserSettings } from "./user-settings.js";
 
@@ -39,6 +44,8 @@ export interface ProjectSettings {
   limits: Partial<Record<LimitName, number>>;
   protected_paths: string[];
   providers: { issue_source: Record<string, unknown>; code_host: Record<string, unknown> };
+  /** Severity overrides for the workflow security validator. Rules not listed report `warning`. */
+  workflow_rules: Partial<Record<WorkflowRuleId, WorkflowSeverity>>;
 }
 
 export const DEFAULT_GATE_TIMEOUT_SECONDS = 600;
@@ -51,6 +58,7 @@ export const DEFAULT_PROJECT_SETTINGS: ProjectSettings = {
   limits: {},
   protected_paths: [],
   providers: { issue_source: {}, code_host: {} },
+  workflow_rules: {},
 };
 
 const gateShape: Shape = {
@@ -121,6 +129,7 @@ const PROJECT_SHAPE: Shape = {
         code_host: { t: "map", value: { t: "any" } },
       },
     },
+    workflow_rules: { t: "map", value: { t: "str" } },
   },
 };
 
@@ -141,6 +150,25 @@ function requireFields(entries: unknown[], at: string, report: ShapeReport): voi
   });
 }
 
+const KNOWN_RULES: ReadonlySet<string> = new Set(WORKFLOW_RULE_IDS);
+
+/**
+ * Unknown rule ids warn and are dropped. A severity other than `warning` or `error` is a shape
+ * error and is dropped, so the rule keeps its default.
+ */
+function checkWorkflowRules(settings: ProjectSettings, report: ShapeReport): void {
+  const rules = settings.workflow_rules as Record<string, unknown>;
+  for (const [id, severity] of Object.entries(rules)) {
+    if (!KNOWN_RULES.has(id)) {
+      report.warnings.push(`workflow_rules.${id}: unknown rule id`);
+      delete rules[id];
+    } else if (severity !== "warning" && severity !== "error") {
+      report.errors.push(`workflow_rules.${id}: must be "warning" or "error"`);
+      delete rules[id];
+    }
+  }
+}
+
 /** Schema check and defaults only. Cross-checks against user settings are in `validateProjectSettings`. */
 export function parseProjectSettings(raw: unknown): ParsedProjectSettings {
   const report: ShapeReport = { errors: [], warnings: [] };
@@ -155,6 +183,7 @@ export function parseProjectSettings(raw: unknown): ParsedProjectSettings {
   requireFields(settings.setup, "setup", report);
   requireFields(settings.gates.after_each_task, "gates.after_each_task", report);
   requireFields(settings.gates.final, "gates.final", report);
+  checkWorkflowRules(settings, report);
   return { settings, warnings: report.warnings, errors: report.errors };
 }
 
