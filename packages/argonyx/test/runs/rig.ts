@@ -94,6 +94,8 @@ export interface RigOptions {
   exec?: ProcessRunner;
   /** The body of the issue the rig creates; default "Please.". */
   issueBody?: string;
+  /** The author of the issue the rig creates; default "alice". `null` creates it with no known author. */
+  issueAuthor?: string | null;
   /** Leave the manager's `actions` option unset, so it builds the real delivery registry. */
   realActions?: boolean;
   /** The manager's `reportCapacity` option (the watcher turns it off). */
@@ -260,11 +262,12 @@ export async function makeRig(options: RigOptions = {}) {
   manager.onSettled((runId, outcome) => void settled.push({ runId, outcome }));
 
   const author = "alice";
+  const issueAuthor = options.issueAuthor === null ? undefined : (options.issueAuthor ?? author);
   const key = await fx.human.createIssue({
     title: "Add export",
     body: options.issueBody ?? "Please.",
     markers: ["trigger"],
-    author,
+    ...(issueAuthor === undefined ? {} : { author: issueAuthor }),
   });
   const admission = async (issueKey = key, extra: Partial<Admission> = {}): Promise<Admission> => {
     const issue = await fx.source.getIssue(issueKey);
