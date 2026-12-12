@@ -61,7 +61,7 @@ function escapeData(text: string): string {
 }
 
 /** Issue-derived and agent-produced text goes in a delimited block with its delimiters escaped. */
-function wrapUntrusted(name: string, content: string): string {
+export function wrapUntrusted(name: string, content: string): string {
   return TRUSTED_INPUTS.has(name) ? content : `${DATA_OPEN}\n${escapeData(content)}\n${DATA_CLOSE}`;
 }
 

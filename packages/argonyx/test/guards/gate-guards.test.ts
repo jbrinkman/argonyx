@@ -208,3 +208,16 @@ test("[gate-guards] secrets in a failing gate's output reach neither the verdict
   expect(pre.addInputs?.gate_results).not.toContain("abcd1234efgh5678");
   expect(pre.addInputs?.gate_results).toContain("[REDACTED]");
 });
+
+test("[gate-guards] a replan result passes the gate list guard without running the gates", async () => {
+  const rig = guardRig({ gates: { after_each_task: [BAD], final: [] } });
+  const input = await rig.input({ result: { status: "replan", summary: "s" } });
+  const v = await gateListGuard("after_each_task", rig.repo.git, exec).evaluate(input);
+  expect(v.outcome).toBe("pass");
+  expect(v.reason).toContain("replan");
+  // A done result over the same failing gate still retries.
+  const done = await rig.input({ result: { status: "done", summary: "s" } });
+  expect((await gateListGuard("after_each_task", rig.repo.git, exec).evaluate(done)).outcome).toBe(
+    "retry",
+  );
+});

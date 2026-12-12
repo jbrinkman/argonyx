@@ -30,6 +30,7 @@ A guard returns `pass`, `retry`, `fail`, or `punch_out`, with a reason and evide
 | `gates.after_each_task`, `gates.final` | post | Run the list. Any failing gate is `retry`. An empty `final` list is `fail` (`no_gates_configured`); an empty `after_each_task` list passes with a warning. |
 | `gates_run:<list>` | pre | Runs the list before the agent and gives the agent the results as the `gate_results` input. |
 | `gates_verify:<list>` | post | `retry` when a gate failed and the agent reported a `status` other than `fail`. |
+| `pause_on_replan:<punch-out>` | post | `punch_out` at the named punch-out when the result's `status` is `replan`, before any commit. For a step no engine route acts on a builder's replan request for; only `execute_plan` does. List it after `scope` and `no_binaries` and before the gates: the pause is a final verdict, so an edit outside the scope must be rejected first, or it would be absorbed into the next attempt's baseline and committed after approval. |
 
 A step written as `gates: <list>` expands to the `gates_run` and `gates_verify` pair. A step cannot report `pass` over a failing gate. The agent's own account of its test results is self-attestation and is never trusted over a gate result.
 

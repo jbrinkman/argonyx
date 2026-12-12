@@ -56,6 +56,17 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
     for (const agent of set.agents.values()) expect(agent.timeoutSeconds).toBe(600);
   });
 
+  it("[library-files] the builder can report replan with the paths it needs and a reason", async () => {
+    const { set } = await loadLibrary();
+    const result = set.agents.get("builder")?.result as {
+      properties: Record<string, { enum?: string[]; type?: string }>;
+    };
+    expect(result.properties.status?.enum).toEqual(["done", "blocked", "replan"]);
+    expect(result.properties.needed_paths?.type).toBe("array");
+    expect(result.properties.reason?.type).toBe("string");
+    expect(set.agents.get("builder")?.prompt).toContain("replan");
+  });
+
   it("[library-files] every agent names only Pi built-in tools, and the validator has no write, edit or bash tool", async () => {
     const { set } = await loadLibrary();
     for (const agent of set.agents.values()) {

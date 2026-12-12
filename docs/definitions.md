@@ -36,7 +36,7 @@ An agent whose result is read by a loop's `until`, a plan reviewer, or a review 
 
 Top level: `name`, `steps`, optional `on_failure.actions`, `punch_outs`, `policies`, `limits`. Steps run top to bottom. There is no `goto`, no per-step `next`, and no parallel step. Every step has an `id` (kebab-case) except a `loop`, which is keyed by its own name. A step may carry `if`, and has exactly one of:
 
-- `agent: <name>`, with optional `inputs`, `gates`, `guards` (`pre`, `post`), `timeout_seconds`, `commit`, and `context: fresh`
+- `agent: <name>`, with optional `inputs`, `gates`, `guards` (`pre`, `post`), `timeout_seconds`, `commit`, `context: fresh`, and `scope_from: <plan step id>` (limits the step to the union of that plan's task scopes, enforced by the `scope` guard and the write tools before any commit)
 - `plan: { planner, reviewers?, max_rounds, on_exhausted }`
 - `execute_plan: <plan step id>`, with optional `policies` (a map from agent name to policy, overriding the workflow `policies` for that agent), `max_replans`, `on_exhausted`
 - `loop: <name>`, with `max_iterations`, `until`, `on_exhausted`, `steps`

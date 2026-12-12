@@ -175,7 +175,12 @@ describe("library consistency with the engine's schemas (spec 16 R4)", () => {
       }
     }
     const fix = flat(workflowOf(loaded.set.workflows).steps).find((s) => s.id === "fix");
-    expect(fix).toMatchObject({ kind: "agent", agent: "builder", commit: true });
+    expect(fix).toMatchObject({
+      kind: "agent",
+      agent: "builder",
+      commit: true,
+      scopeFrom: "plan",
+    });
   });
 });
 

@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
-import { makeToolPolicy } from "../../src/guards/tool-policy.js";
+import { makeToolPolicy, scopedToolPolicy } from "../../src/guards/tool-policy.js";
 
 const root = resolve("/work/tree");
 const call = (toolName: string, path?: string) => ({
@@ -53,4 +53,15 @@ test("[tool-policy] without a task scope only the worktree and protected paths a
   const open = makeToolPolicy({ worktreePath: root, protectedPaths: ["secrets/**"] });
   expect(open(call("write", "anywhere/x.ts"))).toEqual({ allow: true });
   expect(open(call("write", "secrets/k"))).toMatchObject({ allow: false });
+});
+
+test("[tool-policy] scopedToolPolicy applies protected paths, and a task scope when given one", () => {
+  const ctx = { worktreePath: root };
+  const scoped = scopedToolPolicy([".github/**"], ["src/**"]);
+  expect(scoped(call("write", "src/a.ts"), ctx)).toEqual({ allow: true });
+  expect(scoped(call("write", "docs/a.md"), ctx)).toMatchObject({ allow: false });
+  expect(scoped(call("write", ".github/ci.yml"), ctx)).toMatchObject({ allow: false });
+  const unscoped = scopedToolPolicy([".github/**"]);
+  expect(unscoped(call("write", "docs/a.md"), ctx)).toEqual({ allow: true });
+  expect(unscoped(call("write", ".github/ci.yml"), ctx)).toMatchObject({ allow: false });
 });

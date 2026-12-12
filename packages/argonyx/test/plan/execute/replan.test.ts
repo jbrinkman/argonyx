@@ -527,3 +527,169 @@ test("[replan] after a pause and approval, a later step reading the plan artifac
   expect(after).toContain("<!-- revised plan -->");
   expect(after).not.toContain("<!-- a plan -->");
 });
+
+// ---- builder back pressure on the plan's scope (vibe-arg-20) ----
+
+const REQUEST = {
+  status: "replan",
+  summary: "the task scope is too narrow",
+  needed_paths: ["test/config/validate-config-repo.test.ts"],
+  reason: "five existing tests fail and live outside the scope",
+};
+const REQUEST_REPLY = { ok: REQUEST };
+const BUILD_REVISED = planOf(
+  [
+    { id: "build", description: "same, with a wider scope", scope: ["src/report/**", "test/**"] },
+    { id: "validate", agent: "validator", deps: ["build"], scope: ["src/**"] },
+  ],
+  "wider plan",
+);
+const BUILD_TWO = planOf([
+  { id: "build" },
+  { id: "validate", agent: "validator", deps: ["build"], scope: ["src/**"] },
+]);
+
+test("[replan] a builder-requested replan happens without consuming its attempt budget", async () => {
+  const { h } = rig({
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }, { ok: BUILD_REVISED }],
+      builder: [REQUEST_REPLY, writes("src/report/a.ts")],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  expect(h.scripted.callsFor("architect")).toHaveLength(2);
+  const exp = exported(h.store, h.runId);
+  // With max_attempts 1, a request that used the attempt would have ended in attempts_exhausted.
+  expect(exp.limit_events.map((e) => e.limit_key)).not.toContain("max_attempts");
+  const attempt = exp.steps.find((s) => s.path === "1/build/attempt1");
+  expect(attempt?.events.find((e) => e.kind === "finished")).toMatchObject({
+    outcome: "completed",
+    reason: "replan",
+  });
+});
+
+test("[replan] the request-evidence reaches the architect: the needed paths and the reason", async () => {
+  const { h } = rig({
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }, { ok: BUILD_REVISED }],
+      builder: [REQUEST_REPLY, writes("src/report/a.ts")],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const task = h.scripted.callsFor("architect")[1]?.task ?? "";
+  expect(task).toContain("test/config/validate-config-repo.test.ts");
+  expect(task).toContain("five existing tests fail and live outside the scope");
+  const hash = exported(h.store, h.runId)
+    .steps.flatMap((s) => s.events)
+    .find((e) => e.kind === "retry" && e.outcome === "replan")?.result_hash;
+  const evidence = JSON.parse(h.store.getPayload(hash as string) as string);
+  expect(evidence).toMatchObject({
+    task: "build",
+    reason: "agent_requested_replan",
+    needed_paths: REQUEST.needed_paths,
+    request_reason: REQUEST.reason,
+  });
+});
+
+test("[replan] a builder-requested replan counts against max_replans and then on_exhausted applies", async () => {
+  const { h } = rig({
+    execute: "    max_replans: 1\n    on_exhausted: stuck\n",
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }, { ok: BUILD_REVISED }],
+      builder: [REQUEST_REPLY, REQUEST_REPLY],
+      validator: [PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({
+    state: "paused",
+    punchOut: "stuck",
+  });
+  // One revision was made; the second request found the budget spent, so no third planner call.
+  expect(h.scripted.callsFor("architect")).toHaveLength(2);
+  expect(h.scripted.callsFor("builder")).toHaveLength(2);
+});
+
+test("[replan] with on_exhausted fail, an exhausted replan bound after builder requests fails the run", async () => {
+  const { h } = rig({
+    execute: "    max_replans: 0\n",
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }],
+      builder: [REQUEST_REPLY],
+      validator: [PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({
+    state: "failed",
+    reason: "replans_exhausted:build",
+  });
+});
+
+// ---- a malformed builder request is corrected inside the attempt budget ----
+
+/** The library builder's result schema: `needed_paths` is declared, and cannot be required. */
+const REQUESTING_BUILDER = {
+  plannable: true,
+  tools: ["read", "write", "edit", "bash"],
+  result: {
+    type: "object",
+    required: ["status", "summary"],
+    properties: {
+      status: { type: "string" },
+      summary: { type: "string" },
+      needed_paths: { type: "array", items: { type: "string" } },
+      reason: { type: "string" },
+    },
+  },
+} as never;
+
+for (const [label, incomplete] of [
+  ["empty needed_paths", { ...REQUEST, needed_paths: [] }],
+  ["no needed_paths", { ...REQUEST, needed_paths: undefined }],
+  ["no reason", { ...REQUEST, reason: undefined }],
+  ["a blank reason", { ...REQUEST, reason: "  " }],
+] as const) {
+  test(`[replan] a builder replan with ${label} is retried with feedback inside the attempt budget`, async () => {
+    const { h } = rig({
+      limits: { max_attempts: lim(2) },
+      agents: { builder: REQUESTING_BUILDER },
+      script: {
+        architect: [{ ok: BUILD_TWO }, { ok: BUILD_REVISED }],
+        builder: [{ ok: incomplete }, REQUEST_REPLY, writes("src/report/a.ts")],
+        validator: [PASS],
+      },
+    });
+    expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+    const builders = h.scripted.callsFor("builder");
+    // The incomplete request spent attempt 1 and its feedback names both fields; the complete
+    // request on attempt 2 then replanned, and the evidence carries the paths and the reason.
+    expect(builders[1]?.task).toContain("needed_paths");
+    expect(builders[1]?.task).toContain("reason");
+    expect(h.scripted.callsFor("architect")).toHaveLength(2);
+    const task = h.scripted.callsFor("architect")[1]?.task ?? "";
+    expect(task).toContain(REQUEST.needed_paths[0]);
+    expect(task).toContain(REQUEST.reason);
+  });
+}
+
+test("[replan] a replan from an agent that declares no needed_paths replans at once", async () => {
+  // Such an agent says the design is wrong through its findings; it never names paths.
+  const { h } = rig({
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }, { ok: BUILD_REVISED }],
+      builder: [
+        { ok: { status: "replan", summary: "s", artifact: "The design is wrong." } },
+        writes("src/report/a.ts"),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  expect(h.scripted.callsFor("architect")).toHaveLength(2);
+});

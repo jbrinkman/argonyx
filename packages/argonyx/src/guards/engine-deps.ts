@@ -4,7 +4,7 @@ import { commitAccepted } from "../gates/commit.js";
 import { snapshotWorktree } from "../gates/snapshot.js";
 import { gitWorktree } from "../plan/worktree.js";
 import { createGuardRegistry, type GuardRegistryOptions } from "./registry.js";
-import { makeToolPolicy } from "./tool-policy.js";
+import { scopedToolPolicy } from "./tool-policy.js";
 
 export type GuardEngineDeps = Pick<
   EngineDeps,
@@ -25,11 +25,7 @@ export function guardEngineDeps(
     guards: createGuardRegistry(options),
     snapshot,
     worktree: gitWorktree(snapshot, git),
-    toolPolicy: (call, ctx) =>
-      makeToolPolicy({
-        worktreePath: ctx.worktreePath,
-        protectedPaths: projectSettings.protected_paths,
-      })(call),
+    toolPolicy: scopedToolPolicy(projectSettings.protected_paths),
     commitAccepted: (worktreePath, message) => commitAccepted(git, worktreePath, message),
   };
 }

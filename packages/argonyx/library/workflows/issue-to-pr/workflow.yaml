@@ -98,6 +98,7 @@ steps:
         if: ${{ steps.validate.result.status == 'fail' }}
         agent: builder
         commit: true
+        scope_from: plan
         inputs:
           findings: ${{ steps.validate.artifact }}
         guards:
@@ -105,6 +106,7 @@ steps:
             - schema
             - scope
             - no_binaries
+            - pause_on_replan:qa-replan
             - gates.after_each_task
       - id: qa-needs-redesign
         if: ${{ steps.validate.result.status == 'replan' }}

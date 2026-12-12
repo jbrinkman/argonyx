@@ -6,7 +6,7 @@ import { lowered } from "../engine/limits.js";
 import type { StepHandler } from "../engine/registries.js";
 import { emit, newRunState, type RunState } from "../engine/run-state.js";
 import type { EngineDeps, RunContext, StepResult, StepView } from "../engine/types.js";
-import { makeToolPolicy } from "../guards/tool-policy.js";
+import { scopedToolPolicy } from "../guards/tool-policy.js";
 import { checkpoint, sameFingerprint } from "./checkpoint.js";
 import { innerState, loadPlan, runInner, withInputs } from "./handler.js";
 import { orderTasks } from "./order.js";
@@ -167,6 +167,35 @@ function findingsOf(result: Record<string, unknown>): string {
   return typeof result.summary === "string" ? result.summary : String(result.status ?? "");
 }
 
+/** A builder's typed request for a wider scope: the paths it needs and why. Evidence, never a grant. */
+function requestOf(result: Record<string, unknown>): Record<string, unknown> {
+  const paths = Array.isArray(result.needed_paths)
+    ? result.needed_paths.filter((p): p is string => typeof p === "string")
+    : undefined;
+  return {
+    ...(paths !== undefined ? { needed_paths: paths } : {}),
+    ...(typeof result.reason === "string" ? { request_reason: result.reason } : {}),
+  };
+}
+
+/** Whether an agent's result schema declares `needed_paths`, which makes `replan` a scope request. */
+function declaresScopeRequest(deps: EngineDeps, agent: string): boolean {
+  const props = (deps.definitions.agents.get(agent)?.result as { properties?: object } | undefined)
+    ?.properties;
+  return props !== undefined && Object.hasOwn(props, "needed_paths");
+}
+
+/** A scope request is usable only when it names at least one path and says why. */
+function isCompleteRequest(result: Record<string, unknown>): boolean {
+  const { needed_paths: paths, reason } = result;
+  return (
+    Array.isArray(paths) &&
+    paths.some((p) => typeof p === "string" && p.trim() !== "") &&
+    typeof reason === "string" &&
+    reason.trim() !== ""
+  );
+}
+
 type TaskOutcome =
   | { k: "accepted" }
   | { k: "stop"; result: StepResult }
@@ -227,12 +256,7 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
   // The tool policy is built per task from the task's scope and the project's protected paths.
   const taskDeps: EngineDeps = {
     ...deps,
-    toolPolicy: (call, c) =>
-      makeToolPolicy({
-        worktreePath: c.worktreePath,
-        protectedPaths: deps.projectSettings.protected_paths,
-        taskScope: task.scope,
-      })(call),
+    toolPolicy: scopedToolPolicy(deps.projectSettings.protected_paths, task.scope),
   };
   // One baseline for every attempt of the task, so a file an earlier attempt left outside the
   // scope is reported once and not blamed on the attempt that reverts it. It is stored and reused
@@ -416,6 +440,14 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
 
     const result = flow.result;
     const status = typeof result.status === "string" ? result.status : undefined;
+    if (status === REPLAN && declaresScopeRequest(deps, task.agent) && !isCompleteRequest(result)) {
+      // The schema cannot require the fields only for `replan`, so an empty request is sent back
+      // here: the architect must receive the paths and the reason, and this costs an attempt.
+      finishFailed(
+        'A replan request must name the paths you need in "needed_paths" and say why in "reason". Set both, or finish with another status.',
+      );
+      continue;
+    }
     if (status === REPLAN) {
       // The agent says the design is wrong. That is not a failure and uses no attempt.
       state.used.set(task.id, used);
@@ -433,6 +465,7 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
           task: task.id,
           reason: "agent_requested_replan",
           findings: findingsOf(result),
+          ...requestOf(result),
           attempts: history.attempts,
         }),
         originStepId: stepId,

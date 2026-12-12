@@ -1,5 +1,7 @@
-import type { ActionRef, LoopStep, Step } from "../definitions/schemas.js";
-import { pauseAt, runAgentStep } from "./agent-step.js";
+import type { ActionRef, AgentStep, LoopStep, Step } from "../definitions/schemas.js";
+import { scopedToolPolicy } from "../guards/tool-policy.js";
+import { loadPlan, wrapUntrusted } from "../plan/handler.js";
+import { type AgentStepEnv, pauseAt, runAgentStep } from "./agent-step.js";
 import { lowered } from "./limits.js";
 import { rebuildFromStore } from "./resume.js";
 import {
@@ -37,6 +39,32 @@ async function walk(
     if (flow.k === "stop") return flow;
   }
   return OK;
+}
+
+/**
+ * The file scope of a step that says `scope_from`: the union of the task scopes of the latest
+ * accepted revision of that plan. It reaches the `scope` guard and the write tool policy.
+ */
+function scopeFromPlan(
+  r: RunState,
+  step: AgentStep,
+):
+  | { k: "ok"; env: Pick<AgentStepEnv, "taskScope" | "toolPolicy" | "extraInputs"> }
+  | { k: "failed"; reason: string } {
+  if (step.scopeFrom === undefined) return { k: "ok", env: {} };
+  const loaded = loadPlan(r.deps.store, r.ctx.runId, step.scopeFrom);
+  if (!loaded) return { k: "failed", reason: `no_plan:${step.scopeFrom}` };
+  const taskScope = [...new Set(loaded.plan.tasks.flatMap((t) => t.scope))];
+  const { deps } = r;
+  return {
+    k: "ok",
+    env: {
+      taskScope,
+      // The builder is told its scope, as an `execute_plan` task is, so it need not guess.
+      extraInputs: [["scope", wrapUntrusted("scope", taskScope.join("\n"))]],
+      toolPolicy: scopedToolPolicy(deps.projectSettings.protected_paths, taskScope),
+    },
+  };
 }
 
 async function runStep(
@@ -84,13 +112,27 @@ async function runStep(
   if (ctx.signal.aborted) return stop({ state: "cancelled" });
 
   switch (step.kind) {
-    case "agent":
+    case "agent": {
+      const scoped = scopeFromPlan(r, step);
+      if (scoped.k === "failed") {
+        const o = openStep(r, {
+          path,
+          stepKey: step.id,
+          kind: step.kind,
+          ...(parent ? { parent } : {}),
+        });
+        if (!o.ok) return o.flow;
+        finishStep(r, o.stepId, "failed", { reason: scoped.reason });
+        return failFlow(r, scoped.reason, o.stepId);
+      }
       return runAgentStep(r, {
         step,
         path,
         ...(parent ? { parent } : {}),
         retrying: target,
+        ...scoped.env,
       });
+    }
     case "loop":
       return runLoop(r, step, segs, parent, resume);
     default:

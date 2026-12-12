@@ -1,3 +1,5 @@
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { PASS, writes } from "../plan/execute/rig.js";
@@ -235,6 +237,57 @@ test("[e2e-selfhost-readiness] a replan verdict in QA pauses at qa-replan at onc
   await t.settle("success");
   expect(t.rig.scripted.callsFor("validator")).toHaveLength(4);
   expect(t.branches()).toHaveLength(1);
+});
+
+test("[e2e-selfhost-readiness] a QA fixer that asks for a replan pauses at qa-replan before committing, then fixes again after approval", async () => {
+  const FIX_REPLAN: Reply = {
+    ok: {
+      status: "replan",
+      summary: "the fix needs a file outside the plan",
+      needed_paths: ["src/api/**"],
+      reason: "the export needs a new API",
+    },
+  };
+  // Calls: plan review, the plan's validate task, final validation (fail), final validation again.
+  const t = await libraryRig({
+    script: { validator: [PASS, PASS, FAIL, PASS], builder: [builder, FIX_REPLAN, fixing] },
+  });
+  await t.rig.poll();
+  await t.settle("paused");
+  expect(await t.rig.markers()).toContain("needs-human");
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(3);
+  expect(t.rig.scripted.callsFor("builder")).toHaveLength(2);
+  expect(t.branches()).toHaveLength(0);
+
+  await t.answer("Add the API in a separate issue; keep this one to the writer.");
+  await t.settle("success");
+  expect(t.rig.scripted.callsFor("builder")).toHaveLength(3);
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(4);
+  expect(t.branches()).toHaveLength(1);
+});
+
+test("[e2e-selfhost-readiness] a QA fixer's replan with an edit outside the plan scope is rejected by scope before the pause", async () => {
+  const REQUEST = {
+    status: "replan",
+    needed_paths: ["src/api/**"],
+    reason: "the export needs a new API",
+  };
+  // Attempt 1 edits outside every task scope and asks for a replan; the scope guard rejects it, so
+  // the pause is not reached. Attempt 2 reverts the stray file and asks again, and only then pauses.
+  const strays: Reply = writes("docs/outside.md", "fix: x", { ...REQUEST, summary: "needs more" });
+  const reverts: Reply = (spec) => {
+    rmSync(join(spec.cwd, "docs"), { recursive: true, force: true });
+    return { ok: { ...REQUEST, summary: "needs more" } };
+  };
+  const t = await libraryRig({
+    script: { validator: [PASS, PASS, FAIL, PASS], builder: [builder, strays, reverts] },
+  });
+  await t.rig.poll();
+  await t.settle("paused");
+  expect(await t.rig.markers()).toContain("needs-human");
+  // The build task, the rejected fix attempt, and the clean replan request.
+  expect(t.rig.scripted.callsFor("builder")).toHaveLength(3);
+  expect(existsSync(join(t.rig.repo, "docs", "outside.md"))).toBe(false);
 });
 
 test("[e2e-selfhost-readiness] a rejected punch-out ends the run failed with reason rejected and the failed marker", async () => {

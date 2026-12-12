@@ -303,6 +303,13 @@ function walkSteps(steps: Step[], base: string, w: Walk): void {
     switch (step.kind) {
       case "agent": {
         checkAgent(step.agent, `${at}.agent`, w);
+        if (step.scopeFrom !== undefined && !w.plans.has(step.scopeFrom)) {
+          w.out.error(
+            "invalid_scope_from",
+            `scope_from must name an earlier plan step; "${step.scopeFrom}" is not one`,
+            `${at}.scope_from`,
+          );
+        }
         checkGuards(step.guards?.pre, `${at}.guards.pre`, w);
         checkGuards(step.guards?.post, `${at}.guards.post`, w);
         break;
