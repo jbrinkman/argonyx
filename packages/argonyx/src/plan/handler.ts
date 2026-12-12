@@ -444,12 +444,15 @@ export async function accept(
   };
 }
 
-/** The latest accepted plan and spec of a plan step, for `execute_plan` and replans. */
+/**
+ * The latest accepted plan, spec and open questions of a plan step, for `execute_plan` and replans.
+ * `questions` is absent for a revision recorded before migration 0004.
+ */
 export function loadPlan(
   store: Store,
   runId: string,
   stepId: string,
-): { plan: Plan; spec: string; revision: number } | undefined {
+): { plan: Plan; spec: string; revision: number; questions?: string[] } | undefined {
   const exported = store.exportRun(runId);
   if (!exported) return undefined;
   const ids = new Set(
@@ -466,5 +469,18 @@ export function loadPlan(
   const spec = store.getPayload(latest.spec_hash);
   const planText = store.getPayload(latest.plan_hash);
   if (spec === undefined || planText === undefined) return undefined;
-  return { plan: JSON.parse(planText) as Plan, spec, revision: latest.revision };
+  // Null for a revision recorded before migration 0004: the caller falls back to the stored result.
+  const questionsText =
+    latest.questions_hash === null ? undefined : store.getPayload(latest.questions_hash);
+  const questions =
+    questionsText === undefined ? undefined : asStringList(JSON.parse(questionsText));
+  return {
+    plan: JSON.parse(planText) as Plan,
+    spec,
+    revision: latest.revision,
+    ...(questions !== undefined ? { questions } : {}),
+  };
 }
+
+const asStringList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
