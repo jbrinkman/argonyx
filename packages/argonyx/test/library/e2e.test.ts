@@ -93,7 +93,7 @@ async function libraryRig(options: Options = {}) {
   /** A human answers on the issue and removes needs-human; the watcher resumes the run. */
   const answer = async (text?: string) => {
     await rig.fx.advanceTime();
-    if (text) await rig.fx.human.comment(rig.key, text);
+    if (text) await rig.fx.human.comment(rig.key, text, rig.author);
     await rig.fx.human.removeMarker(rig.key, "needs-human");
     await rig.poll();
   };

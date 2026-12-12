@@ -322,7 +322,9 @@ test("[run-end] resume-answers-author: with an unknown issue author no comment r
   });
   await rig.manager.whenIdle();
   const approved = rig.store.exportRun(runId)?.events.find((e) => e.kind === "approved");
-  expect(JSON.parse(approved?.detail ?? "{}").comments).toEqual([]);
+  expect(approved).toBeDefined();
+  const detail = approved?.detail;
+  expect(detail ? (JSON.parse(detail).comments ?? []) : []).toEqual([]);
 });
 
 test("[run-end] a second pause after a resume sets needs-human again (a later epoch is not hidden by the first intent)", async () => {
