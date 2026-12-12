@@ -119,3 +119,93 @@ Acceptance criteria:
 - No file outside the task scopes changed.
 Scope: `packages/argonyx/**`, `docs/**`
 Agent: validator. Dependencies: validator-core, settings-severity, wire-validation, docs-page.
+
+## Machine-readable plan
+
+```argonyx-plan
+tasks:
+  - id: validator-core
+    agent: builder
+    description: Write tests first, then implement definitions/workflow-security.ts with the five rules, the typed finding, the severity option, and the definitions, and export it from definitions/index.ts.
+    dependencies: []
+    acceptance_criteria:
+      - A run.input named input returns a finding with id, exact step path, and a non-empty change string (AC1)
+      - One test per rule asserts a returned finding and no thrown exception (CN2, SC1)
+      - Rule 5 has five no-finding tests, one per reach form, and one finding test
+      - The validator run on the loaded built-in library returns an empty list (AC2)
+      - Two runs on the same in-memory input return deeply equal findings (AC5)
+      - The module source has no filesystem, network, Pi, agent or session runner imports (CN1, AC5)
+    scope:
+      - packages/argonyx/src/definitions/workflow-security.ts
+      - packages/argonyx/src/definitions/index.ts
+      - packages/argonyx/test/definitions/workflow-security.test.ts
+  - id: settings-severity
+    agent: builder
+    description: Write tests first, then add the optional workflow_rules map to project settings, with an empty default and a warning for unknown rule ids.
+    dependencies:
+      - validator-core
+    acceptance_criteria:
+      - Settings with no validator keys parse with an empty workflow_rules default and no warnings (CN3)
+      - Raising a known rule to error exposes error for that rule (AC3)
+      - An unknown rule id yields exactly one warning and zero errors (AC3)
+      - An unknown top-level key yields a warning and zero errors (CN3)
+    scope:
+      - packages/argonyx/src/config/project-settings.ts
+      - packages/argonyx/test/config
+  - id: wire-validation
+    agent: builder
+    description: Write tests first, then run the validator in cli/validate.ts and checkRunDefinitions with the project's severity map, converting findings to the existing issue format.
+    dependencies:
+      - validator-core
+      - settings-severity
+    acceptance_criteria:
+      - checkRunDefinitions reports a risky fixture in warnings by default (SC3, SC5)
+      - The same fixture with the rule raised to error is reported in errors (AC3, SC5)
+      - The validate command path reports findings the same way (SC4)
+    scope:
+      - packages/argonyx/src/cli/validate.ts
+      - packages/argonyx/src/runs/engine-wiring.ts
+      - packages/argonyx/src/runs/manager.ts
+      - packages/argonyx/test/cli
+      - packages/argonyx/test/runs
+  - id: docs-page
+    agent: documenter
+    description: Write docs/workflow-security.md with each rule's id, rationale and fix, the definitions, and the workflow_rules setting, link it from an existing docs page, and add a test that every rule id appears in it.
+    dependencies:
+      - validator-core
+      - settings-severity
+    acceptance_criteria:
+      - The page lists all five rule ids, each with a rationale and a fix (AC4, SC6)
+      - A unit test fails when a registered rule id is missing from the page (AC4)
+      - The page states that this is configuration validation
+    scope:
+      - docs/workflow-security.md
+      - docs/definitions.md
+      - docs/engine.md
+      - packages/argonyx/test/definitions/workflow-security-docs.test.ts
+  - id: final-validation
+    agent: validator
+    description: Read-only check of the whole change against this spec.
+    dependencies:
+      - validator-core
+      - settings-severity
+      - wire-validation
+      - docs-page
+    acceptance_criteria:
+      - Each of AC1 to AC5 and CN1 to CN4 is traced to a test or document, and gaps are reported
+      - No file outside the task scopes changed
+    scope:
+      - packages/argonyx
+      - docs
+```
+
+## Validation
+
+Run from the repository root:
+
+```
+pnpm build
+pnpm check
+```
+
+`pnpm check` runs the format check, lint, typecheck and unit tests. The integration suite is not part of this change.
