@@ -178,6 +178,24 @@ function requestOf(result: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
+/** Whether an agent's result schema declares `needed_paths`, which makes `replan` a scope request. */
+function declaresScopeRequest(deps: EngineDeps, agent: string): boolean {
+  const props = (deps.definitions.agents.get(agent)?.result as { properties?: object } | undefined)
+    ?.properties;
+  return props !== undefined && Object.hasOwn(props, "needed_paths");
+}
+
+/** A scope request is usable only when it names at least one path and says why. */
+function isCompleteRequest(result: Record<string, unknown>): boolean {
+  const { needed_paths: paths, reason } = result;
+  return (
+    Array.isArray(paths) &&
+    paths.some((p) => typeof p === "string" && p.trim() !== "") &&
+    typeof reason === "string" &&
+    reason.trim() !== ""
+  );
+}
+
 type TaskOutcome =
   | { k: "accepted" }
   | { k: "stop"; result: StepResult }
@@ -422,6 +440,14 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
 
     const result = flow.result;
     const status = typeof result.status === "string" ? result.status : undefined;
+    if (status === REPLAN && declaresScopeRequest(deps, task.agent) && !isCompleteRequest(result)) {
+      // The schema cannot require the fields only for `replan`, so an empty request is sent back
+      // here: the architect must receive the paths and the reason, and this costs an attempt.
+      finishFailed(
+        'A replan request must name the paths you need in "needed_paths" and say why in "reason". Set both, or finish with another status.',
+      );
+      continue;
+    }
     if (status === REPLAN) {
       // The agent says the design is wrong. That is not a failure and uses no attempt.
       state.used.set(task.id, used);
