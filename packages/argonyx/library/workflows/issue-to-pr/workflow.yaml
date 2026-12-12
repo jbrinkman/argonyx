@@ -104,9 +104,9 @@ steps:
         guards:
           post:
             - schema
-            - pause_on_replan:qa-replan
             - scope
             - no_binaries
+            - pause_on_replan:qa-replan
             - gates.after_each_task
       - id: qa-needs-redesign
         if: ${{ steps.validate.result.status == 'replan' }}
