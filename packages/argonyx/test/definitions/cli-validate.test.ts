@@ -171,6 +171,21 @@ describe("argonyx validate checks agent tiers against the active profile (AC1-AC
     expect(line).toContain("lean");
   });
 
+  it("AC2 (empty profile): a profile that maps no tiers exits 1 with unknown_tier errors naming the agent and the profile, and no tiers_unchecked warning", async () => {
+    const box = await setup();
+    put(
+      box.configRepo,
+      "settings.yaml",
+      ["active_profile: bare", "profiles:", "  bare:", "    tiers: {}", ""].join("\n"),
+    );
+    const { out, exitCode } = await validateWith(box);
+    expect(exitCode).toBe(1);
+    const line = out.split("\n").find((l) => l.includes("unknown_tier") && l.includes("builder"));
+    expect(line).toBeDefined();
+    expect(line).toContain("bare");
+    expect(out).not.toContain("tiers_unchecked");
+  });
+
   it('AC3: with no profile defined, validate exits 1 and the error names the active profile "default" and says no profiles are defined', async () => {
     const box = await setup();
     await mkdir(box.configRepo, { recursive: true });
