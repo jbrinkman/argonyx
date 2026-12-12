@@ -1,8 +1,17 @@
 # Give the plan reviewer the original issue after intake rewrites it
 
+Issue: arg #53
+project_id: the registered id of project alias `arg` (generated at registration, not written in this spec)
+alias: arg
+
 ## Goal
 
 After `update_issue` replaces the issue body, the plan reviewer receives the original issue as the named input `original_issue`, read from the engine's stored `original_issue` payload (referenced by `original_hash` in the `issue_body_updated` event). Comments from anyone other than the issue author reach neither intake's input nor a paused run's resume answers. The spec file `.argonyx/spec/issue-arg-53-give-the-plan-reviewer-the-original-issue.md` quotes the stage-3, stage-4 and stage-5 criteria it advances.
+
+Stage criteria advanced (`docs/maturity-model/stage-3.md`, `stage-4.md`, `stage-5.md`):
+- Stage 3, Evaluation: "Substantive quality checks, not window dressing". The reviewer checks the plan against the original text.
+- Stage 4, Guardrails: "Adversarial review agents that challenge prior step outputs". The plan reviewer challenges the plan against the source request.
+- Stage 5, Adversarial Review in Its Own Context: "Distinct context: never the producing agent's message history". The reviewer gets the original request and the plan, not the architect's history.
 
 ## Scope Coverage
 
