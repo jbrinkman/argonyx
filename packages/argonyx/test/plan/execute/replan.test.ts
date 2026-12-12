@@ -119,6 +119,39 @@ test("[replan] an accepted revision is recorded, the spec file is rewritten, and
   });
 });
 
+test("[replan] (SC2) each accepted revision stores the open questions it carried, with that revision", async () => {
+  const { h } = rig({
+    limits: { max_attempts: lim(2) },
+    script: {
+      architect: [
+        { ok: { ...THREE, questions: ["Which locale?"] } },
+        { ok: { ...REVISED, questions: ["Which page?"] } },
+      ],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        writes("src/report/partial.ts", "feat: partial", {
+          status: "failed",
+          summary: "half done",
+        }),
+        writes("src/report/partial.ts", "feat: partial", {
+          status: "failed",
+          summary: "half done",
+        }),
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const exp = exported(h.store, h.runId);
+  const questionsOf = (revision: number) => {
+    const row = exp.plan_revisions.find((r) => r.revision === revision);
+    return JSON.parse(exp.payloads?.[row?.questions_hash ?? ""] ?? "null");
+  };
+  expect(questionsOf(1)).toEqual(["Which locale?"]);
+  expect(questionsOf(2)).toEqual(["Which page?"]);
+});
+
 test("[replan] a revision that alters a completed task or equals the previous plan is rejected by the rules and returned to the planner", async () => {
   const altered = planOf(
     [

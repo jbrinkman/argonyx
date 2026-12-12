@@ -47,6 +47,40 @@ describe("openStore", () => {
     openStore(path).close();
   });
 
+  it("AC4: a database created before plan revision questions opens and migrates to the latest schema", () => {
+    expect(loadMigrations().map((m) => m.version)).toContain(4);
+    const path = join(tempDir(), "old.db");
+    // The old-schema fixture: migrations 0001 to 0003 only, with one plan revision recorded.
+    const old = openDb(path);
+    migrate(
+      old,
+      loadMigrations().filter((m) => m.version < 4),
+    );
+    old.close();
+    const raw = new DatabaseSync(path);
+    raw.exec("PRAGMA foreign_keys = OFF");
+    raw.exec(
+      "INSERT INTO plan_revisions (run_id, step_id, revision, spec_hash, plan_hash) VALUES ('r1', 's1', 1, 'spec-h', 'plan-h')",
+    );
+    raw.close();
+
+    openStore(path).close();
+
+    const after = new DatabaseSync(path);
+    expect(after.prepare("PRAGMA user_version").get()).toEqual({
+      user_version: loadMigrations().length,
+    });
+    const columns = (
+      after.prepare("PRAGMA table_info(plan_revisions)").all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(columns).toContain("questions_hash");
+    // The row recorded before the migration survives, with no questions hash.
+    expect(after.prepare("SELECT revision, questions_hash FROM plan_revisions").all()).toEqual([
+      { revision: 1, questions_hash: null },
+    ]);
+    after.close();
+  });
+
   it("refuses a database newer than this build", () => {
     const path = join(tempDir(), "new.db");
     const raw = new DatabaseSync(path);

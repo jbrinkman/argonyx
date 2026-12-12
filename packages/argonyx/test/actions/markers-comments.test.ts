@@ -2,9 +2,40 @@ import { describe, expect, test } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { setMarkerIntent } from "../../src/runs/projection.js";
 import { workflow } from "../support/engine/harness.js";
-import { actionRig, PLAN, recordStep, seedPlan } from "./rig.js";
+import { type ActionRig, actionRig, PLAN, recordStep, seedPlan } from "./rig.js";
 
 const runLine = (runId: string, key: string) => `argonyx-run: ${runId}/${key}`;
+
+/**
+ * Records the plan step as the plan step does: its stored result once, then one `plan_revisions`
+ * row per accepted revision, each with the questions that revision carried.
+ */
+function recordPlanWithRevisions(
+  rig: ActionRig,
+  stored: Record<string, unknown>,
+  revisions: Array<{ revision: number; questions: string[] }>,
+): void {
+  const stepId = recordStep(rig.store, rig.runId, "plan", "plan", {
+    status: "ok",
+    risk: "low",
+    summary: "architect summary",
+    task_count: 2,
+    follow_up_count: 0,
+    ...stored,
+  });
+  for (const r of revisions) {
+    // A variable, not an object literal: the input type gains `questions` with this change.
+    const input = {
+      stepId,
+      revision: r.revision,
+      specText: "# spec",
+      planText: JSON.stringify(PLAN),
+      reason: r.revision === 1 ? "initial" : `replan:${r.revision}`,
+      questions: r.questions,
+    };
+    rig.store.recordPlanRevision(input);
+  }
+}
 
 describe("marker actions (R1)", () => {
   test("set_marker and clear_marker write through the tracker once per canonical key", async () => {
@@ -146,6 +177,42 @@ describe("post_comment (R2)", () => {
           .map((i) => i.action_key),
       ).size,
     ).toBe(2);
+  });
+
+  test("plan_summary after a replan that resolves the open question drops the Open questions section (AC1)", async () => {
+    const rig = await actionRig();
+    recordPlanWithRevisions(rig, { questions: ["Which locale?"] }, [
+      { revision: 1, questions: ["Which locale?"] },
+      { revision: 2, questions: [] },
+    ]);
+    await rig.run("post_comment", { kind: "plan_summary", from: "plan" });
+    const [body = ""] = await rig.comments();
+    expect(body).toContain("Plan revision: 2");
+    expect(body).not.toContain("Open questions");
+    expect(body).not.toContain("Which locale?");
+  });
+
+  test("plan_summary after a replan that raises a new question lists it under the new revision number (AC2)", async () => {
+    const rig = await actionRig();
+    recordPlanWithRevisions(rig, {}, [
+      { revision: 1, questions: [] },
+      { revision: 2, questions: ["Which page links to the export?"] },
+    ]);
+    await rig.run("post_comment", { kind: "plan_summary", from: "plan" });
+    const [body = ""] = await rig.comments();
+    expect(body).toContain("Open questions:\n1. Which page links to the export?");
+    expect(body).toContain("Plan revision: 2");
+  });
+
+  test("plan_summary with no replan still lists the original plan's open questions (AC3)", async () => {
+    const rig = await actionRig();
+    recordPlanWithRevisions(rig, { questions: ["Which locale?"] }, [
+      { revision: 1, questions: ["Which locale?"] },
+    ]);
+    await rig.run("post_comment", { kind: "plan_summary", from: "plan" });
+    const [body = ""] = await rig.comments();
+    expect(body).toContain("Open questions:\n1. Which locale?");
+    expect(body).toContain("Plan revision: 1");
   });
 
   test("intake_questions carries the introduction, the summary and numbered questions", async () => {

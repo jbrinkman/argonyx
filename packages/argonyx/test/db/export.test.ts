@@ -105,6 +105,42 @@ describe("export", () => {
     expect(e?.payload_hashes.length).toBeGreaterThan(0);
   });
 
+  it("AC5: exports each plan revision's questions with that revision, from insert-only rows", () => {
+    const { store, path, runId } = seeded();
+    const stepId = store.startStep({ runId, path: "plan", stepKey: "plan", kind: "plan" });
+    // Variables, not object literals: the input type gains `questions` with this change.
+    const initial = {
+      stepId,
+      revision: 1,
+      specText: "# spec one",
+      planText: '{"version":1}',
+      reason: "initial",
+      questions: ["Which locale?"],
+    };
+    const replan = {
+      stepId,
+      revision: 2,
+      specText: "# spec two",
+      planText: '{"version":2}',
+      reason: "replan:two",
+      questions: [],
+    };
+    store.recordPlanRevision(initial);
+    store.recordPlanRevision(replan);
+    store.close();
+    const ro = openReadOnlyStore(path);
+    const e = ro.exportRun(runId, { withPayloads: true });
+    ro.close();
+    const [first, second] = e?.plan_revisions ?? [];
+    expect(first).toMatchObject({ revision: 1, reason: "initial" });
+    expect(second).toMatchObject({ revision: 2, reason: "replan:two" });
+    const questionsOf = (row: { questions_hash: string | null } | undefined) =>
+      JSON.parse(e?.payloads?.[row?.questions_hash ?? ""] ?? "null");
+    expect(first?.questions_hash).toEqual(expect.any(String));
+    expect(questionsOf(first)).toEqual(["Which locale?"]);
+    expect(questionsOf(second)).toEqual([]);
+  });
+
   it("returns undefined for an unknown run", () => {
     const { store } = seeded();
     expect(store.exportRun("nope")).toBeUndefined();
