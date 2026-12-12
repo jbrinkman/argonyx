@@ -93,7 +93,7 @@ The commands below are written as `pnpm argonyx ...`. Run them from the reposito
 
    The watcher reads this file when it starts, so restart it after you save. `active_profile` must name a profile you defined; the default name `default` points at nothing until you define it. If a model ID is not in Pi's catalog, the run fails with `model not found`.
 
-   `pnpm argonyx validate` currently cannot check this mapping and prints a `tiers_unchecked` warning for each agent. Those warnings are expected and do not mean the profile is wrong. The mapping is enforced when a run starts.
+   `pnpm argonyx validate` checks this mapping. It reports an error (`unknown_tier`) for each tier an agent uses that the active profile does not map, and an error when `active_profile` names no defined profile. Without a config folder, tiers are not checked and validate prints one `tiers_not_checked` notice instead. The mapping is also enforced when a run starts.
 
 3. **Register a project.**
 
