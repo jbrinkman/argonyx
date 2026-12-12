@@ -248,6 +248,15 @@ describe("workflow security validator (configuration validation)", () => {
       expect(findingFor(run(set), "unreachable_punch_out")).toBeUndefined();
     });
 
+    it("[AC3] does not flag a punch-out named only by an agent on_exhausted", () => {
+      const set = setOf(
+        workflow("reach-agent", [agentStep("s", { onExhausted: "ask" })], {
+          punchOuts: { ask: { message: "a" } },
+        }),
+      );
+      expect(findingFor(run(set), "unreachable_punch_out")).toBeUndefined();
+    });
+
     it("does not flag a punch-out named by an execute_plan on_exhausted", () => {
       const set = setOf(
         workflow(

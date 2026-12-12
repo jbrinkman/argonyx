@@ -90,6 +90,8 @@ export interface AgentStep extends StepBase {
   context: "fresh";
   /** A plan step id: the step's file scope is the union of that plan's task scopes. */
   scopeFrom?: string;
+  /** "fail" or a punch-out name; the run pauses there when attempts run out. */
+  onExhausted?: OnExhausted;
 }
 export interface CheckStep extends StepBase {
   kind: "check";
@@ -210,6 +212,7 @@ const AgentStepSchema = Type.Object({
   commit: Type.Optional(Type.Boolean()),
   context: Type.Optional(Type.Literal("fresh")),
   scope_from: Type.Optional(Str),
+  on_exhausted: Type.Optional(Str),
 });
 const PlanStepSchema = Type.Object({
   plan: Type.Object({
@@ -411,6 +414,7 @@ const STEP_KEYS: Record<(typeof STEP_TYPES)[number], string[]> = {
     "commit",
     "context",
     "scope_from",
+    "on_exhausted",
   ],
   plan: ["plan"],
   execute_plan: ["execute_plan", "policies", "max_replans", "on_exhausted"],
@@ -555,6 +559,7 @@ function parseStep(
         ...(v.inputs ? { inputs: v.inputs } : {}),
         ...(v.gates ? { gates: v.gates } : {}),
         ...(v.scope_from !== undefined ? { scopeFrom: v.scope_from } : {}),
+        ...(v.on_exhausted !== undefined ? { onExhausted: v.on_exhausted } : {}),
         ...parseGuards(v.guards),
         ...(v.timeout_seconds !== undefined ? { timeoutSeconds: v.timeout_seconds } : {}),
       };
