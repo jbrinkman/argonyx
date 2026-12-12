@@ -167,6 +167,17 @@ function findingsOf(result: Record<string, unknown>): string {
   return typeof result.summary === "string" ? result.summary : String(result.status ?? "");
 }
 
+/** A builder's typed request for a wider scope: the paths it needs and why. Evidence, never a grant. */
+function requestOf(result: Record<string, unknown>): Record<string, unknown> {
+  const paths = Array.isArray(result.needed_paths)
+    ? result.needed_paths.filter((p): p is string => typeof p === "string")
+    : undefined;
+  return {
+    ...(paths !== undefined ? { needed_paths: paths } : {}),
+    ...(typeof result.reason === "string" ? { request_reason: result.reason } : {}),
+  };
+}
+
 type TaskOutcome =
   | { k: "accepted" }
   | { k: "stop"; result: StepResult }
@@ -433,6 +444,7 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
           task: task.id,
           reason: "agent_requested_replan",
           findings: findingsOf(result),
+          ...requestOf(result),
           attempts: history.attempts,
         }),
         originStepId: stepId,

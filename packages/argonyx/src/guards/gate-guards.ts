@@ -125,6 +125,10 @@ export function gateListGuard(list: GateListName, git: Git, exec?: ProcessRunner
   return {
     name: `gates.${list}`,
     async evaluate(input) {
+      // An agent that stops to ask for a plan change has unfinished work; its gates are not the point.
+      if ((input.result as { status?: unknown } | undefined)?.status === "replan") {
+        return { outcome: "pass", reason: "replan requested; the gates were not run" };
+      }
       const source = listSource(input, list);
       if (source.gates.length === 0) return emptyList(input, list);
       return verdictOf(await execute(input, source, git, exec));

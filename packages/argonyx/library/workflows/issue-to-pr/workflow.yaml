@@ -98,6 +98,7 @@ steps:
         if: ${{ steps.validate.result.status == 'fail' }}
         agent: builder
         commit: true
+        scope_from: plan
         inputs:
           findings: ${{ steps.validate.artifact }}
         guards:

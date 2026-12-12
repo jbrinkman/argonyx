@@ -310,6 +310,23 @@ describe("rule 5: workflow references", () => {
     });
     expect(result.errors.filter((e) => e.code === "unknown_agent")).toHaveLength(5);
   });
+  it("requires scope_from to name an earlier plan step", async () => {
+    const plan = "    plan: { planner: planner, max_rounds: 1, on_exhausted: fail }";
+    const ok = await validate({
+      agents: okAgents,
+      workflows: {
+        w: wf("  - id: p", plan, "  - id: s", "    agent: a", "    scope_from: p"),
+      },
+    });
+    expect(codes(ok)).not.toContain("invalid_scope_from");
+    const bad = await validate({
+      agents: okAgents,
+      workflows: {
+        w: wf("  - id: s", "    agent: a", "    scope_from: p", "  - id: p", plan),
+      },
+    });
+    expect(codes(bad)).toContain("invalid_scope_from");
+  });
   it("requires execute_plan to name an earlier plan step, including one inside an earlier loop body", async () => {
     const later = await validate({
       agents: okAgents,

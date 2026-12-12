@@ -21,6 +21,7 @@ import {
   storeResult,
 } from "./run-state.js";
 import { buildTaskPrompt, renderRunInput } from "./task-prompt.js";
+import type { EngineDeps } from "./types.js";
 
 export interface AgentStepEnv {
   step: AgentStep;
@@ -30,6 +31,8 @@ export interface AgentStepEnv {
   retrying: boolean;
   /** The task's scope globs, given to guards as `taskScope` (spec 12). */
   taskScope?: string[];
+  /** Replaces the engine's tool policy for this step, for a step whose scope came from a plan. */
+  toolPolicy?: EngineDeps["toolPolicy"];
   /** A snapshot taken once for a caller that runs several attempts of one task (spec 12). */
   snapshot?: WorktreeSnapshot;
 }
@@ -241,7 +244,7 @@ async function runAgentCore(
       },
     });
 
-    const policy = deps.toolPolicy;
+    const policy = env.toolPolicy ?? deps.toolPolicy;
     // One baseline for the whole step: a file a guard flagged on an earlier attempt must not
     // become the baseline of the next one.
     const snapshot =

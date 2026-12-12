@@ -165,6 +165,18 @@ describe("schemas: workflow (R1, D7)", () => {
     ).toBe(true);
   });
 
+  it("parses scope_from on an agent step", () => {
+    const parsed = parseWorkflow({
+      name: "x",
+      steps: [{ id: "a", agent: "b", scope_from: "p" }],
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.steps[0]).toMatchObject({ scopeFrom: "p" });
+    expect(parseWorkflow({ name: "x", steps: [{ id: "a", agent: "b", scope_from: 3 }] }).ok).toBe(
+      false,
+    );
+  });
+
   it("parses policies, guards (including command guards), and limits", () => {
     const parsed = parseWorkflow({
       name: "x",

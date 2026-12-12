@@ -88,6 +88,8 @@ export interface AgentStep extends StepBase {
   timeoutSeconds?: number;
   commit: boolean;
   context: "fresh";
+  /** A plan step id: the step's file scope is the union of that plan's task scopes. */
+  scopeFrom?: string;
 }
 export interface CheckStep extends StepBase {
   kind: "check";
@@ -207,6 +209,7 @@ const AgentStepSchema = Type.Object({
   timeout_seconds: Type.Optional(PositiveInt),
   commit: Type.Optional(Type.Boolean()),
   context: Type.Optional(Type.Literal("fresh")),
+  scope_from: Type.Optional(Str),
 });
 const PlanStepSchema = Type.Object({
   plan: Type.Object({
@@ -399,7 +402,16 @@ const COMMON_STEP_KEYS = ["id", "if"];
 // A loop is keyed by its own name (spec 04 section 5), so `id` is not one of its keys.
 const LOOP_COMMON_STEP_KEYS = ["if"];
 const STEP_KEYS: Record<(typeof STEP_TYPES)[number], string[]> = {
-  agent: ["agent", "inputs", "gates", "guards", "timeout_seconds", "commit", "context"],
+  agent: [
+    "agent",
+    "inputs",
+    "gates",
+    "guards",
+    "timeout_seconds",
+    "commit",
+    "context",
+    "scope_from",
+  ],
   plan: ["plan"],
   execute_plan: ["execute_plan", "policies", "max_replans", "on_exhausted"],
   loop: ["loop", "max_iterations", "until", "on_exhausted", "steps"],
@@ -542,6 +554,7 @@ function parseStep(
         ...ifPart,
         ...(v.inputs ? { inputs: v.inputs } : {}),
         ...(v.gates ? { gates: v.gates } : {}),
+        ...(v.scope_from !== undefined ? { scopeFrom: v.scope_from } : {}),
         ...parseGuards(v.guards),
         ...(v.timeout_seconds !== undefined ? { timeoutSeconds: v.timeout_seconds } : {}),
       };

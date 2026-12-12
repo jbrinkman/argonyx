@@ -50,7 +50,7 @@ Each agent finishes by calling `submit_result`. The result is a JSON object chec
 | Agent | Result fields (required in bold) |
 |---|---|
 | `architect` | **`status`** (`ok` or `blocked`), **`risk`** (`low`, `medium`, `high`), **`summary`**, `commit_type`, `commit_message`, `questions`, `artifact` (the spec, in Markdown), `plan` (summary, tasks, coverage, follow-ups) |
-| `builder` | **`status`** (`done` or `blocked`), **`summary`**, `artifact`, `commit_message` |
+| `builder` | **`status`** (`done`, `blocked`, or `replan`), **`summary`**, `artifact`, `commit_message`, `needed_paths` and `reason` (with `replan`: the paths it needs outside its scope and why; the architect gets them as evidence, and the scope is widened only by a revised plan) |
 | `validator` | **`status`** (`pass`, `fail`, `replan`), **`summary`**, `artifact` (the findings) |
 | `documenter` | **`status`** (`done` or `blocked`), **`summary`**, `artifact`, `commit_message` |
 | `intake` | **`status`** (`ok` or `blocked`), **`summary`**, `questions`, `artifact` (the standardized issue body) |
@@ -70,7 +70,7 @@ Every agent that can write files, and the architect, returns a `commit_message`.
 | `announce-plan` | Posts the plan summary as a comment. |
 | `approve-plan` | Runs only for a `high` risk plan: pauses at `plan-approval`. |
 | `execute` | `execute_plan`: runs the tasks in dependency order with up to 2 replans. Builders and documenters are held to their scope. Builders also may not add binary files and must pass the project's per-task gates. Documenters may add images and other binary files. |
-| `qa` (loop, at most 3 rounds) | `validate` runs the project's final gates, then the validator. When it returns `fail`, `fix` runs the builder with the findings and commits. A `replan` result does not trigger `fix`: `qa-needs-redesign` pauses the run at `qa-replan` at once, because fixing the code cannot satisfy the criteria. After a human answers and removes `needs-human`, the loop validates again. |
+| `qa` (loop, at most 3 rounds) | `validate` runs the project's final gates, then the validator. When it returns `fail`, `fix` runs the builder with the findings and commits, limited to the union of the accepted plan's task scopes (`scope_from: plan`). A `replan` result does not trigger `fix`: `qa-needs-redesign` pauses the run at `qa-replan` at once, because fixing the code cannot satisfy the criteria. After a human answers and removes `needs-human`, the loop validates again. |
 | `deliver` | Commits and pushes, opens the pull request, creates follow-up issues from the plan, posts the pull request and follow-up comments, and sets the `done` marker. |
 
 If the intake agent's output keeps failing validation, the step runs out of attempts and the run fails (there is no punch-out for an exhausted agent step yet); the failure comment says why. On failure the workflow posts a failure comment and sets the `failed` marker. There is no per-task review loop by default. A project that wants one adds a `review` policy in a forked workflow.

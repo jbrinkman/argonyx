@@ -527,3 +527,105 @@ test("[replan] after a pause and approval, a later step reading the plan artifac
   expect(after).toContain("<!-- revised plan -->");
   expect(after).not.toContain("<!-- a plan -->");
 });
+
+// ---- builder back pressure on the plan's scope (vibe-arg-20) ----
+
+const REQUEST = {
+  status: "replan",
+  summary: "the task scope is too narrow",
+  needed_paths: ["test/config/validate-config-repo.test.ts"],
+  reason: "five existing tests fail and live outside the scope",
+};
+const REQUEST_REPLY = { ok: REQUEST };
+const BUILD_REVISED = planOf(
+  [
+    { id: "build", description: "same, with a wider scope", scope: ["src/report/**", "test/**"] },
+    { id: "validate", agent: "validator", deps: ["build"], scope: ["src/**"] },
+  ],
+  "wider plan",
+);
+const BUILD_TWO = planOf([
+  { id: "build" },
+  { id: "validate", agent: "validator", deps: ["build"], scope: ["src/**"] },
+]);
+
+test("[replan] a builder-requested replan happens without consuming its attempt budget", async () => {
+  const { h } = rig({
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }, { ok: BUILD_REVISED }],
+      builder: [REQUEST_REPLY, writes("src/report/a.ts")],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  expect(h.scripted.callsFor("architect")).toHaveLength(2);
+  const exp = exported(h.store, h.runId);
+  // With max_attempts 1, a request that used the attempt would have ended in attempts_exhausted.
+  expect(exp.limit_events.map((e) => e.limit_key)).not.toContain("max_attempts");
+  const attempt = exp.steps.find((s) => s.path === "1/build/attempt1");
+  expect(attempt?.events.find((e) => e.kind === "finished")).toMatchObject({
+    outcome: "completed",
+    reason: "replan",
+  });
+});
+
+test("[replan] the request-evidence reaches the architect: the needed paths and the reason", async () => {
+  const { h } = rig({
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }, { ok: BUILD_REVISED }],
+      builder: [REQUEST_REPLY, writes("src/report/a.ts")],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const task = h.scripted.callsFor("architect")[1]?.task ?? "";
+  expect(task).toContain("test/config/validate-config-repo.test.ts");
+  expect(task).toContain("five existing tests fail and live outside the scope");
+  const hash = exported(h.store, h.runId)
+    .steps.flatMap((s) => s.events)
+    .find((e) => e.kind === "retry" && e.outcome === "replan")?.result_hash;
+  const evidence = JSON.parse(h.store.getPayload(hash as string) as string);
+  expect(evidence).toMatchObject({
+    task: "build",
+    reason: "agent_requested_replan",
+    needed_paths: REQUEST.needed_paths,
+    request_reason: REQUEST.reason,
+  });
+});
+
+test("[replan] a builder-requested replan counts against max_replans and then on_exhausted applies", async () => {
+  const { h } = rig({
+    execute: "    max_replans: 1\n    on_exhausted: stuck\n",
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }, { ok: BUILD_REVISED }],
+      builder: [REQUEST_REPLY, REQUEST_REPLY],
+      validator: [PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({
+    state: "paused",
+    punchOut: "stuck",
+  });
+  // One revision was made; the second request found the budget spent, so no third planner call.
+  expect(h.scripted.callsFor("architect")).toHaveLength(2);
+  expect(h.scripted.callsFor("builder")).toHaveLength(2);
+});
+
+test("[replan] with on_exhausted fail, an exhausted replan bound after builder requests fails the run", async () => {
+  const { h } = rig({
+    execute: "    max_replans: 0\n",
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: BUILD_TWO }],
+      builder: [REQUEST_REPLY],
+      validator: [PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({
+    state: "failed",
+    reason: "replans_exhausted:build",
+  });
+});
