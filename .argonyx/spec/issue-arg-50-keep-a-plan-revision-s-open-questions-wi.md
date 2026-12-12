@@ -1,5 +1,7 @@
 # Persist plan revision questions so plan_summary is not stale
 
+Issue: #50 "Keep a plan revision's open questions with the revision (stale questions in plan_summary after a replan)" (project alias `arg`).
+
 ## Goal
 After a replan, `plan_summary` must show the open questions of the revision whose number it shows. Questions are stored with each `plan_revisions` row. This is a bug fix amending specs 11 and 12 (plan step result and `plan_summary`, introduced by PR #49); the PR names the amended section.
 
@@ -51,3 +53,72 @@ Scope: packages/argonyx/src/plan/handler.ts, packages/argonyx/src/actions/commen
 Read-only check of the whole change against the criteria: tests map to criteria, the migration is numbered and additive, the tables stay insert-only, the blocked path is unchanged, there is no shell command in the plan, and the PR text must cite the amended spec section.
 Acceptance: a report listing each criterion with its test, and any gaps.
 Scope: packages/argonyx/**
+
+## Machine-readable plan
+
+```argonyx-plan
+tasks:
+  - id: write-tests
+    agent: builder
+    description: Write failing tests from the criteria and confirm each fails for the stated reason, using FakeGit and fakeCommands.
+    dependencies: []
+    acceptance_criteria:
+      - plan_summary replan-resolves-question and replan-adds-question tests fail before the implementation (AC1, AC2)
+      - A migration test on an old-schema fixture and an export test asserting questions per revision exist (AC4, AC5)
+      - The existing blocked and open-questions tests are kept (AC3)
+      - No test is skipped (CN1, CN3)
+    scope:
+      - packages/argonyx/test
+  - id: persist-questions
+    agent: builder
+    description: Add migration 0004, update the repository types, recordPlanRevision, the export and accept().
+    dependencies:
+      - write-tests
+    acceptance_criteria:
+      - The migration and export tests pass, and an old-schema database migrates (AC4, AC5)
+      - Update and delete on plan_revisions still abort (AC5)
+    scope:
+      - packages/argonyx/src/db
+      - packages/argonyx/src/plan/handler.ts
+  - id: read-questions
+    agent: builder
+    description: Extend loadPlan to return the latest revision's questions and make planSummary use them on the non-blocked path, with the null-hash fallback to the stored result. Leave the blocked path unchanged.
+    dependencies:
+      - persist-questions
+    acceptance_criteria:
+      - The replan tests and the existing blocked and open-questions tests pass (AC1, AC2, AC3)
+      - A revision without a questions hash keeps the stored result's questions
+    scope:
+      - packages/argonyx/src/plan/handler.ts
+      - packages/argonyx/src/actions/comments.ts
+  - id: validate-change
+    agent: validator
+    description: Read-only check of the whole change against the criteria; the PR text must cite the amended spec section.
+    dependencies:
+      - write-tests
+      - persist-questions
+      - read-questions
+    acceptance_criteria:
+      - Each criterion maps to a named test, and any gaps are reported (CN2, CN3)
+      - The migration is numbered and additive, the tables stay insert-only and the blocked path is unchanged
+    scope:
+      - packages/argonyx
+```
+
+## Validation
+
+Run from the repository root:
+
+```
+pnpm --filter @argonyx/argonyx test db
+pnpm --filter @argonyx/argonyx test actions
+pnpm --filter @argonyx/argonyx test plan
+pnpm build
+pnpm check
+```
+
+The `db` run covers the migration, the insert-only triggers and the export (AC4, AC5). The `actions` run covers `plan_summary` (AC1 to AC3). The `plan` run covers `accept()` and `loadPlan`. `pnpm check` runs the format check, lint, typecheck and unit tests. The integration suite is not part of this change.
+
+## Stage criteria
+
+This is a bug fix that advances S4.5 (audit trail): each plan revision keeps the open questions it carried, in the insert-only store and its export. It changes no stage document.
