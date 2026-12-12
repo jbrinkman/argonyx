@@ -26,6 +26,7 @@ const HASH_COLUMNS = [
   "output_hash",
   "spec_hash",
   "plan_hash",
+  "questions_hash",
   "notice_hash",
 ] as const;
 

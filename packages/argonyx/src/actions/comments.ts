@@ -56,12 +56,14 @@ function planSummary(ctx: RunContext, deps: EngineDeps, args: Record<string, unk
     const loaded = loadPlan(deps.store, ctx.runId, stepId);
     if (!loaded) return failure("no_plan", { step: stepId });
     const { plan, revision } = loaded;
+    // The revision's own questions, so a replan's summary never shows the original plan's.
+    const open = loaded.questions ?? questions;
     body = [
       plan.summary,
       "",
       "Tasks:",
       ...plan.tasks.map((t) => `- ${t.id} (${t.agent}): ${t.description}`),
-      ...(questions.length > 0 ? ["", "Open questions:", numbered(questions)] : []),
+      ...(open.length > 0 ? ["", "Open questions:", numbered(open)] : []),
       "",
       `Follow-ups: ${plan.follow_ups?.length ?? 0}`,
       `Plan revision: ${revision}`,
