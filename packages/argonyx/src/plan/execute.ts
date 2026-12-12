@@ -6,7 +6,7 @@ import { lowered } from "../engine/limits.js";
 import type { StepHandler } from "../engine/registries.js";
 import { emit, newRunState, type RunState } from "../engine/run-state.js";
 import type { EngineDeps, RunContext, StepResult, StepView } from "../engine/types.js";
-import { makeToolPolicy } from "../guards/tool-policy.js";
+import { scopedToolPolicy } from "../guards/tool-policy.js";
 import { checkpoint, sameFingerprint } from "./checkpoint.js";
 import { innerState, loadPlan, runInner, withInputs } from "./handler.js";
 import { orderTasks } from "./order.js";
@@ -238,12 +238,7 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
   // The tool policy is built per task from the task's scope and the project's protected paths.
   const taskDeps: EngineDeps = {
     ...deps,
-    toolPolicy: (call, c) =>
-      makeToolPolicy({
-        worktreePath: c.worktreePath,
-        protectedPaths: deps.projectSettings.protected_paths,
-        taskScope: task.scope,
-      })(call),
+    toolPolicy: scopedToolPolicy(deps.projectSettings.protected_paths, task.scope),
   };
   // One baseline for every attempt of the task, so a file an earlier attempt left outside the
   // scope is reported once and not blamed on the attempt that reverts it. It is stored and reused

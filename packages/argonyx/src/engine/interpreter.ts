@@ -1,5 +1,5 @@
 import type { ActionRef, AgentStep, LoopStep, Step } from "../definitions/schemas.js";
-import { makeToolPolicy } from "../guards/tool-policy.js";
+import { scopedToolPolicy } from "../guards/tool-policy.js";
 import { loadPlan, wrapUntrusted } from "../plan/handler.js";
 import { type AgentStepEnv, pauseAt, runAgentStep } from "./agent-step.js";
 import { lowered } from "./limits.js";
@@ -62,12 +62,7 @@ function scopeFromPlan(
       taskScope,
       // The builder is told its scope, as an `execute_plan` task is, so it need not guess.
       extraInputs: [["scope", wrapUntrusted("scope", taskScope.join("\n"))]],
-      toolPolicy: (call, c) =>
-        makeToolPolicy({
-          worktreePath: c.worktreePath,
-          protectedPaths: deps.projectSettings.protected_paths,
-          taskScope,
-        })(call),
+      toolPolicy: scopedToolPolicy(deps.projectSettings.protected_paths, taskScope),
     },
   };
 }

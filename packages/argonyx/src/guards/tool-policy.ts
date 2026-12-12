@@ -36,3 +36,20 @@ export function makeToolPolicy(options: ToolPolicyOptions): (call: ToolCallInfo)
     return { allow: true };
   };
 }
+
+/**
+ * The `beforeToolCall` policy of an agent step: the project's protected paths, and the task scope
+ * when there is one. Every place that builds a policy goes through here, so the protected-path
+ * wiring cannot differ between them.
+ */
+export function scopedToolPolicy(
+  protectedPaths: readonly string[],
+  taskScope?: readonly string[],
+): (call: ToolCallInfo, ctx: { worktreePath: string }) => ToolDecision {
+  return (call, ctx) =>
+    makeToolPolicy({
+      worktreePath: ctx.worktreePath,
+      protectedPaths,
+      ...(taskScope !== undefined ? { taskScope } : {}),
+    })(call);
+}
