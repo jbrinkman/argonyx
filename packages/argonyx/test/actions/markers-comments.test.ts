@@ -215,6 +215,29 @@ describe("post_comment (R2)", () => {
     expect(body).toContain("Plan revision: 1");
   });
 
+  test("plan_summary for a revision recorded before migration 0004 keeps the stored result's open questions (AC3)", async () => {
+    const rig = await actionRig();
+    recordPlanWithRevisions(rig, { questions: ["Which locale?"] }, [
+      { revision: 1, questions: ["Unrelated per-revision question?"] },
+    ]);
+    // A revision recorded before the migration has no questions hash: show the export that way.
+    const exportRun = rig.store.exportRun.bind(rig.store);
+    rig.store.exportRun = (...args: Parameters<typeof exportRun>) => {
+      const exported = exportRun(...args);
+      return (
+        exported && {
+          ...exported,
+          plan_revisions: exported.plan_revisions.map((p) => ({ ...p, questions_hash: null })),
+        }
+      );
+    };
+    await rig.run("post_comment", { kind: "plan_summary", from: "plan" });
+    const [body = ""] = await rig.comments();
+    expect(body).toContain("Open questions:\n1. Which locale?");
+    expect(body).not.toContain("Unrelated per-revision question?");
+    expect(body).toContain("Plan revision: 1");
+  });
+
   test("intake_questions carries the introduction, the summary and numbered questions", async () => {
     const rig = await actionRig();
     recordStep(rig.store, rig.runId, "intake", "agent", {
