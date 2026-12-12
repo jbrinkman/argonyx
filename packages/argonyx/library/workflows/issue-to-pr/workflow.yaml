@@ -134,7 +134,7 @@ punch_outs:
   intake-needs-input:
     message: The issue is missing information the pipeline needs. Answer the questions in the comment on the issue (or add the details to the issue text), then remove the needs-human label.
   intake-failed:
-    message: Intake could not produce an issue body that follows the standard structure within its attempts (the schema or issue_body guard kept failing). Edit the issue to follow the standard structure, then remove the needs-human label to grant a fresh attempt budget.
+    message: Intake still needed information after three rounds of questions, or standardize ran out of attempts without producing a valid issue body. Add the missing details or edit the issue to follow the standard structure, then remove the needs-human label to grant a fresh budget.
   plan-needs-input:
     message: The architect needs answers before it can plan. Answer in a comment on the issue, then remove the needs-human label.
   plan-approval:
