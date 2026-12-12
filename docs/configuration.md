@@ -109,7 +109,7 @@ profiles:
 
 One profile is active per installation. Precedence: the `--profile` flag, then `ARGONYX_PROFILE`, then `active_profile`. The profile is resolved once per run and snapshotted on the run with a SHA-256 hash.
 
-`argonyx validate` resolves the active profile the same way and reports an error for each tier that an agent uses and the profile does not map (`unknown_tier`, naming the agent, the tier and the profile). An active profile that is not defined is an error that lists the defined profiles, or says that none are defined. With no config folder, tiers are not checked and validate prints one `tiers_not_checked` notice. Validate does not check that a mapped model exists in Pi's catalog. Argonyx imposes no provider or model restriction. `allowed_models` is optional, and a non-empty list rejects any resolved model not on it. Operators are responsible for corporate policy through configuration.
+`argonyx validate` resolves the active profile from `ARGONYX_PROFILE`, then `active_profile` (it takes no `--profile` flag), and reports an error for each tier that an agent uses and the profile does not map (`unknown_tier`, naming the agent, the tier and the profile). An active profile that is not defined is an error that lists the defined profiles, or says that none are defined. With no config folder, tiers are not checked and validate prints one `tiers_not_checked` notice. Validate does not check that a mapped model exists in Pi's catalog. Argonyx imposes no provider or model restriction. `allowed_models` is optional, and a non-empty list rejects any resolved model not on it. Operators are responsible for corporate policy through configuration.
 
 ## Project settings (`projects/<alias>/settings.yaml`)
 
