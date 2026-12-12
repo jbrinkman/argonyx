@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { executeRun } from "../../../src/engine/interpreter.js";
 import { exported } from "../../support/engine/harness.js";
+import type { Reply } from "../../support/engine/scripted-agents.js";
 import { lim, PASS, planOf, rig, writes } from "./rig.js";
 
 const PLAN = planOf([
@@ -101,4 +102,59 @@ test("[scope] a scope_from step shows the builder the union of the task scopes a
   expect(fix?.task).toMatch(/scope[\s\S]*src\/report\/\*\*[\s\S]*lib\/\*\*/);
   expect(build?.task).toContain("src/report/**");
   expect(build?.task).not.toContain("lib/**");
+});
+
+test("[scope] a scope_from step's write tool policy denies a write outside the union and allows one inside it", async () => {
+  const decisions: Array<{ path: string; allow: boolean; reason?: string }> = [];
+  const probing: Reply = (spec, call, hooks) => {
+    for (const path of ["docs/outside.md", "lib/b.ts"]) {
+      const d = hooks.beforeToolCall?.({
+        toolCallId: `c${path}`,
+        toolName: "write",
+        input: { path },
+      });
+      const decision = d as { allow: boolean; reason?: string };
+      decisions.push({
+        path,
+        allow: decision.allow,
+        ...(decision.reason ? { reason: decision.reason } : {}),
+      });
+    }
+    return writes("lib/b.ts", "fix: touch lib")(spec, call, hooks);
+  };
+  const { h } = rig({
+    execute: FIX("plan"),
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: PLAN }],
+      builder: [writes("src/report/a.ts", "feat: add a"), probing],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  // The policy, not the scope guard: the call is refused before any file is written.
+  expect(decisions[0]).toMatchObject({ path: "docs/outside.md", allow: false });
+  expect(decisions[0]?.reason).toContain("scope");
+  expect(decisions[1]).toMatchObject({ path: "lib/b.ts", allow: true });
+});
+
+test("[scope] a scope_from step naming a plan with no accepted revision fails the run with no_plan", async () => {
+  const { h } = rig({
+    execute: FIX("missing-plan"),
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: PLAN }],
+      builder: [writes("src/report/a.ts", "feat: add a")],
+      validator: [PASS],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({
+    state: "failed",
+    reason: "no_plan:missing-plan",
+  });
+  const fix = exported(h.store, h.runId).steps.find((s) => s.step_key === "fix");
+  expect(fix?.events.find((e) => e.kind === "finished")).toMatchObject({
+    outcome: "failed",
+    reason: "no_plan:missing-plan",
+  });
 });
