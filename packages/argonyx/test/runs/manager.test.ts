@@ -275,7 +275,7 @@ test("[run-end] an approved resume clears needs-human, sets running, and continu
   const runId = await started(rig);
   await rig.manager.whenIdle();
   const worktree = rig.store.getRun(runId)?.worktree_path ?? "";
-  await rig.fx.human.comment(rig.key, "Looks good, ship it.");
+  await rig.fx.human.comment(rig.key, "Looks good, ship it.", rig.author);
   const resumed = await rig.manager.resume(rig.project, runId, {
     kind: "approved",
     actor: "alice",
@@ -453,12 +453,12 @@ test("[run-end] a resumed re-run keeps the previous-run filter: comments older t
   const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK, OK, OK] } });
   const first = await started(rig);
   await rig.manager.whenIdle();
-  await rig.fx.human.comment(rig.key, "stale: written before the first run ended");
+  await rig.fx.human.comment(rig.key, "stale: written before the first run ended", rig.author);
   await rig.manager.resume(rig.project, first, { kind: "rejected" });
   await rig.manager.whenIdle();
   expect(state(rig, first)).toBe("failed");
   await new Promise((resolve) => setTimeout(resolve, 25));
-  await rig.fx.human.comment(rig.key, "guidance: written after the first run ended");
+  await rig.fx.human.comment(rig.key, "guidance: written after the first run ended", rig.author);
   const second = await rig.manager.start(
     rig.project,
     await rig.admission(rig.key, { previousRunId: first, resolvedBy: "readmission" }),

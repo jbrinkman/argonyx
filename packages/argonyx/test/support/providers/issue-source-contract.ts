@@ -20,7 +20,8 @@ export interface IssueSourceFixture {
     addMarker(key: string, m: Marker): Promise<void>;
     removeMarker(key: string, m: Marker): Promise<void>;
     close(key: string): Promise<void>;
-    comment(key: string, body: string): Promise<void>;
+    /** The commenter, when the provider records one. */
+    comment(key: string, body: string, author?: string): Promise<void>;
   };
   /** Makes the next operation fail with that kind. */
   failNext(kind: ProviderErrorKind): void;

@@ -197,11 +197,12 @@ export async function createFileIssueSourceFixture(
         );
         await poll();
       },
-      async comment(key, body) {
+      async comment(key, body, author) {
         const path = await pathFor(key);
         const text = await readFile(path, "utf8");
         const next = (text.match(/^### Comment /gm) ?? []).length + 1;
-        const header = `### Comment ${next} · ${new Date().toISOString()}\n${body}\n`;
+        const by = author === undefined ? "" : ` · ${author}`;
+        const header = `### Comment ${next} · ${new Date().toISOString()}${by}\n${body}\n`;
         const heading = /^## Comments$/m.test(text);
         await writeFile(path, heading ? `${text}\n${header}` : `${text}\n## Comments\n\n${header}`);
         await poll();

@@ -50,9 +50,10 @@ function after(createdAt: string, since: string): boolean {
 }
 
 /**
- * The run's input (spec 13 R9). Untrusted issue text for the agents; the engine's own comments
- * are left out, and with a previous run only comments newer than its finish time are kept. Prior
- * artifacts stay in the store and are not placed here.
+ * The run's input (spec 13 R9). Untrusted issue text for the agents. Only comments by the issue's
+ * author are kept (all are dropped when the author is unknown), the engine's own comments are left
+ * out, and with a previous run only comments newer than its finish time are kept. Prior artifacts
+ * stay in the store and are not placed here.
  */
 export function buildRunInput(
   store: Store,
@@ -63,6 +64,7 @@ export function buildRunInput(
   const previous = previousRunId === undefined ? undefined : previousOf(store, previousRunId);
   const original = previousRunId === undefined ? undefined : originalOf(store, previousRunId);
   const comments = issue.comments
+    .filter((c) => issue.author !== undefined && c.author === issue.author)
     .filter((c) => !isEngineComment(c.body))
     .filter((c) => previous?.finishedAt === undefined || after(c.createdAt, previous.finishedAt))
     .map((c) => c.body);

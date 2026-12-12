@@ -41,6 +41,7 @@ Plan summary ...
 
 - Front matter is YAML between the first two `---` lines. Unknown keys and YAML comments are kept when Argonyx rewrites a file.
 - The body runs to the last line that is exactly `## Comments` outside a fenced code block (backticks or tildes). Without that heading the whole remainder is the body.
+- The optional `author` front matter key names the issue's author. Comments are read only from that author: the file provider reports the author on each comment's header, and the run input keeps only comments by the issue author (none when `author` is absent).
 - A comment starts at `### Comment <id> · <ISO time> · <author>`; the author is optional. Lines in comment text that look like those headings are escaped with a backslash when Argonyx writes them, so comment text cannot forge structure. A body line that is exactly `## Comments` outside a fence is escaped the same way, so Argonyx never writes a file whose body is cut off at it; a hand-written file that uses such a line as the heading is still read as having comments.
 - `updated_at` and `created_at` are optional for a hand-written file. `updatedAt` as Argonyx reports it is the later of `updated_at` and the file's modification time, so a plain edit moves it forward.
 

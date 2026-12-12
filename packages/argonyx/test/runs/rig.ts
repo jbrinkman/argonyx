@@ -259,10 +259,12 @@ export async function makeRig(options: RigOptions = {}) {
   const settled: Array<{ runId: string; outcome: string }> = [];
   manager.onSettled((runId, outcome) => void settled.push({ runId, outcome }));
 
+  const author = "alice";
   const key = await fx.human.createIssue({
     title: "Add export",
     body: options.issueBody ?? "Please.",
     markers: ["trigger"],
+    author,
   });
   const admission = async (issueKey = key, extra: Partial<Admission> = {}): Promise<Admission> => {
     const issue = await fx.source.getIssue(issueKey);
@@ -279,6 +281,7 @@ export async function makeRig(options: RigOptions = {}) {
   };
   return {
     root,
+    author,
     repo,
     git: fake,
     store,

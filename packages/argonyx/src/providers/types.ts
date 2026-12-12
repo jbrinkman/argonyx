@@ -32,6 +32,8 @@ export interface Issue extends IssueSummary {
   createdAt: string;
   /** When the trigger marker was set, if the provider can say. */
   triggerAppliedAt?: string;
+  /** The person who opened the issue, when the provider can say. Comments are read only from them. */
+  author?: string;
   comments: readonly Comment[];
 }
 

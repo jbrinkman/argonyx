@@ -30,6 +30,7 @@ export const GET_ISSUE = `query GetIssue($owner: String!, $repo: String!, $n: In
   repository(owner: $owner, name: $repo) {
     issue(number: $n) {
       number title body state createdAt updatedAt
+      author { login }
       labels(first: 50) { nodes { name } }
       comments(first: 100, after: $after) {
         nodes { databaseId body createdAt author { login } }
@@ -271,6 +272,7 @@ export async function fetchIssue(
     (n) => str(record(n.label)?.name) === target.labels.trigger,
   );
   const triggerAppliedAt = markers.has("trigger") ? str(triggerEvents.at(-1)?.createdAt) : "";
+  const author = str(record(first.author)?.login);
   return {
     key,
     title: str(first.title),
@@ -281,6 +283,7 @@ export async function fetchIssue(
     markers,
     attributes: { labels: attributeLabels(names, target.labels) },
     ...(triggerAppliedAt === "" ? {} : { triggerAppliedAt }),
+    ...(author === "" ? {} : { author }),
     comments: comments.slice(0, MAX_COMMENTS),
   };
 }

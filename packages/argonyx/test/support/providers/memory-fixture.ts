@@ -330,8 +330,8 @@ export function createMemoryIssueSourceFixture(
         source.applyMarker(source.issues.get(key) as StoredIssue, m, false, "human");
       },
       close: async (key) => source.close(key),
-      comment: async (key, body) => {
-        source.addComment(key, body, "human");
+      comment: async (key, body, author) => {
+        source.addComment(key, body, author);
       },
     },
     failNext: (kind) => failures.set(kind),
