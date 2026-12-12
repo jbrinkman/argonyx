@@ -190,14 +190,19 @@ async function runStep(
           ...(out.detail !== undefined ? { detail: out.detail } : {}),
         });
         if (out.inputPatch?.body !== undefined) {
-          ctx.input.body = out.inputPatch.body;
+          const { body, original } = out.inputPatch;
+          ctx.input.body = body;
+          if (original !== undefined) ctx.input.original = original;
           deps.store.appendRunEvent({
             runId: ctx.runId,
             kind: "issue_body_updated",
             detail: {
               action: ref.name,
               step: step.id,
-              body_hash: deps.store.putPayload(out.inputPatch.body, "issue_body"),
+              body_hash: deps.store.putPayload(body, "issue_body"),
+              ...(original !== undefined
+                ? { original_hash: deps.store.putPayload(original, "original_issue") }
+                : {}),
             },
           });
         }

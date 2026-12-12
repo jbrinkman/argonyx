@@ -77,12 +77,14 @@ export function updateIssueAction(env: ActionEnv): EngineAction {
               before_hash: detail.beforeHash,
               after_hash: detail.afterHash,
               body_hash: deps.store.putPayload(artifact, "issue_body"),
+              // The engine's own record of the original, read back on resume and by later runs.
+              original_hash: deps.store.putPayload(ctx.input.body, "original_issue"),
             },
           });
           return {};
         },
       });
-      return { ok: true, detail, inputPatch: { body: artifact } };
+      return { ok: true, detail, inputPatch: { body: artifact, original: ctx.input.body } };
     },
   };
 }

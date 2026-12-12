@@ -19,7 +19,7 @@ export interface ActionOutcome {
   ok: boolean;
   detail?: unknown;
   /** The standardized issue body replaces the original for every later step. */
-  inputPatch?: { body?: string };
+  inputPatch?: { body?: string; original?: string };
   /** Limit notices the action emitted; a failing action's reach the run's failure comment. */
   notices?: string[];
 }

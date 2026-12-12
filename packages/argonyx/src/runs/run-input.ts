@@ -30,6 +30,20 @@ function previousOf(
   };
 }
 
+/**
+ * The original issue text a run recorded when it rewrote the body (spec 53). Read from the run's
+ * own `issue_body_updated` record, never from the tracker comment. The latest such event wins.
+ */
+export function originalOf(store: Store, runId: string): string | undefined {
+  const events = store.exportRun(runId)?.events ?? [];
+  for (const event of [...events].reverse()) {
+    if (event.kind !== "issue_body_updated") continue;
+    const hash = (JSON.parse(event.detail ?? "{}") as { original_hash?: string }).original_hash;
+    if (hash !== undefined) return store.getPayload(hash);
+  }
+  return undefined;
+}
+
 /** Both times are ISO-8601 (the store's `at` columns and provider timestamps). */
 function after(createdAt: string, since: string): boolean {
   return Date.parse(createdAt) > Date.parse(since);
@@ -47,6 +61,7 @@ export function buildRunInput(
   previousRunId?: string,
 ): RunInput {
   const previous = previousRunId === undefined ? undefined : previousOf(store, previousRunId);
+  const original = previousRunId === undefined ? undefined : originalOf(store, previousRunId);
   const comments = issue.comments
     .filter((c) => !isEngineComment(c.body))
     .filter((c) => previous?.finishedAt === undefined || after(c.createdAt, previous.finishedAt))
@@ -55,6 +70,7 @@ export function buildRunInput(
     issueKey: `${project.record.alias}-${issue.key}`,
     title: issue.title,
     body: issue.body,
+    ...(original !== undefined ? { original } : {}),
     comments,
     ...(previous?.input ? { previous: previous.input } : {}),
   };
