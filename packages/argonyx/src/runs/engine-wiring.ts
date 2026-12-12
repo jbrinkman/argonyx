@@ -11,7 +11,10 @@ import {
   KNOWN_GUARDS,
   KNOWN_TOOLS,
   validateDefinitions,
+  validateWorkflowSecurity,
   type WorkflowDef,
+  type WorkflowRuleId,
+  type WorkflowSeverity,
 } from "../definitions/index.js";
 import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps } from "../engine/types.js";
@@ -33,12 +36,42 @@ function format(issue: Issue): string {
 }
 
 /**
+ * Runs the workflow rules over every workflow and converts each finding to an `Issue`. Each
+ * workflow is checked alone, so its finding names it through its own provenance locator. A
+ * finding of severity `error` goes to `errors`, one of severity `warning` to `warnings`.
+ */
+export function workflowIssues(
+  set: DefinitionSet,
+  severities: Partial<Record<WorkflowRuleId, WorkflowSeverity>> = {},
+): { errors: Issue[]; warnings: Issue[] } {
+  const errors: Issue[] = [];
+  const warnings: Issue[] = [];
+  for (const workflow of set.workflows.values()) {
+    const single: DefinitionSet = {
+      ...set,
+      workflows: new Map([[workflow.name, workflow]]),
+    };
+    for (const finding of validateWorkflowSecurity(single, { severities })) {
+      const issue: Issue = {
+        code: finding.id,
+        locator: `${workflow.provenance.locator}#${finding.stepPath}`,
+        message: `${finding.message}. ${finding.change}`,
+      };
+      (finding.severity === "error" ? errors : warnings).push(issue);
+    }
+  }
+  return { errors, warnings };
+}
+
+/**
  * Validates the definitions the watcher loaded at start against the real name sets and the run's
- * active profile. Nothing is read here: the set is the one every run of this watcher uses.
+ * active profile, then runs the workflow rules with the project's severities. Nothing is read
+ * here: the set is the one every run of this watcher uses.
  */
 export function checkRunDefinitions(input: {
   library: LoadedLibrary;
   profile: ResolvedProfile;
+  workflowRules?: Partial<Record<WorkflowRuleId, WorkflowSeverity>>;
 }): LoadedDefinitions {
   const { set, report } = input.library;
   const result = validateDefinitions(
@@ -53,7 +86,12 @@ export function checkRunDefinitions(input: {
     },
     report,
   );
-  return { set, errors: result.errors.map(format), warnings: result.warnings.map(format) };
+  const rules = workflowIssues(set, input.workflowRules);
+  return {
+    set,
+    errors: [...result.errors, ...rules.errors].map(format),
+    warnings: [...result.warnings, ...rules.warnings].map(format),
+  };
 }
 
 export interface EngineWiring {

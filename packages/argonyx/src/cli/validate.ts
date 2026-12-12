@@ -15,9 +15,12 @@ import {
   KNOWN_TOOLS,
   loadDefinitions,
   validateDefinitions,
+  type WorkflowRuleId,
+  type WorkflowSeverity,
 } from "../definitions/index.js";
 import type { DefinitionSet } from "../definitions/resolve.js";
 import type { PathEnv } from "../paths.js";
+import { workflowIssues } from "../runs/engine-wiring.js";
 import { requireConfigFolder, shippedLibraryDir } from "./config-folder.js";
 
 export interface ValidateDeps {
@@ -81,7 +84,13 @@ function tierCheck(set: DefinitionSet, user: UserSettings, env: NodeJS.ProcessEn
 async function settingsIssues(
   configDir: string,
   only: string | undefined,
-): Promise<{ errors: Issue[]; warnings: Issue[]; user: UserSettings }> {
+): Promise<{
+  errors: Issue[];
+  warnings: Issue[];
+  user: UserSettings;
+  /** The `workflow_rules` of the project named by `--project`; empty otherwise. */
+  workflowRules: Partial<Record<WorkflowRuleId, WorkflowSeverity>>;
+}> {
   const errors: Issue[] = [];
   const warnings: Issue[] = [];
   const add = (file: string, found: { errors: string[]; warnings: string[] }): void => {
@@ -102,12 +111,14 @@ async function settingsIssues(
     }
     aliases = list.projects.map((p) => p.alias);
   }
+  let workflowRules: Partial<Record<WorkflowRuleId, WorkflowSeverity>> = {};
   for (const alias of aliases) {
     const file = projectSettingsPath(alias);
     const read = await readProjectSettings({ configDir, alias });
     add(file, read.ok ? { errors: [], warnings: read.warnings } : read);
+    if (read.ok && alias === only) workflowRules = read.settings.workflow_rules;
   }
-  return { errors, warnings, user: user.settings };
+  return { errors, warnings, user: user.settings, workflowRules };
 }
 
 /** `argonyx validate`: load and validate every definition, report all problems, exit 1 on any error. */
@@ -185,7 +196,15 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
       // The validator's per-agent `tiers_unchecked` is replaced by the one notice below.
       const warnings = result.warnings.filter((w) => w.code !== "tiers_unchecked");
       if (settings === undefined) warnings.push(NO_CONFIG_NOTICE);
-      const errors = [...result.errors, ...(tier?.errors ?? []), ...(settings?.errors ?? [])];
+      // Workflow rules run with the project's severities, so a project can raise a finding to error.
+      const rules = workflowIssues(loaded.set, settings?.workflowRules);
+      warnings.push(...rules.warnings);
+      const errors = [
+        ...result.errors,
+        ...rules.errors,
+        ...(tier?.errors ?? []),
+        ...(settings?.errors ?? []),
+      ];
       warnings.push(...(settings?.warnings ?? []));
       if (options.json) {
         deps.write(JSON.stringify({ errors, warnings }, null, 2));
