@@ -199,6 +199,8 @@ export interface PlanRevisionRow {
   revision: number;
   spec_hash: string;
   plan_hash: string;
+  /** Null for a revision recorded before migration 0004. */
+  questions_hash: string | null;
   reason: string | null;
   at: string;
 }

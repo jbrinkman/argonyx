@@ -33,6 +33,8 @@ export interface PlanRevisionInput {
   revision: number;
   specText: string;
   planText: string;
+  /** The open questions the revision carried; an empty list is recorded as such. */
+  questions?: string[];
   reason?: string;
 }
 
@@ -85,14 +87,16 @@ export function checksRepo(ctx: Ctx) {
     recordPlanRevision(input: PlanRevisionInput): void {
       const step = requireStep(ctx, input.stepId);
       db.run(
-        `INSERT INTO plan_revisions (run_id, step_id, revision, spec_hash, plan_hash, reason)
-         VALUES (:runId, :stepId, :revision, :specHash, :planHash, :reason)`,
+        `INSERT INTO plan_revisions
+           (run_id, step_id, revision, spec_hash, plan_hash, questions_hash, reason)
+         VALUES (:runId, :stepId, :revision, :specHash, :planHash, :questionsHash, :reason)`,
         {
           runId: step.run_id,
           stepId: input.stepId,
           revision: input.revision,
           specHash: putPayload(ctx, input.specText, "spec"),
           planHash: putPayload(ctx, input.planText, "plan"),
+          questionsHash: putPayload(ctx, JSON.stringify(input.questions ?? []), "plan_questions"),
           reason: redactOpt(ctx, input.reason),
         },
       );

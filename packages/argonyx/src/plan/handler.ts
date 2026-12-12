@@ -420,6 +420,7 @@ export async function accept(
     revision,
     specText: envelope.artifact,
     planText: JSON.stringify(envelope.plan),
+    questions: envelope.questions ?? [],
     reason,
   });
   return {
