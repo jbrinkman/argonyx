@@ -30,6 +30,17 @@ async function validate(box: Sandbox, builtIn: string, args: string[] = []) {
   return { out: lines.join("\n"), exitCode };
 }
 
+/** A settings file whose active profile maps the two tiers the built-in library uses. */
+const FULL_PROFILE = [
+  "active_profile: full",
+  "profiles:",
+  "  full:",
+  "    tiers:",
+  "      reasoning: example-reasoning-model",
+  "      build: example-build-model",
+  "",
+].join("\n");
+
 async function setup() {
   const box = await sandbox();
   roots.push(box.root);
@@ -50,6 +61,7 @@ describe("validate reads the config folder (vibe-arg-18 D1)", () => {
   it("reads a project's overrides from projects/<alias> with --project", async () => {
     const { box, builtIn } = await setup();
     put(box.configRepo, "projects/arg/agents/bad/agent.md", BAD_AGENT);
+    put(box.configRepo, "settings.yaml", FULL_PROFILE);
     expect((await validate(box, builtIn)).exitCode).toBe(0);
     const { out, exitCode } = await validate(box, builtIn, ["--project", "arg"]);
     expect(exitCode).toBe(1);
@@ -59,8 +71,9 @@ describe("validate reads the config folder (vibe-arg-18 D1)", () => {
   it("an explicit --user-library wins over the config folder", async () => {
     const { box, builtIn } = await setup();
     put(box.configRepo, "agents/bad/agent.md", BAD_AGENT);
+    put(box.configRepo, "settings.yaml", FULL_PROFILE);
     const clean = join(box.root, "explicit");
-    put(clean, "agents/ok/agent.md", agentMd("ok"));
+    put(clean, "agents/ok/agent.md", agentMd("ok", { tier: "build" }));
     const { out, exitCode } = await validate(box, builtIn, ["--user-library", clean]);
     expect(exitCode).toBe(0);
     expect(out).not.toContain("unknown_tool");
@@ -93,6 +106,7 @@ describe("validate reads the config folder (vibe-arg-18 D1)", () => {
     const { box, builtIn } = await setup();
     await mkdir(box.configRepo, { recursive: true });
     await writeFile(join(box.configRepo, "projects.yaml"), "projects: []\n");
+    put(box.configRepo, "settings.yaml", FULL_PROFILE);
     expect((await validate(box, builtIn)).exitCode).toBe(0);
   });
 
@@ -121,7 +135,7 @@ describe("validate reads the config folder (vibe-arg-18 D1)", () => {
     it("an unknown settings key is a warning, not an error", async () => {
       const { box, builtIn } = await setup();
       await mkdir(box.configRepo, { recursive: true });
-      await writeFile(join(box.configRepo, "settings.yaml"), "not_a_setting: 1\n");
+      await writeFile(join(box.configRepo, "settings.yaml"), `${FULL_PROFILE}not_a_setting: 1\n`);
       const { out, exitCode } = await validate(box, builtIn);
       expect(exitCode).toBe(0);
       expect(out).toContain("not_a_setting");
@@ -151,7 +165,7 @@ describe("validate reads the config folder (vibe-arg-18 D1)", () => {
     it("valid settings and a registered project without a settings file validate cleanly", async () => {
       const { box, builtIn } = await setup();
       await mkdir(box.configRepo, { recursive: true });
-      await writeFile(join(box.configRepo, "settings.yaml"), "# mine\n");
+      await writeFile(join(box.configRepo, "settings.yaml"), `# mine\n${FULL_PROFILE}`);
       await writeFile(join(box.configRepo, "projects.yaml"), REGISTERED);
       expect((await validate(box, builtIn)).exitCode).toBe(0);
     });

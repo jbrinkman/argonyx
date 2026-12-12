@@ -77,7 +77,7 @@ An agent references its skills. A workflow references every agent it names (step
 
 ## Validation
 
-`argonyx validate [--project <alias>] [--user-library <path>] [--json]` loads and validates every layer, and also checks `settings.yaml` and the `projects/<alias>/settings.yaml` of the `--project` (else every registered project) for invalid YAML and values (unknown keys are warnings). It prints every error and warning with its locator and exits 1 on any error. `--project` reads that project's overrides from `projects/<alias>/` in the config folder. `--user-library` is a folder to read instead of the config folder. Until a profile exists (spec 08), the tier set is empty, so the tier check is skipped with a `tiers_unchecked` warning.
+`argonyx validate [--project <alias>] [--user-library <path>] [--json]` loads and validates every layer, and also checks `settings.yaml` and the `projects/<alias>/settings.yaml` of the `--project` (else every registered project) for invalid YAML and values (unknown keys are warnings). It prints every error and warning with its locator and exits 1 on any error. `--project` reads that project's overrides from `projects/<alias>/` in the config folder. `--user-library` is a folder to read instead of the config folder. The tier check uses the active profile: each tier an agent uses that the profile does not map is an `unknown_tier` error. Without a config folder, tiers are not checked and validate prints one `tiers_not_checked` notice.
 
 Load problems (missing required fields, unknown keys as warnings, duplicate names in a layer, loops and plans without their bounds, a bad `extensions` list) and validator rules arrive in one report.
 

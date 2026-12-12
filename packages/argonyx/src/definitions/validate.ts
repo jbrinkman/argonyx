@@ -5,8 +5,13 @@ import type { GuardRef, Issue, Policy, Step } from "./schemas.js";
 
 export interface ValidationContext {
   knownTools: Set<string>;
-  /** From the active profile. An empty set skips the tier check and reports a warning. */
+  /**
+   * The tiers the active profile maps. Without `profile`, an empty set skips the tier check with a
+   * warning; with `profile`, an empty set makes every tier an agent uses an `unknown_tier` error.
+   */
   tiers: Set<string>;
+  /** The active profile's name, named in tier errors. Absent when no profile was resolved. */
+  profile?: string;
   knownActions: Set<string>;
   knownGuards: Set<string>;
   knownChecks: Set<string>;
@@ -108,16 +113,20 @@ function validateAgent(
       at(),
     );
   } else if (agent.model === undefined && agent.tier !== undefined) {
-    if (context.tiers.size === 0) {
+    if (context.tiers.size === 0 && context.profile === undefined) {
       out.warn(
         "tiers_unchecked",
         `no tiers are known, so tier "${agent.tier}" of agent "${agent.name}" was not checked`,
         at("tier"),
       );
     } else if (!context.tiers.has(agent.tier)) {
+      const which =
+        context.profile === undefined
+          ? "the active profile does not define"
+          : `the active profile "${context.profile}" does not map`;
       out.error(
         "unknown_tier",
-        `agent "${agent.name}" uses tier "${agent.tier}", which the active profile does not define`,
+        `agent "${agent.name}" uses tier "${agent.tier}", which ${which}`,
         at("tier"),
       );
     }

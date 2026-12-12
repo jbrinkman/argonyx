@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
+import { missingTiers, resolveProfile } from "../config/profiles.js";
 import { projectSettingsPath, readProjectSettings } from "../config/project-settings-reader.js";
 import { readProjectList } from "../config/registry.js";
-import { loadUserSettings } from "../config/user-settings.js";
+import { loadUserSettings, type UserSettings } from "../config/user-settings.js";
 import {
   EXPECTED_LIBRARY_SCHEMA_VERSION,
   FsSource,
@@ -15,6 +16,7 @@ import {
   loadDefinitions,
   validateDefinitions,
 } from "../definitions/index.js";
+import type { DefinitionSet } from "../definitions/resolve.js";
 import type { PathEnv } from "../paths.js";
 import { requireConfigFolder, shippedLibraryDir } from "./config-folder.js";
 
@@ -31,6 +33,47 @@ function format(kind: "error" | "warning", issue: Issue): string {
   return `${kind} ${issue.code} ${issue.locator}: ${issue.message}`;
 }
 
+/** Reported once, in place of the per-agent `tiers_unchecked` warnings, when there is no config folder. */
+const NO_CONFIG_NOTICE: Issue = {
+  code: "tiers_not_checked",
+  locator: "config folder",
+  message: "tiers were not checked because there is no config folder, so no profile is active",
+};
+
+interface TierCheck {
+  /** Present when a profile resolved: the tiers the agents use that it maps, and its name. */
+  context?: { tiers: Set<string>; profile: string };
+  errors: Issue[];
+}
+
+/**
+ * The active profile (`ARGONYX_PROFILE`, else `active_profile`) and the tiers the agents use that it
+ * maps. A profile that does not resolve is an error, and the agents' tiers are then not checked.
+ */
+function tierCheck(set: DefinitionSet, user: UserSettings, env: NodeJS.ProcessEnv): TierCheck {
+  const resolved = resolveProfile(user, { env: env.ARGONYX_PROFILE });
+  if (!resolved.ok) {
+    const none =
+      Object.keys(user.profiles).length === 0 ? "; no profiles are defined in settings.yaml" : "";
+    return {
+      errors: [
+        { code: "unknown_profile", locator: "settings.yaml", message: `${resolved.error}${none}` },
+      ],
+    };
+  }
+  const used = [...set.agents.values()].flatMap((agent) =>
+    agent.model === undefined && agent.tier !== undefined ? [agent.tier] : [],
+  );
+  const unmapped = new Set(missingTiers(resolved.profile, used));
+  return {
+    context: {
+      profile: resolved.profile.name,
+      tiers: new Set(used.filter((tier) => !unmapped.has(tier))),
+    },
+    errors: [],
+  };
+}
+
 /**
  * Problems in `settings.yaml` and in each project's `projects/<alias>/settings.yaml`: the project
  * named by `--project`, else every registered project. The messages already name their file.
@@ -38,7 +81,7 @@ function format(kind: "error" | "warning", issue: Issue): string {
 async function settingsIssues(
   configDir: string,
   only: string | undefined,
-): Promise<{ errors: Issue[]; warnings: Issue[] }> {
+): Promise<{ errors: Issue[]; warnings: Issue[]; user: UserSettings }> {
   const errors: Issue[] = [];
   const warnings: Issue[] = [];
   const add = (file: string, found: { errors: string[]; warnings: string[] }): void => {
@@ -48,7 +91,8 @@ async function settingsIssues(
       warnings.push({ code: "settings_warning", locator: file, message });
     }
   };
-  add("settings.yaml", await loadUserSettings(configDir));
+  const user = await loadUserSettings(configDir);
+  add("settings.yaml", user);
   let aliases: string[];
   if (only !== undefined) aliases = [only];
   else {
@@ -63,7 +107,7 @@ async function settingsIssues(
     const read = await readProjectSettings({ configDir, alias });
     add(file, read.ok ? { errors: [], warnings: read.warnings } : read);
   }
-  return { errors, warnings };
+  return { errors, warnings, user: user.settings };
 }
 
 /** `argonyx validate`: load and validate every definition, report all problems, exit 1 on any error. */
@@ -117,11 +161,20 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
         process.exitCode = 1;
         return;
       }
+      // Settings are part of what `validate` promises to check: the user file and each project's.
+      const settings =
+        configDir !== undefined && existsSync(configDir)
+          ? await settingsIssues(configDir, options.project)
+          : undefined;
+      const tier = settings
+        ? tierCheck(loaded.set, settings.user, deps.pathEnv?.env ?? process.env)
+        : undefined;
       const result = validateDefinitions(
         loaded.set,
         {
           knownTools: new Set(KNOWN_TOOLS),
-          tiers: new Set(),
+          tiers: tier?.context?.tiers ?? new Set(),
+          ...(tier?.context ? { profile: tier.context.profile } : {}),
           knownActions: new Set(KNOWN_ACTIONS),
           knownGuards: new Set(KNOWN_GUARDS),
           knownChecks: new Set(KNOWN_CHECKS),
@@ -129,13 +182,11 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
         },
         loaded.report,
       );
-      // Settings are part of what `validate` promises to check: the user file and each project's.
-      const settings =
-        configDir !== undefined && existsSync(configDir)
-          ? await settingsIssues(configDir, options.project)
-          : { errors: [], warnings: [] };
-      const errors = [...result.errors, ...settings.errors];
-      const warnings = [...result.warnings, ...settings.warnings];
+      // The validator's per-agent `tiers_unchecked` is replaced by the one notice below.
+      const warnings = result.warnings.filter((w) => w.code !== "tiers_unchecked");
+      if (settings === undefined) warnings.push(NO_CONFIG_NOTICE);
+      const errors = [...result.errors, ...(tier?.errors ?? []), ...(settings?.errors ?? [])];
+      warnings.push(...(settings?.warnings ?? []));
       if (options.json) {
         deps.write(JSON.stringify({ errors, warnings }, null, 2));
       } else {

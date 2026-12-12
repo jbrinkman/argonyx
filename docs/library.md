@@ -19,7 +19,7 @@ No evals ship yet. Every run records each definition's eval status as `never_eva
 
 ## Tiers
 
-The agents use two tiers, `reasoning` and `build`. The active profile must map both to a model (see [configuration](configuration.md#profiles)), and a run fails before it starts when it does not.
+The agents use two tiers, `reasoning` and `build`. The active profile must map both to a model (see [configuration](configuration.md#profiles)), and a run fails before it starts when it does not. `argonyx validate` reports an unmapped tier as an `unknown_tier` error for each agent that uses it.
 
 ```yaml
 profiles:

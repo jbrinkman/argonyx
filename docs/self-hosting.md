@@ -39,7 +39,7 @@ profiles:
       build: provider/model-id
 ```
 
-Restart the watcher after you save: settings are read once, when it starts. A run fails before it starts when the active profile does not map both tiers. `argonyx validate` reads the config folder as it is on disk and checks `settings.yaml`, each project's settings, and the definitions for syntax and valid values. It does not check that the active profile maps every tier an agent uses; that is reported when a run starts.
+Restart the watcher after you save: settings are read once, when it starts. A run fails before it starts when the active profile does not map both tiers. `argonyx validate` reads the config folder as it is on disk and checks `settings.yaml`, each project's settings, and the definitions for syntax and valid values. It also reports an error for each tier an agent uses that the active profile does not map, so a missing mapping shows before a run starts. It does not check that a mapped model exists in Pi's catalog.
 
 ## 5. Create the labels
 
