@@ -82,6 +82,8 @@ verdict that is not `pass` decides.
 
 Guards are engine code. Agent output cannot name, skip, or reorder them.
 
+Definitions are also checked for patterns that weaken these guards, such as write tools without a post guard. See [workflow security rules](workflow-security.md).
+
 ## Punch-outs, pause, and resume
 
 A `punch_out` step finishes with outcome `punched_out`, appends a `paused` run event, and returns

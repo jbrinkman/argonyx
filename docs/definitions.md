@@ -93,6 +93,8 @@ Load problems (missing required fields, unknown keys as warnings, duplicate name
 | 8 Planners | `planner_plannable` |
 | 9 Plan before execute | `no_plan_step` |
 
+Workflow security rules are a separate check that runs in the same report. They are configuration validation and do not change the table above. See [workflow security rules](workflow-security.md).
+
 ## Known names
 
 The MVP name sets live in `src/definitions/known-names.ts`: tools, guards (and the `gates_run:` and `gates_verify:` prefixes), checks, and actions. Specs 10, 11, and 15 each test that their registry resolves exactly these names.

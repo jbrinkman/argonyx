@@ -330,8 +330,13 @@ export class RunManager {
         return { ok: false, reason: "provider_unavailable", detail };
       }
 
-      const loaded = checkRunDefinitions({ library: project.library, profile: profile.profile });
+      const loaded = checkRunDefinitions({
+        library: project.library,
+        profile: profile.profile,
+        workflowRules: project.projectSettings.settings.workflow_rules,
+      });
       this.recordDefinitions(runId, loaded.set);
+      for (const warning of loaded.warnings) this.deps.logger.warn({ run_id: runId }, warning);
       const workflow = loaded.set.workflows.get(admission.workflowName);
       const errors = [
         ...loaded.errors,
@@ -955,7 +960,12 @@ export class RunManager {
         return { ok: true, runId };
       };
       if (!profile.ok) return refuse(profile.error);
-      const loaded = checkRunDefinitions({ library: project.library, profile: profile.profile });
+      const loaded = checkRunDefinitions({
+        library: project.library,
+        profile: profile.profile,
+        workflowRules: project.projectSettings.settings.workflow_rules,
+      });
+      for (const warning of loaded.warnings) deps.logger.warn({ run_id: runId }, warning);
       const workflow = loaded.set.workflows.get(run.workflow);
       if (loaded.errors.length > 0 || !workflow) {
         const detail = [
