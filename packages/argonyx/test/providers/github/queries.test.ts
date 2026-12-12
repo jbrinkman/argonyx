@@ -5,6 +5,7 @@ import {
   fetchIssue,
   fetchIssueStates,
   fetchMarkerTimeline,
+  GET_ISSUE,
   listAdmittable,
 } from "../../../src/providers/github/queries.js";
 import type { ExecFn, ExecResult } from "../../../src/providers/registry.js";
@@ -207,6 +208,18 @@ describe("fetchIssue", () => {
     expect(issue?.comments.map((c) => c.id)).toEqual(["1", "2"]);
     expect(issue?.comments[0]?.author).toBe("alice");
     expect(issue?.comments[1]?.author).toBeUndefined();
+  });
+
+  it("maps the issue's own author login to Issue.author, and leaves it unset when the login is null", async () => {
+    const s = scripted([ok({ repository: { issue: issueNode({ author: { login: "alice" } }) } })]);
+    expect((await fetchIssue(s.ctx, target, "5"))?.author).toBe("alice");
+    const t = scripted([ok({ repository: { issue: issueNode({ author: null }) } })]);
+    expect((await fetchIssue(t.ctx, target, "5"))?.author).toBeUndefined();
+  });
+
+  it("GET_ISSUE selects the issue's own author login, not only the comments' authors", () => {
+    const issueHead = GET_ISSUE.slice(0, GET_ISSUE.indexOf("comments("));
+    expect(issueHead).toMatch(/author\s*\{\s*login\s*\}/);
   });
 
   it("omits triggerAppliedAt when the trigger marker is not on the issue", async () => {

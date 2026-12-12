@@ -126,7 +126,7 @@ describe("update_issue (R5b)", () => {
     const rig = await rigWithIntake();
     const before = (await rig.fx.source.getIssue(rig.key))?.body ?? "";
     const out = await rig.run("update_issue", { from: "intake" });
-    expect(out.inputPatch).toEqual({ body: GOOD_ISSUE });
+    expect(out.inputPatch).toEqual({ body: GOOD_ISSUE, original: ORIGINAL });
     expect(out.detail).toEqual({ beforeHash: sha256(before), afterHash: sha256(GOOD_ISSUE) });
     const events = (rig.store.exportRun(rig.runId)?.events ?? []).filter(
       (e) => e.kind === "issue_body_updated",
@@ -134,5 +134,26 @@ describe("update_issue (R5b)", () => {
     expect(events).toHaveLength(1);
     const detail = JSON.parse(events[0]?.detail ?? "{}");
     expect(detail).toMatchObject({ before_hash: sha256(before), after_hash: sha256(GOOD_ISSUE) });
+  });
+
+  test("the original body is stored as original_issue and its hash is on the issue_body_updated event, so the run reads it back without the tracker comment", async () => {
+    const rig = await rigWithIntake();
+    await rig.run("update_issue", { from: "intake" });
+    const events = (rig.store.exportRun(rig.runId)?.events ?? []).filter(
+      (e) => e.kind === "issue_body_updated",
+    );
+    expect(events).toHaveLength(1);
+    const detail = JSON.parse(events[0]?.detail ?? "{}") as { original_hash?: string };
+    expect(detail.original_hash).toBe(sha256(ORIGINAL));
+    expect(rig.store.getPayload(detail.original_hash ?? "")).toBe(ORIGINAL);
+  });
+
+  test("an identical body returns no original, since nothing was rewritten", async () => {
+    const rig = await actionRig();
+    rig.ctx.input.body = GOOD_ISSUE;
+    await rig.fx.source.updateBody(rig.key, GOOD_ISSUE);
+    recordStep(rig.store, rig.runId, "intake", "agent", { status: "ok", artifact: GOOD_ISSUE });
+    const out = await rig.run("update_issue", { from: "intake" });
+    expect(out.inputPatch).toEqual({ body: GOOD_ISSUE });
   });
 });

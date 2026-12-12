@@ -63,6 +63,7 @@ interface StoredIssue {
   updatedAt: string;
   comments: Comment[];
   events: MarkerEvent[];
+  author?: string;
 }
 
 class FailureInjector {
@@ -133,6 +134,7 @@ export class MemoryIssueSource implements IssueSource {
     body: string;
     labels?: readonly string[];
     markers?: Marker[];
+    author?: string;
   }): string {
     const key = String(++this.counter);
     const at = this.clock.now();
@@ -147,6 +149,7 @@ export class MemoryIssueSource implements IssueSource {
       updatedAt: at,
       comments: [],
       events: [],
+      ...(i.author === undefined ? {} : { author: i.author }),
     };
     this.issues.set(key, issue);
     for (const m of i.markers ?? []) this.applyMarker(issue, m, true, "human");
@@ -211,7 +214,14 @@ export class MemoryIssueSource implements IssueSource {
     const comments = this.flaws.has("commentsReversed")
       ? [...i.comments].reverse()
       : [...i.comments];
-    return { ...this.summary(i), body: i.body, state: i.state, createdAt: i.createdAt, comments };
+    return {
+      ...this.summary(i),
+      body: i.body,
+      state: i.state,
+      createdAt: i.createdAt,
+      comments,
+      ...(i.author === undefined ? {} : { author: i.author }),
+    };
   }
 
   async getIssueStates(keys: readonly string[]): Promise<ReadonlyMap<string, IssueState>> {

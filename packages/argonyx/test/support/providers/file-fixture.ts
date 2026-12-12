@@ -175,6 +175,12 @@ export async function createFileIssueSourceFixture(
           body: i.body,
           ...(i.labels ? { labels: i.labels } : {}),
         });
+        if (i.author !== undefined) {
+          // The front matter key the file provider reads as the issue author.
+          const path = await pathFor(key);
+          const text = await readFile(path, "utf8");
+          await writeFile(path, text.replace("\n---\n", `\nauthor: ${i.author}\n---\n`));
+        }
         if (i.markers?.length)
           await editFrontMatterList(key, "markers", () => [...(i.markers ?? [])]);
         else await poll();
