@@ -129,7 +129,7 @@ const PROJECT_SHAPE: Shape = {
         code_host: { t: "map", value: { t: "any" } },
       },
     },
-    workflow_rules: { t: "map", value: { t: "str" } },
+    workflow_rules: { t: "map", value: { t: "any" } },
   },
 };
 

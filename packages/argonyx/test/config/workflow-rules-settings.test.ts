@@ -50,4 +50,19 @@ describe("project settings: workflow_rules (workflow security validator)", () =>
     expect(parsed.errors[0]).toMatch(/run_input_as_named_input/);
     expect(parsed.settings.workflow_rules).not.toHaveProperty("run_input_as_named_input");
   });
+
+  it("an unknown rule id with a non-string value still only warns, so settings keep loading (review)", () => {
+    const parsed = parseProjectSettings({ workflow_rules: { future_rule: true } });
+    expect(parsed.warnings).toHaveLength(1);
+    expect(parsed.warnings[0]).toMatch(/future_rule/);
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.settings.workflow_rules).not.toHaveProperty("future_rule");
+  });
+
+  it("a known rule id with a non-string value is a shape error and is dropped (review)", () => {
+    const parsed = parseProjectSettings({ workflow_rules: { run_input_as_named_input: true } });
+    expect(parsed.errors).toHaveLength(1);
+    expect(parsed.errors[0]).toMatch(/run_input_as_named_input/);
+    expect(parsed.settings.workflow_rules).not.toHaveProperty("run_input_as_named_input");
+  });
 });
