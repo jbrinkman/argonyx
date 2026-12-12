@@ -9,6 +9,7 @@ import {
   isGateListName,
 } from "./gate-guards.js";
 import { noBinariesGuard } from "./no-binaries.js";
+import { pauseOnReplanGuard } from "./pause-on-replan.js";
 import { schemaGuard } from "./schema.js";
 import { scopeGuard } from "./scope.js";
 
@@ -48,6 +49,10 @@ export function createGuardRegistry(options: GuardRegistryOptions): GuardRegistr
           const list = entry.slice(prefix.length);
           return isGateListName(list) ? make(list) : undefined;
         }
+      }
+      const pause = "pause_on_replan:";
+      if (entry.startsWith(pause) && entry.length > pause.length) {
+        return pauseOnReplanGuard(entry.slice(pause.length));
       }
       return Object.hasOwn(extra, entry) ? extra[entry] : undefined;
     },

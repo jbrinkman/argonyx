@@ -104,6 +104,7 @@ steps:
         guards:
           post:
             - schema
+            - pause_on_replan:qa-replan
             - scope
             - no_binaries
             - gates.after_each_task

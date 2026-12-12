@@ -237,6 +237,33 @@ test("[e2e-selfhost-readiness] a replan verdict in QA pauses at qa-replan at onc
   expect(t.branches()).toHaveLength(1);
 });
 
+test("[e2e-selfhost-readiness] a QA fixer that asks for a replan pauses at qa-replan before committing, then fixes again after approval", async () => {
+  const FIX_REPLAN: Reply = {
+    ok: {
+      status: "replan",
+      summary: "the fix needs a file outside the plan",
+      needed_paths: ["src/api/**"],
+      reason: "the export needs a new API",
+    },
+  };
+  // Calls: plan review, the plan's validate task, final validation (fail), final validation again.
+  const t = await libraryRig({
+    script: { validator: [PASS, PASS, FAIL, PASS], builder: [builder, FIX_REPLAN, fixing] },
+  });
+  await t.rig.poll();
+  await t.settle("paused");
+  expect(await t.rig.markers()).toContain("needs-human");
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(3);
+  expect(t.rig.scripted.callsFor("builder")).toHaveLength(2);
+  expect(t.branches()).toHaveLength(0);
+
+  await t.answer("Add the API in a separate issue; keep this one to the writer.");
+  await t.settle("success");
+  expect(t.rig.scripted.callsFor("builder")).toHaveLength(3);
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(4);
+  expect(t.branches()).toHaveLength(1);
+});
+
 test("[e2e-selfhost-readiness] a rejected punch-out ends the run failed with reason rejected and the failed marker", async () => {
   const t = await libraryRig({ script: { architect: [planReply({ risk: "high" })] } });
   await t.rig.poll();

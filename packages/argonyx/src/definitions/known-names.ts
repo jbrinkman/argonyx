@@ -23,8 +23,12 @@ export const KNOWN_GUARDS: ReadonlySet<string> = new Set([
   "gates.final",
 ]);
 
-/** `gates_run:<name>` and `gates_verify:<name>` are also known guards. */
-export const KNOWN_GUARD_PREFIXES: readonly string[] = ["gates_run:", "gates_verify:"];
+/** `gates_run:<name>`, `gates_verify:<name>` and `pause_on_replan:<punch-out>` are also known guards. */
+export const KNOWN_GUARD_PREFIXES: readonly string[] = [
+  "gates_run:",
+  "gates_verify:",
+  "pause_on_replan:",
+];
 
 export const KNOWN_CHECKS: ReadonlySet<string> = new Set(["issue_standard"]);
 
