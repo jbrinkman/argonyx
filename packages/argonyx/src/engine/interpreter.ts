@@ -1,6 +1,6 @@
 import type { ActionRef, AgentStep, LoopStep, Step } from "../definitions/schemas.js";
 import { makeToolPolicy } from "../guards/tool-policy.js";
-import { loadPlan } from "../plan/handler.js";
+import { loadPlan, wrapUntrusted } from "../plan/handler.js";
 import { type AgentStepEnv, pauseAt, runAgentStep } from "./agent-step.js";
 import { lowered } from "./limits.js";
 import { rebuildFromStore } from "./resume.js";
@@ -49,7 +49,7 @@ function scopeFromPlan(
   r: RunState,
   step: AgentStep,
 ):
-  | { k: "ok"; env: Pick<AgentStepEnv, "taskScope" | "toolPolicy"> }
+  | { k: "ok"; env: Pick<AgentStepEnv, "taskScope" | "toolPolicy" | "extraInputs"> }
   | { k: "failed"; reason: string } {
   if (step.scopeFrom === undefined) return { k: "ok", env: {} };
   const loaded = loadPlan(r.deps.store, r.ctx.runId, step.scopeFrom);
@@ -60,6 +60,8 @@ function scopeFromPlan(
     k: "ok",
     env: {
       taskScope,
+      // The builder is told its scope, as an `execute_plan` task is, so it need not guess.
+      extraInputs: [["scope", wrapUntrusted("scope", taskScope.join("\n"))]],
       toolPolicy: (call, c) =>
         makeToolPolicy({
           worktreePath: c.worktreePath,

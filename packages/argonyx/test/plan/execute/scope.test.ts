@@ -84,3 +84,21 @@ test("[scope] a builder that requests a replan and edits outside its scope in th
   const attempt1 = exported(h.store, h.runId).steps.find((s) => s.path === "1/build/attempt1");
   expect(attempt1?.events.find((e) => e.kind === "finished")).toMatchObject({ outcome: "failed" });
 });
+
+test("[scope] a scope_from step shows the builder the union of the task scopes as a scope input", async () => {
+  const { h } = rig({
+    execute: FIX("plan"),
+    limits: { max_attempts: lim(1) },
+    script: {
+      architect: [{ ok: PLAN }],
+      builder: [writes("src/report/a.ts", "feat: add a"), writes("lib/b.ts", "fix: touch lib")],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const [build, fix] = h.scripted.callsFor("builder");
+  // The fix step is the builder's second call; the first is the build task, which has its own scope.
+  expect(fix?.task).toMatch(/scope[\s\S]*src\/report\/\*\*[\s\S]*lib\/\*\*/);
+  expect(build?.task).toContain("src/report/**");
+  expect(build?.task).not.toContain("lib/**");
+});
