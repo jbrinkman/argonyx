@@ -247,8 +247,8 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
       put(root, "pre.txt", "later pre\n");
       put(root, "new.txt", "n\n");
       put(root, "dir/b.txt", "b\n");
-      expect((await git.clean(root)).ok).toBe(true);
       expect((await git.restoreTree(root, tree)).ok).toBe(true);
+      expect((await git.clean(root)).ok).toBe(true);
       expect(checkedOut(join(root, "a.txt"))).toBe("edited\n");
       expect(checkedOut(join(root, "pre.txt"))).toBe("pre\n");
       expect(existsSync(join(root, "new.txt"))).toBe(false);
@@ -257,6 +257,22 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
       const bad = await git.restoreTree(root, "0".repeat(40));
       expect(bad.ok).toBe(false);
       expect(checkedOut(join(root, "a.txt"))).toBe("edited\n");
+    });
+
+    test("restoreTree leaves an untracked file the tree does not hold for clean", async () => {
+      const { git, root } = await repo();
+      const index = join(tmp(), "index");
+      expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+      const written = await git.writeTree(root, index);
+      expect(written.ok).toBe(true);
+      const tree = written.ok ? written.tree : "";
+      put(root, "a.txt", "changed\n");
+      put(root, "new.txt", "n\n");
+      expect((await git.restoreTree(root, tree)).ok).toBe(true);
+      expect(checkedOut(join(root, "a.txt"))).toBe("a\n");
+      expect(existsSync(join(root, "new.txt"))).toBe(true);
+      expect((await git.clean(root)).ok).toBe(true);
+      expect(existsSync(join(root, "new.txt"))).toBe(false);
     });
 
     test("a private index gives a tree that changes with the content and leaves the real index alone", async () => {

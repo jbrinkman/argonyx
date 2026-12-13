@@ -52,7 +52,20 @@ test("[worktree] a tree git does not hold is refused as a value", async () => {
   expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("two\n");
 });
 
-test("[worktree] a refused clean stops the restore before any tree is read back", async () => {
+test("[worktree] a refused restore leaves untracked files alone: clean is never asked", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  write(dir, "mine.txt", "keep\n");
+  git.failOn("restoreTree", "fatal: Unable to create index.lock");
+  const out = await worktree.restore(dir, recorded.tree);
+  expect(out).toEqual({ ok: false, error: expect.stringContaining("index.lock") });
+  expect(git.callsTo("clean")).toEqual([]);
+  expect(existsSync(join(dir, "mine.txt"))).toBe(true);
+});
+
+test("[worktree] a refused clean after the tree was read back is returned as a value", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
   const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
   const recorded = await worktree.fingerprint(dir);
@@ -60,5 +73,17 @@ test("[worktree] a refused clean stops the restore before any tree is read back"
   git.failOn("clean", "fatal: could not remove");
   const out = await worktree.restore(dir, recorded.tree);
   expect(out).toEqual({ ok: false, error: expect.stringContaining("could not remove") });
-  expect(git.callsTo("restoreTree")).toEqual([]);
+});
+
+test("[worktree] restore keeps a file the saved tree's ignore rule hides, even when a failed attempt dropped the rule", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  write(dir, "cache/build.bin", "keep me\n");
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  // The failed attempt removes the rule, so the cache is no longer ignored.
+  write(dir, ".gitignore", "\n");
+  expect(await worktree.restore(dir, recorded.tree)).toEqual({ ok: true });
+  expect(readFileSync(join(dir, ".gitignore"), "utf8")).toBe("cache/\n");
+  expect(existsSync(join(dir, "cache", "build.bin"))).toBe(true);
 });

@@ -819,9 +819,10 @@ export class FakeGit implements Git {
     if (fail) return { ok: false, error: fail };
     const c = this.ctx(cwd);
     if (!c) return { ok: false, error: "fatal: not a git repository" };
-    const head = this.headTree(c.repo, c.wt);
+    // Like `git clean`: a file the index does not track (or mark intent-to-add) is removed.
+    const index = this.indexTree(c.repo, c.wt);
     for (const p of this.disk(c.repo, c.wt).keys()) {
-      if (!head.has(p)) rmSync(join(c.wt.path, p), { force: true });
+      if (!index.has(p) && !c.wt.intent.has(p)) rmSync(join(c.wt.path, p), { force: true });
     }
     return { ok: true };
   }
@@ -834,8 +835,9 @@ export class FakeGit implements Git {
     if (!c) return { ok: false, error: "fatal: not a git repository" };
     const target = this.namedTrees.get(tree) ?? this.committedTree(c.repo, tree);
     if (!target) return { ok: false, error: `fatal: failed to unpack tree object ${tree}` };
-    // Tracked and untracked files go back to the tree; an untracked file it does not hold stays.
-    for (const p of this.disk(c.repo, c.wt).keys()) {
+    // Like `read-tree --reset -u`: a tracked file the tree does not hold is removed; an untracked
+    // one stays for `clean`.
+    for (const p of this.indexTree(c.repo, c.wt).keys()) {
       if (!target.has(p)) rmSync(join(c.wt.path, p), { force: true });
     }
     this.checkout(c.wt, target);

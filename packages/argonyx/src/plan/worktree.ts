@@ -33,18 +33,21 @@ export interface Worktree {
 }
 
 /**
- * Removes untracked files, then reads `tree` back over the tracked files. Either refusal is a value,
- * so a caller can stop the run with a reason instead of catching an exception.
+ * Reads `tree` back over the tracked files, then removes untracked files. The order matters twice:
+ * a `.gitignore` the failed attempt changed is restored first, so `clean` honours the original
+ * ignore rules and keeps ignored files; and a refused read leaves every untracked file in place.
+ * Either refusal is a value, so a caller can stop the run with a reason instead of catching an
+ * exception.
  */
 async function restoreWorktree(
   git: Git,
   worktreePath: string,
   tree: string,
 ): Promise<DiscardResult> {
-  const clean = await git.clean(worktreePath);
-  if (!clean.ok) return { ok: false, error: `git clean failed: ${clean.error}` };
   const read = await git.restoreTree(worktreePath, tree);
   if (!read.ok) return { ok: false, error: `git read-tree failed: ${read.error}` };
+  const clean = await git.clean(worktreePath);
+  if (!clean.ok) return { ok: false, error: `git clean failed: ${clean.error}` };
   return { ok: true };
 }
 
