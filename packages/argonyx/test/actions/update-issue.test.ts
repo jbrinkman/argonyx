@@ -156,4 +156,18 @@ describe("update_issue (R5b)", () => {
     const out = await rig.run("update_issue", { from: "intake" });
     expect(out.inputPatch).toEqual({ body: GOOD_ISSUE });
   });
+
+  test("a second rewrite keeps the original an earlier run recorded, not the standardized body", async () => {
+    const rig = await rigWithIntake();
+    // An earlier run recorded this original; this run starts from the body it left.
+    rig.ctx.input.body = ORIGINAL;
+    rig.ctx.input.original = "The very first text.";
+    const out = await rig.run("update_issue", { from: "intake" });
+    expect(out.inputPatch).toEqual({ body: GOOD_ISSUE, original: "The very first text." });
+    const detail = JSON.parse(
+      (rig.store.exportRun(rig.runId)?.events ?? []).find((e) => e.kind === "issue_body_updated")
+        ?.detail ?? "{}",
+    ) as { original_hash?: string };
+    expect(rig.store.getPayload(detail.original_hash ?? "")).toBe("The very first text.");
+  });
 });

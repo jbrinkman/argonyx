@@ -53,6 +53,10 @@ export function updateIssueAction(env: ActionEnv): EngineAction {
         });
       }
 
+      // A body an earlier run already rewrote keeps that run's original, so a second rewrite does
+      // not replace the source text with standardized text.
+      const original = ctx.input.original ?? ctx.input.body;
+
       await postCommentIntent({
         store: deps.store,
         runId: ctx.runId,
@@ -78,13 +82,13 @@ export function updateIssueAction(env: ActionEnv): EngineAction {
               after_hash: detail.afterHash,
               body_hash: deps.store.putPayload(artifact, "issue_body"),
               // The engine's own record of the original, read back on resume and by later runs.
-              original_hash: deps.store.putPayload(ctx.input.body, "original_issue"),
+              original_hash: deps.store.putPayload(original, "original_issue"),
             },
           });
           return {};
         },
       });
-      return { ok: true, detail, inputPatch: { body: artifact, original: ctx.input.body } };
+      return { ok: true, detail, inputPatch: { body: artifact, original } };
     },
   };
 }
