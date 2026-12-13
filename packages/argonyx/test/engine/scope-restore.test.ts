@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { GuardRegistry } from "../../src/engine/guards.js";
@@ -48,6 +48,17 @@ steps:
     on_exhausted: review
 `;
 
+const SCOPED_THEN_RISKY = `name: t
+punch_outs:
+  review: { message: "Scope failed; approve to retry?" }
+steps:
+  - id: build
+    agent: builder
+    commit: true
+    guards:
+      post: [scope, risky]
+`;
+
 const GUARDED = `name: t
 punch_outs:
   review: { message: "Look at this" }
@@ -63,6 +74,8 @@ function setup(options: {
   workflow?: string;
   script: Reply[];
   guards?: Record<string, GuardScript[]>;
+  /** Use the real scope guard (the default); false leaves `scope` to the scripted `guards`. */
+  realScope?: boolean;
 }) {
   const fw = fakeWorktree();
   const restore = vi.fn(fw.deps.worktree.restore);
@@ -73,7 +86,10 @@ function setup(options: {
     deps: {
       ...fw.deps,
       worktree: { ...fw.deps.worktree, restore },
-      guards: withScope(fakeGuards(options.guards ?? {})),
+      guards:
+        options.realScope === false
+          ? fakeGuards(options.guards ?? {})
+          : withScope(fakeGuards(options.guards ?? {})),
     },
   });
   return { h, fw, restore };
@@ -151,6 +167,59 @@ test("[engine-restore] AC3: a pause that did not come from a scope failure resum
   expect(restore).not.toHaveBeenCalled();
   expect(readFileSync(join(h.worktree, "notes/human.md"), "utf8")).toBe("my hand-written notes\n");
   expect(h.scripted.callsFor("builder")).toHaveLength(2);
+});
+
+test("[engine-restore] AC1: a scope guard that itself punches out is a scope failure, and approval restores", async () => {
+  const { h, restore } = setup({
+    realScope: false,
+    script: [
+      (spec, call) => {
+        if (call === 1) write(spec.cwd, { [STRAY]: "out of scope\n" });
+        return ok;
+      },
+    ],
+    guards: {
+      scope: [
+        { outcome: "punch_out", reason: "scope needs a person", punchOut: "review" },
+        { outcome: "pass", reason: "in scope" },
+      ],
+    },
+  });
+
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({ state: "paused", punchOut: "review" });
+  expect(typeof pausedDetail(h.store, h.runId).resume?.restoreTree).toBe("string");
+  expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+  expect(restore).toHaveBeenCalledTimes(1);
+  expect(existsSync(join(h.worktree, STRAY))).toBe(false);
+});
+
+test("[engine-restore] AC1: a scope retry on one attempt and another guard's punch-out on the next still restores on approval", async () => {
+  const { h, restore } = setup({
+    workflow: SCOPED_THEN_RISKY,
+    script: [
+      (spec, call) => {
+        if (call === 1)
+          write(spec.cwd, { [IN_SCOPE]: "export const x = 1;\n", [STRAY]: "stray\n" });
+        // The second attempt reverts the stray file, so the scope guard passes.
+        if (call === 2) rmSync(join(spec.cwd, STRAY), { force: true });
+        return ok;
+      },
+    ],
+    guards: {
+      risky: [
+        { outcome: "punch_out", reason: "needs eyes", punchOut: "review" },
+        { outcome: "pass", reason: "fine now" },
+      ],
+    },
+  });
+
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({ state: "paused", punchOut: "review" });
+  expect(h.scripted.callsFor("builder")).toHaveLength(2);
+  // The scope retry on attempt 1 is remembered: the pause carries the tree to restore.
+  expect(typeof pausedDetail(h.store, h.runId).resume?.restoreTree).toBe("string");
+
+  expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+  expect(restore).toHaveBeenCalledTimes(1);
 });
 
 test("[engine-restore] a rejected resolution after a scope failure does not restore the worktree", async () => {
