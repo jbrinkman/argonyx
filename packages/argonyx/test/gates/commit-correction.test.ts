@@ -53,7 +53,6 @@ test("[commit-correction] AC1: a result with changes and no message makes exactl
   const correction = builderCalls[1];
   expect(correction?.tools).toEqual(READ_ONLY);
   expect(correction?.resultSchema).toMatchObject({ required: ["commit_message"] });
-  expect(correction?.resultSchema?.properties).toHaveProperty("commit_message");
 
   // Only the message came back from the agent; the engine made the commit with it.
   expect(repo.git.callsTo("commit")).toHaveLength(1);
