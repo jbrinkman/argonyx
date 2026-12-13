@@ -8,6 +8,36 @@ const LEVEL_TWO = /^## /;
 const DEFERRED_HEADING = /^## +Deferred work\s*$/i;
 const DESIGN_HEADING = /^## +Design\s*$/i;
 
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * For each line, whether it is part of a fenced code block (the fence lines included). A heading on
+ * such a line is an example, not a section, so heading searches skip it.
+ */
+function fencedLines(lines: readonly string[]): boolean[] {
+  const fenced: boolean[] = [];
+  let open: string | undefined;
+  for (const line of lines) {
+    const mark = FENCE_LINE.exec(line)?.[1];
+    if (open === undefined) {
+      fenced.push(mark !== undefined);
+      if (mark !== undefined) open = mark;
+    } else {
+      fenced.push(true);
+      // A closing fence uses the same character, at least as long, with nothing after it.
+      if (
+        mark !== undefined &&
+        mark[0] === open[0] &&
+        mark.length >= open.length &&
+        line.trim() === mark
+      ) {
+        open = undefined;
+      }
+    }
+  }
+  return fenced;
+}
+
 /** One table cell: a requirement's text on one line, with its pipes escaped. */
 function cell(text: string): string {
   return text.replace(/\r?\n/g, " ").trim().replace(/\|/g, "\\|");
@@ -32,11 +62,13 @@ function renderTable(coverage: readonly Coverage[]): string[] {
 export function renderCoverageTable(spec: string, coverage: readonly Coverage[]): string {
   const lines = spec.replace(/\r\n/g, "\n").split("\n");
   const table = renderTable(coverage);
-  const start = lines.findIndex((l) => SCOPE_HEADING.test(l));
+  const fenced = fencedLines(lines);
+  const find = (heading: RegExp) => lines.findIndex((l, i) => !fenced[i] && heading.test(l));
+  const start = find(SCOPE_HEADING);
   if (start >= 0) {
     let end = lines.length;
     for (let i = start + 1; i < lines.length; i++) {
-      if (LEVEL_TWO.test(lines[i] as string)) {
+      if (!fenced[i] && LEVEL_TWO.test(lines[i] as string)) {
         end = i;
         break;
       }
@@ -44,8 +76,8 @@ export function renderCoverageTable(spec: string, coverage: readonly Coverage[])
     return [...lines.slice(0, start + 1), "", ...table, "", ...lines.slice(end)].join("\n");
   }
   const block = ["## Scope Coverage", "", ...table, ""];
-  const before = lines.findIndex((l) => DEFERRED_HEADING.test(l));
-  const at = before >= 0 ? before : lines.findIndex((l) => DESIGN_HEADING.test(l));
+  const before = find(DEFERRED_HEADING);
+  const at = before >= 0 ? before : find(DESIGN_HEADING);
   if (at < 0) {
     const base = lines.at(-1) === "" ? lines : [...lines, ""];
     return [...base, ...block].join("\n");

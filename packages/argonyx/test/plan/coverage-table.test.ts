@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { extractRequirements } from "../../src/plan/coverage.js";
-import { withCoverageTable } from "../../src/plan/coverage-table.js";
+import { renderCoverageTable, withCoverageTable } from "../../src/plan/coverage-table.js";
 import { type PlanRuleContext, runPlanRules } from "../../src/plan/rules.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { CATALOG, COVERAGE, envelope, plan, SPEC } from "./fixtures.js";
@@ -126,4 +126,26 @@ test("[coverage-table] a blocked or malformed envelope is returned unchanged", (
   expect(withCoverageTable(blocked)).toEqual(blocked);
   const malformed = envelope({ plan: { coverage: "nope" } });
   expect(withCoverageTable(malformed)).toEqual(malformed);
+});
+
+const FENCE = "```";
+const EXAMPLE = `${FENCE}markdown\n## Scope Coverage\n\n| # | Requirement | Delivered by |\n|---|---|---|\n| X1 | example only | nothing |\n${FENCE}`;
+
+test("[coverage-table] a heading inside a fenced example is not the Scope Coverage section", () => {
+  const spec = SPEC.replace("# Spec\n", `# Spec\n\n## Goal\n\nExample:\n\n${EXAMPLE}\n`);
+  expect(spec).toContain(EXAMPLE);
+  const out = renderCoverageTable(spec, COVERAGE);
+  expect(out).toContain(EXAMPLE);
+  expect(scopeRows(out.replace(EXAMPLE, ""))).toHaveLength(COVERAGE.length);
+  expect(out.split(FENCE).length).toBe(spec.split(FENCE).length);
+});
+
+test("[coverage-table] a level-two heading inside a fence does not end the real section early", () => {
+  const spec = SPEC.replace(
+    "## Deferred work",
+    `${FENCE}\n## not a heading\n${FENCE}\n\n## Deferred work`,
+  );
+  const out = renderCoverageTable(spec, COVERAGE);
+  expect(out).not.toContain("not a heading");
+  expect(out).toContain("## Deferred work");
 });
