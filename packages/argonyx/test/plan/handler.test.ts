@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { executeRun, resumeRun } from "../../src/engine/interpreter.js";
@@ -366,4 +366,20 @@ test("[plan-handler] a schema-invalid round clears the previous plan and shows t
   expect(third).not.toContain("## previous_plan");
   expect(third).toContain("schema:");
   expect(third).toContain("RAW-MARKER no plan here");
+});
+
+test("[plan-handler] a plan naming another spec file is rejected, and an accepted run leaves exactly one spec file", async () => {
+  const { h, repo } = rig({
+    architect: [
+      asOk(envelope({ artifact: `${SPEC}\nAlso write .argonyx/spec/issue-arg-1-other.md\n` })),
+      asOk(OK),
+    ],
+  });
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("success");
+  const calls = h.scripted.callsFor("architect");
+  expect(calls).toHaveLength(2);
+  expect(calls[1]?.task).toContain("spec_file:");
+  expect(calls[1]?.task).toContain(".argonyx/spec/issue-arg-1-other.md");
+  expect(readdirSync(join(repo.dir, ".argonyx", "spec"))).toEqual([h.ctx.specFileName]);
 });

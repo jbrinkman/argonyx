@@ -5,11 +5,13 @@ import {
   type PlanRuleContext,
   replanNotNoopRule,
   runPlanRules,
+  specFileRule,
 } from "../../src/plan/rules.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { CATALOG, COVERAGE, envelope, plan, SPEC } from "./fixtures.js";
 
 const requirements = extractRequirements(GOOD_ISSUE);
+const SPEC_FILE = "issue-arg-1-x.md";
 const run = (env: unknown, extra: Partial<PlanRuleContext> = {}) =>
   runPlanRules({
     envelope: env,
@@ -17,6 +19,7 @@ const run = (env: unknown, extra: Partial<PlanRuleContext> = {}) =>
     requirements,
     protectedPaths: [".github/**"],
     followUpLimit: 2,
+    specFileName: SPEC_FILE,
     ...extra,
   });
 const has = (findings: string[], rule: string) => findings.some((f) => f.startsWith(`${rule}:`));
@@ -360,4 +363,40 @@ test("[replan] replan_not_noop rejects a revision whose tasks equal the previous
 test("[replan] replan_not_noop accepts a revision that differs", () => {
   const revised = plan({ tasks: [task("build"), { ...task("validate"), description: "new" }] });
   expect(replanNotNoopRule(revised, base)).toEqual([]);
+});
+
+test("[plan-rules] spec_file: a task scope naming another spec file fails", () => {
+  const p = plan();
+  p.tasks[0] = { ...p.tasks[0], scope: [`.argonyx/spec/issue-arg-1-other.md`] } as never;
+  const findings = specFileRule(p, SPEC, SPEC_FILE);
+  expect(Array.isArray(findings)).toBe(true);
+  expect(
+    findings.some((f) => f.startsWith("spec_file:") && f.includes("issue-arg-1-other.md")),
+  ).toBe(true);
+  expect(has(run(envelope({ plan: p })), "spec_file")).toBe(true);
+});
+
+test("[plan-rules] spec_file: an artifact naming another spec file fails", () => {
+  const artifact = `${SPEC}\nWrite the spec to .argonyx/spec/issue-arg-1-other.md\n`;
+  const findings = specFileRule(plan(), artifact, SPEC_FILE);
+  expect(
+    findings.some((f) => f.startsWith("spec_file:") && f.includes("issue-arg-1-other.md")),
+  ).toBe(true);
+  expect(has(run(envelope({ artifact })), "spec_file")).toBe(true);
+});
+
+test("[plan-rules] spec_file: the engine's own spec path in scope and artifact gives no finding", () => {
+  const p = plan();
+  p.tasks[0] = { ...p.tasks[0], scope: [`.argonyx/spec/${SPEC_FILE}`] } as never;
+  const artifact = `${SPEC}\nSpec file: .argonyx/spec/${SPEC_FILE}\n`;
+  const findings = specFileRule(p, artifact, SPEC_FILE);
+  expect(findings.filter((f) => f.startsWith("spec_file:"))).toEqual([]);
+  expect(has(run(envelope({ plan: p, artifact })), "spec_file")).toBe(false);
+});
+
+test("[plan-rules] spec_file: the rule returns findings and does not throw on odd input", () => {
+  const p = plan();
+  p.tasks[0] = { ...p.tasks[0], scope: ["`.argonyx\\\\spec\\\\issue-arg-1-other.md`"] } as never;
+  expect(() => specFileRule(p, "", SPEC_FILE)).not.toThrow();
+  expect(Array.isArray(specFileRule(p, "", SPEC_FILE))).toBe(true);
 });
