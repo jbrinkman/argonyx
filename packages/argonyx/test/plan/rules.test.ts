@@ -394,6 +394,32 @@ test("[plan-rules] spec_file: the engine's own spec path in scope and artifact g
   expect(has(run(envelope({ plan: p, artifact })), "spec_file")).toBe(false);
 });
 
+test("[plan-rules] spec_file: the engine's own spec file followed by Markdown punctuation gives no finding", () => {
+  const forms = [
+    `Write .argonyx/spec/${SPEC_FILE}.`,
+    `Write .argonyx/spec/${SPEC_FILE}: done`,
+    `See [the spec](.argonyx/spec/${SPEC_FILE}#design) for details`,
+    `See [the spec](.argonyx/spec/${SPEC_FILE}?plain=1)`,
+    `Write **.argonyx/spec/${SPEC_FILE}** first`,
+    `Write <.argonyx/spec/${SPEC_FILE}>`,
+    `Files: .argonyx/spec/${SPEC_FILE}; others`,
+  ];
+  for (const form of forms) {
+    const findings = specFileRule(plan(), `${SPEC}\n${form}\n`, SPEC_FILE);
+    expect(findings, form).toEqual([]);
+  }
+});
+
+test("[plan-rules] spec_file: another spec file followed by a period is named without the period", () => {
+  const findings = specFileRule(
+    plan(),
+    `${SPEC}\nWrite .argonyx/spec/issue-arg-1-other.md.\n`,
+    SPEC_FILE,
+  );
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toContain("names .argonyx/spec/issue-arg-1-other.md,");
+});
+
 test("[plan-rules] spec_file: the rule returns findings and does not throw on odd input", () => {
   const p = plan();
   p.tasks[0] = { ...p.tasks[0], scope: ["`.argonyx\\\\spec\\\\issue-arg-1-other.md`"] } as never;

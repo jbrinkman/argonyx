@@ -272,7 +272,10 @@ export function tableMatchesCoverageRule(plan: Plan, spec: string): Finding[] {
   return [...new Set(findings)];
 }
 
-const SPEC_DIR_REF = /\.argonyx\/spec\/([^\s`"')|,]+)/g;
+/** A `.argonyx/spec/` path, up to whitespace, a quote, a bracket or a Markdown link or emphasis mark. */
+const SPEC_DIR_REF = /\.argonyx\/spec\/([^\s`"'()[\]<>|,#?*]+)/g;
+/** Sentence punctuation that follows a path in prose and is not part of the file name. */
+const TRAILING_PUNCTUATION = /[.:;!]+$/;
 
 /**
  * Rejects a plan whose task scope or artifact names a `.argonyx/spec/` file other than the
@@ -287,7 +290,7 @@ export function specFileRule(plan: Plan, artifact: string, specFileName: string)
   };
   const scan = (text: string, place: string) => {
     for (const m of text.replaceAll("\\", "/").matchAll(SPEC_DIR_REF)) {
-      const token = m[1] ?? "";
+      const token = (m[1] ?? "").replace(TRAILING_PUNCTUATION, "");
       if (token !== "" && token !== specFileName) note(token, place);
     }
   };
