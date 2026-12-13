@@ -390,6 +390,25 @@ describe("rule 5: workflow references", () => {
     });
     expect(result.errors.filter((e) => e.code === "unknown_punch_out")).toHaveLength(2);
   });
+  it("[AC1] accepts an agent step on_exhausted naming a declared punch-out", async () => {
+    const result = await validate({
+      agents: okAgents,
+      workflows: {
+        w: wf("  - id: s", "    agent: a", "    on_exhausted: human"),
+      },
+    });
+    expect(result.errors).toEqual([]);
+    expect(result.warnings).toEqual([]);
+  });
+  it("[AC2] rejects an agent step on_exhausted naming an undeclared punch-out", async () => {
+    const result = await validate({
+      agents: okAgents,
+      workflows: {
+        w: wf("  - id: s", "    agent: a", "    on_exhausted: nowhere"),
+      },
+    });
+    expect(codes(result)).toContain("unknown_punch_out");
+  });
   it("rejects an unknown action, in steps and on_failure", async () => {
     const result = await validate({
       agents: okAgents,

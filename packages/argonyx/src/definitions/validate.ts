@@ -312,6 +312,8 @@ function walkSteps(steps: Step[], base: string, w: Walk): void {
     switch (step.kind) {
       case "agent": {
         checkAgent(step.agent, `${at}.agent`, w);
+        if (step.onExhausted !== undefined)
+          checkOutcomeTarget(step.onExhausted, `${at}.on_exhausted`, w);
         if (step.scopeFrom !== undefined && !w.plans.has(step.scopeFrom)) {
           w.out.error(
             "invalid_scope_from",

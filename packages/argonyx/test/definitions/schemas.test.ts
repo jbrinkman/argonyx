@@ -132,6 +132,18 @@ describe("schemas: workflow (R1, D7)", () => {
     expect(parsed.value.onFailure?.actions).toHaveLength(1);
   });
 
+  it("[AC1] parses an agent step on_exhausted into onExhausted", () => {
+    const parsed = parseWorkflow({
+      name: "w",
+      steps: [{ id: "s", agent: "qa", on_exhausted: "human" }],
+      punch_outs: { human: { message: "m" } },
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const step = parsed.value.steps[0];
+    expect(step?.kind === "agent" && step.onExhausted).toBe("human");
+  });
+
   it("rejects a workflow missing steps, naming the field", () => {
     const parsed = parseWorkflow({ name: "x" });
     expect(parsed.ok).toBe(false);

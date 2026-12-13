@@ -114,6 +114,24 @@ describe("library consistency with the engine's schemas (spec 16 R4)", () => {
     }
   });
 
+  it("[AC4] standardize sets on_exhausted to a punch-out declared in the workflow, and the built-in workflow passes definition validation", async () => {
+    const loaded = await loadLibrary();
+    expect(validateWithRealNames(loaded).errors).toEqual([]);
+    const workflow = workflowOf(loaded.set.workflows);
+    const standardize = flat(workflow.steps).find((s) => s.id === "standardize");
+    expect(standardize).toMatchObject({ kind: "agent" });
+    const onExhausted = (standardize as { onExhausted?: string }).onExhausted;
+    expect(onExhausted).toBe("intake-failed");
+    expect(Object.keys(workflow.punchOuts)).toContain(onExhausted);
+  });
+
+  it("[AC4] the intake-failed message names both causes: rounds of questions and exhausted standardize attempts", async () => {
+    const loaded = await loadLibrary();
+    const message = workflowOf(loaded.set.workflows).punchOuts["intake-failed"]?.message ?? "";
+    expect(message).toMatch(/three rounds of questions/);
+    expect(message).toMatch(/ran out of attempts/);
+  });
+
   it("[consistency-tests] the workflow's check, intake loop and update-issue step validate with knownChecks containing issue_standard", async () => {
     const loaded = await loadLibrary();
     expect(validateWithRealNames(loaded).errors).toEqual([]);

@@ -393,6 +393,8 @@ async function runAgentCore(
           }
           if (attempt - base >= maxAttempts.value) {
             finishStep(r, stepId, "exhausted", { reason: outcome.reason });
+            const punchOut = step.onExhausted;
+            const paused = punchOut !== undefined && punchOut !== "fail";
             emit(r, {
               key: "max_attempts",
               scope: stepScope,
@@ -400,10 +402,14 @@ async function runAgentCore(
               source: maxAttempts.source,
               locator: maxAttempts.locator,
               ...(maxAttempts.ceiling !== undefined ? { ceiling: maxAttempts.ceiling } : {}),
-              effect: `the step failed ${maxAttempts.value} times and has no attempts left; the run failed.`,
+              effect: paused
+                ? `the step failed ${maxAttempts.value} times and has no attempts left; the run paused at punch-out ${punchOut}, and approval grants a fresh attempt budget.`
+                : `the step failed ${maxAttempts.value} times and has no attempts left; the run failed.`,
               adjust: [],
             });
-            return failFlow(r, `attempts_exhausted:${step.id}: ${outcome.reason}`, stepId);
+            const reason = `attempts_exhausted:${step.id}: ${outcome.reason}`;
+            if (paused) return pauseAt(r, punchOut, reason, stepId, path, path);
+            return failFlow(r, reason, stepId);
           }
           deps.store.appendStepEvent({
             stepId,

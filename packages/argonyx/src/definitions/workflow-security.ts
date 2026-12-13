@@ -86,6 +86,7 @@ function reachedPunchOuts(workflow: WorkflowDef): Set<string> {
         names.push(step.plan.onExhausted);
         break;
       case "agent":
+        if (step.onExhausted !== undefined) names.push(step.onExhausted);
         names.push(...pauseNames(step.guards?.pre), ...pauseNames(step.guards?.post));
         break;
       default:
