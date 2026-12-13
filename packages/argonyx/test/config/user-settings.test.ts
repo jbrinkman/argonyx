@@ -100,4 +100,36 @@ describe("user settings (spec 08 R3)", () => {
     const { errors } = await loadUserSettings(repoWith("a: [1\n"));
     expect(errors[0]).toMatch(/invalid YAML/);
   });
+
+  it("unconfirmed-failure settings default to 3 and 5 when absent", async () => {
+    const { settings, errors, warnings } = await loadUserSettings(
+      repoWith("active_profile: work\n"),
+    );
+    expect(errors).toEqual([]);
+    expect(warnings).toEqual([]);
+    expect(settings.max_consecutive_unconfirmed_failures).toBe(3);
+    expect(settings.unconfirmed_failure_backoff_minutes).toBe(5);
+  });
+
+  it("max_consecutive_unconfirmed_failures below 0 is an error, as is a back-off below 1", () => {
+    const cap = parseUserSettings({ max_consecutive_unconfirmed_failures: -1 });
+    expect(cap.errors).toEqual([
+      "max_consecutive_unconfirmed_failures: must be an integer of at least 0",
+    ]);
+    expect(cap.settings.max_consecutive_unconfirmed_failures).toBe(3);
+    const backoff = parseUserSettings({ unconfirmed_failure_backoff_minutes: 0 });
+    expect(backoff.errors).toEqual([
+      "unconfirmed_failure_backoff_minutes: must be an integer of at least 1",
+    ]);
+    expect(backoff.settings.unconfirmed_failure_backoff_minutes).toBe(5);
+  });
+
+  it("an unknown key next to the new settings still warns and is not an error", async () => {
+    const { settings, warnings, errors } = await loadUserSettings(
+      repoWith("max_consecutive_unconfirmed_failures: 2\nsurprise: 1\n"),
+    );
+    expect(errors).toEqual([]);
+    expect(warnings).toEqual(["surprise: unknown key"]);
+    expect(settings.max_consecutive_unconfirmed_failures).toBe(2);
+  });
 });
