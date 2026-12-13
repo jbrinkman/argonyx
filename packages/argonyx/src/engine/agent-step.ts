@@ -37,6 +37,11 @@ export interface AgentStepEnv {
   toolPolicy?: EngineDeps["toolPolicy"];
   /** A snapshot taken once for a caller that runs several attempts of one task (spec 12). */
   snapshot?: WorktreeSnapshot;
+  /**
+   * The step does not commit, but its caller commits the result later (a planned task): ask once
+   * for a missing `commit_message` inside this attempt, as a committing step does.
+   */
+  recoverCommitMessage?: boolean;
 }
 
 /**
@@ -262,21 +267,31 @@ async function runAgentCore(
     const snapshot =
       env.snapshot ?? (deps.snapshot ? await deps.snapshot(ctx.worktreePath) : undefined);
     let feedback: string | undefined = once?.feedback;
-    const invoke = (s: AgentRunSpec, stepId: string) =>
-      deps.runAgent(
-        s,
-        recordingHooks(
-          deps.store,
-          { stepId, promptVersionId },
-          {
-            logger: deps.logger,
-            now: deps.now,
-            ...(policy ? { beforeToolCall: (call) => policy(call, ctx) } : {}),
-          },
-        ).hooks,
-        ctx.signal,
-        deps.modelRuntime ? { modelRuntime: deps.modelRuntime } : {},
+    // Messages already stored per step, so a second session in the same attempt (the correction)
+    // is stored after the first one's messages instead of overwriting their positions.
+    const storedMessages = new Map<string, number>();
+    const invoke = async (s: AgentRunSpec, stepId: string): Promise<AgentRunResult> => {
+      const recorder = recordingHooks(
+        deps.store,
+        { stepId, promptVersionId },
+        {
+          logger: deps.logger,
+          now: deps.now,
+          historyBase: storedMessages.get(stepId) ?? 0,
+          ...(policy ? { beforeToolCall: (call) => policy(call, ctx) } : {}),
+        },
       );
+      try {
+        return await deps.runAgent(
+          s,
+          recorder.hooks,
+          ctx.signal,
+          deps.modelRuntime ? { modelRuntime: deps.modelRuntime } : {},
+        );
+      } finally {
+        storedMessages.set(stepId, (storedMessages.get(stepId) ?? 0) + recorder.stored());
+      }
+    };
     for (;;) {
       attempt += 1;
       r.attempts.set(path, attempt);
@@ -319,6 +334,7 @@ async function runAgentCore(
             maxResultRetries: deps.limits.max_result_retries.value,
           },
         };
+        const startedAt = deps.now().getTime();
         const run = await invoke(spec, stepId);
 
         if (run.status === "aborted" || ctx.signal.aborted) return { k: "cancelled" };
@@ -353,37 +369,71 @@ async function runAgentCore(
         });
         if (post.k !== "pass") return post;
 
+        // Asks once, read-only, for the missing message of work that is already done. It runs inside
+        // this attempt, under what is left of the attempt's own time, and never counts as an attempt.
+        const askForMessage = async (): Promise<{ cancelled: true } | { message?: string }> => {
+          const remainingMs = timeout.value * 1000 - (deps.now().getTime() - startedAt);
+          if (remainingMs <= 0) return {};
+          const summary = typeof result.summary === "string" ? result.summary : undefined;
+          const asked = await invoke(
+            {
+              ...spec,
+              tools: [...CORRECTION_TOOLS],
+              resultSchema: CORRECTION_SCHEMA,
+              limits: { ...spec.limits, stepTimeoutMs: remainingMs },
+              task: buildTaskPrompt(ctx.input, [
+                ...named.filter(([name]) => name !== "feedback"),
+                ...(summary !== undefined
+                  ? ([["summary", summary]] as Array<[string, string]>)
+                  : []),
+                ["correction", CORRECTION_TASK],
+              ]),
+            },
+            stepId,
+          );
+          if (asked.status === "aborted" || ctx.signal.aborted) return { cancelled: true };
+          const reply = asked.status === "completed" ? asked.envelope : undefined;
+          const message =
+            typeof reply === "object" && reply !== null && !Array.isArray(reply)
+              ? (reply as Record<string, unknown>).commit_message
+              : undefined;
+          return typeof message === "string" ? { message } : {};
+        };
+
         let commit: string | undefined;
+        let accepted = result;
         if (step.commit && deps.commitAccepted) {
           const message =
             typeof result.commit_message === "string" ? result.commit_message : undefined;
           let committed = await deps.commitAccepted(ctx.worktreePath, message);
           if (!committed.ok && committed.reason === "no_message") {
-            // The changes are made but the message is missing: ask once, read-only, in this attempt.
-            const asked = await invoke(
-              {
-                ...spec,
-                tools: [...CORRECTION_TOOLS],
-                resultSchema: CORRECTION_SCHEMA,
-                task: buildTaskPrompt(ctx.input, [["correction", CORRECTION_TASK]]),
-              },
-              stepId,
-            );
-            if (asked.status === "aborted" || ctx.signal.aborted) return { k: "cancelled" };
-            const reply = asked.status === "completed" ? asked.envelope : undefined;
-            const again =
-              typeof reply === "object" && reply !== null && !Array.isArray(reply)
-                ? (reply as Record<string, unknown>).commit_message
-                : undefined;
-            committed = await deps.commitAccepted(
-              ctx.worktreePath,
-              typeof again === "string" ? again : undefined,
-            );
+            const again = await askForMessage();
+            if ("cancelled" in again) return { k: "cancelled" };
+            committed = await deps.commitAccepted(ctx.worktreePath, again.message);
           }
           if (!committed.ok) return { k: "retry", reason: committed.feedback };
           commit = committed.sha;
+        } else if (
+          env.recoverCommitMessage &&
+          deps.commitAccepted &&
+          typeof result.commit_message !== "string"
+        ) {
+          // The caller commits at acceptance. Probing without a message commits nothing: it only
+          // says whether there are changes that would need one.
+          const probe = await deps.commitAccepted(ctx.worktreePath, undefined);
+          if (!probe.ok && probe.reason === "no_message") {
+            const again = await askForMessage();
+            if ("cancelled" in again) return { k: "cancelled" };
+            if (again.message !== undefined)
+              accepted = { ...result, commit_message: again.message };
+          }
         }
-        return { k: "ok", resultHash, result, ...(commit !== undefined ? { commit } : {}) };
+        return {
+          k: "ok",
+          resultHash,
+          result: accepted,
+          ...(commit !== undefined ? { commit } : {}),
+        };
       };
       const outcome = await runAttempt();
 

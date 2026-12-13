@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { commitAccepted } from "../../src/gates/commit.js";
 import { validateCommitMessage } from "../../src/gates/commit-message.js";
-import { harness, stepRows } from "../support/engine/harness.js";
+import { exported, harness, stepRows } from "../support/engine/harness.js";
 import { tempRepo, write } from "../support/fake-repo-fixture.js";
 
 const COMMIT = `name: t
@@ -201,4 +201,104 @@ test("[commit-correction] a step's first attempt commits without a correction wh
   h.ctx.worktreePath = repo.dir;
   expect(await executeRun(h.deps, h.ctx)).toEqual({ state: "success" });
   expect(h.scripted.calls).toHaveLength(1);
+});
+
+const TIMEOUT_60 = {
+  step_timeout_seconds: { value: 60, source: "user_settings" as const, locator: "settings.yaml" },
+};
+
+test("[commit-correction] review: the correction gets only the time left in the attempt's step timeout", async () => {
+  const repo = changedRepo();
+  let at = new Date("2026-01-01T00:00:00Z");
+  const h = harness({
+    workflow: COMMIT,
+    limits: { ...ONE_ATTEMPT, ...TIMEOUT_60 },
+    script: {
+      builder: [
+        () => {
+          at = new Date(at.getTime() + 50_000);
+          return { ok: {} };
+        },
+        { ok: { commit_message: "feat: add n" } },
+      ],
+    },
+    deps: { commitAccepted: (wt, msg) => commitAccepted(repo.git, wt, msg), now: () => at },
+  });
+  h.ctx.worktreePath = repo.dir;
+
+  expect(await executeRun(h.deps, h.ctx)).toEqual({ state: "success" });
+  const [first, correction] = h.scripted.callsFor("builder");
+  expect(first?.limits?.stepTimeoutMs).toBe(60_000);
+  expect(correction?.limits?.stepTimeoutMs).toBe(10_000);
+});
+
+test("[commit-correction] review: no correction is asked when the attempt's time is used up", async () => {
+  const repo = changedRepo();
+  let at = new Date("2026-01-01T00:00:00Z");
+  const h = harness({
+    workflow: COMMIT,
+    limits: { ...ONE_ATTEMPT, ...TIMEOUT_60 },
+    script: {
+      builder: [
+        () => {
+          at = new Date(at.getTime() + 60_000);
+          return { ok: {} };
+        },
+        { ok: { commit_message: "feat: add n" } },
+      ],
+    },
+    deps: { commitAccepted: (wt, msg) => commitAccepted(repo.git, wt, msg), now: () => at },
+  });
+  h.ctx.worktreePath = repo.dir;
+
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out).toMatchObject({ state: "failed" });
+  expect(h.scripted.calls).toHaveLength(1);
+});
+
+test("[commit-correction] review: the correction's messages are recorded after the attempt's own", async () => {
+  const repo = changedRepo();
+  const say = (hooks: { onEvent?: (e: never) => void }, role: string, text: string) =>
+    hooks.onEvent?.({ type: "message_end", message: { role, content: text } } as never);
+  const h = harness({
+    workflow: COMMIT,
+    script: {
+      builder: [
+        (_spec, _n, hooks) => {
+          say(hooks, "user", "task text");
+          say(hooks, "assistant", "first answer");
+          return { ok: {} };
+        },
+        (_spec, _n, hooks) => {
+          say(hooks, "user", "correction text");
+          say(hooks, "assistant", "correction answer");
+          return { ok: { commit_message: "feat: add n" } };
+        },
+      ],
+    },
+    deps: { commitAccepted: (wt, msg) => commitAccepted(repo.git, wt, msg) },
+  });
+  h.ctx.worktreePath = repo.dir;
+
+  expect(await executeRun(h.deps, h.ctx)).toEqual({ state: "success" });
+  const messages = exported(h.store, h.runId).messages;
+  expect(messages.map((m) => m.seq)).toEqual([0, 1, 2, 3]);
+});
+
+test("[commit-correction] review: the correction is given the step's inputs and the result summary", async () => {
+  const repo = changedRepo();
+  const h = harness({
+    workflow: COMMIT,
+    script: {
+      builder: [{ ok: { summary: "added n.txt" } }, { ok: { commit_message: "feat: add n" } }],
+    },
+    deps: { commitAccepted: (wt, msg) => commitAccepted(repo.git, wt, msg) },
+  });
+  h.ctx.worktreePath = repo.dir;
+
+  expect(await executeRun(h.deps, h.ctx)).toEqual({ state: "success" });
+  const [first, correction] = h.scripted.callsFor("builder");
+  expect(correction?.task).toContain("## correction");
+  expect(correction?.task).toContain("## summary\nadded n.txt");
+  expect(first?.task).not.toContain("## correction");
 });
