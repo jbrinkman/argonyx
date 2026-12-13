@@ -146,7 +146,7 @@ The `file` issue source and the `local` code host accept one optional setting, `
 - **`file` issue source:** issues are read and written under `path`.
 - **`local` code host:** review records are written to `reviews` under its own `path`. With no `path`, the host uses `reviews` under the file issue source's `path` when the project's issue source is `file` and sets one. Otherwise it uses `reviews` under the default directory.
 - **Default:** with no `path`, the directory is `<data>/issues/<project_id>` (see Directories).
-- **Preflight:** a `path` inside the registered repository fails preflight with a reason, so the directory stays outside every checkout and worktree.
+- **Preflight:** a `path` inside the registered repository fails preflight with a reason. Preflight checks only that checkout, so keep the directory out of any other checkout or worktree yourself.
 
 ```yaml
 # projects/<alias>/settings.yaml
