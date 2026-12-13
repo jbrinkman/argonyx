@@ -78,6 +78,8 @@ Defaults live in code and the file holds only overrides. A missing file means al
 | `max_replans` | 2 |
 | `follow_up_limit` | 5 |
 | `max_consecutive_interruptions` | 3 |
+| `max_consecutive_unconfirmed_failures` | 3 |
+| `unconfirmed_failure_backoff_minutes` | 5 |
 | `provider_extensions` | empty |
 
 Errors: a default above its ceiling, a poll interval that is not an integer of at least 1, a backoff below the interval, and any wrongly typed value.
