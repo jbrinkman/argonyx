@@ -122,6 +122,10 @@ test("[engine-restore] AC1: after a scope failure and approval, the worktree equ
   expect(typeof pausedDetail(h.store, h.runId).resume?.restoreTree).toBe("string");
 
   expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+  // The approval record says it reset the worktree, so an audit shows the person's edits were dropped.
+  expect(JSON.parse(runEvents(h.store, h.runId, "resumed")[0]?.detail ?? "{}")).toEqual({
+    restoresWorktree: true,
+  });
   expect(restore).toHaveBeenCalledTimes(1);
   expect(strayAtRetry).toBe(false);
   expect(inScopeAtRetry).toBe(false);
@@ -165,6 +169,7 @@ test("[engine-restore] AC3: a pause that did not come from a scope failure resum
 
   expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
   expect(restore).not.toHaveBeenCalled();
+  expect(runEvents(h.store, h.runId, "resumed")[0]?.detail ?? null).toBeNull();
   expect(readFileSync(join(h.worktree, "notes/human.md"), "utf8")).toBe("my hand-written notes\n");
   expect(h.scripted.callsFor("builder")).toHaveLength(2);
 });

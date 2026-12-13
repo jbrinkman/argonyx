@@ -472,7 +472,12 @@ export async function resumeRun(
     ...(resolution.actor !== undefined ? { actor: resolution.actor } : {}),
     ...(comments.length > 0 ? { detail: { comments } } : {}),
   });
-  store.appendRunEvent({ runId: ctx.runId, kind: "resumed" });
+  // A scope-failure approval also resets the worktree (below); the event records that.
+  store.appendRunEvent({
+    runId: ctx.runId,
+    kind: "resumed",
+    ...(restoreTree !== undefined ? { detail: { restoresWorktree: true } } : {}),
+  });
   if (comments.length > 0) ctx.input.comments = [...ctx.input.comments, ...comments];
 
   // A scope failure left out-of-scope changes in the worktree: approval returns it to its state
