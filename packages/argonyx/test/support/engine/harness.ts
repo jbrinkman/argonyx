@@ -47,6 +47,7 @@ export function limits(overrides: Partial<Record<LimitKey, ResolvedLimit>> = {})
     concurrency_global: code(4),
     concurrency_per_project: code(2),
     max_consecutive_interruptions: code(3),
+    max_delivery_attempts: code(3),
     ...overrides,
   };
 }
