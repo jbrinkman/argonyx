@@ -38,6 +38,8 @@ export interface ParsedIssue {
   labels: string[];
   markers: Set<Marker>;
   type?: string;
+  /** The issue's author from the optional `author` front matter key, when present. */
+  author?: string;
   createdAt?: string;
   updatedAt?: string;
   body: string;
@@ -228,6 +230,8 @@ export function parseIssueFile(text: string): ParseResult {
     doc,
   };
   if (typeof fields.type === "string") issue.type = fields.type;
+  if (typeof fields.author === "string" && fields.author.trim() !== "")
+    issue.author = fields.author.trim();
   if (fields.created_at != null) issue.createdAt = String(fields.created_at);
   if (fields.updated_at != null) issue.updatedAt = String(fields.updated_at);
   return { ok: true, issue };

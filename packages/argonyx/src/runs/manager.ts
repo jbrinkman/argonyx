@@ -991,7 +991,13 @@ export class RunManager {
       const fresh = (c: Issue["comments"][number]) =>
         pausedAt !== undefined && Date.parse(c.createdAt) > Date.parse(pausedAt);
       const answers = issue.comments
-        .filter((c) => !isEngineComment(c.body) && fresh(c))
+        .filter(
+          (c) =>
+            issue.author !== undefined &&
+            c.author === issue.author &&
+            !isEngineComment(c.body) &&
+            fresh(c),
+        )
         .map((c) => c.body);
       // The same input the run started with: comments from before the pause, filtered by the
       // previous run (if any), and carrying `previous`. The answers reach the engine separately.

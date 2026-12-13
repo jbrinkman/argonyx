@@ -135,6 +135,8 @@ describe("contract suite coverage (spec 05 R5, R6)", () => {
       "listAdmittable excludes closed",
       "getIssue returns title, body, state, markers, and attributes",
       "getIssue returns comments in order",
+      "getIssue returns the author of the issue",
+      "getIssue leaves the author unset",
       "getIssue returns null",
       "getIssueStates returns open, closed, and missing",
       "setMarker adds the marker and is idempotent",

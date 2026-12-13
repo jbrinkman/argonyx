@@ -48,6 +48,11 @@ export interface RunInput {
   issueKey: string;
   title: string;
   body: string;
+  /**
+   * The issue text as the author wrote it, before an action rewrote the body. Set only after a
+   * body update; read by plan reviewers (spec 53). Untrusted, like the body.
+   */
+  original?: string;
   comments: string[];
   previous?: {
     runId: string;

@@ -118,6 +118,7 @@ export class FileIssueSource implements IssueSource {
           state: loaded.parsed.state,
           createdAt,
           triggerAppliedAt: trigger?.at ?? createdAt,
+          ...(loaded.parsed.author !== undefined ? { author: loaded.parsed.author } : {}),
           comments: loaded.parsed.comments.map(toComment),
         };
       }),

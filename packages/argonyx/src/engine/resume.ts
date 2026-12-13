@@ -89,9 +89,15 @@ export function rebuildFromStore(r: RunState): Rebuilt {
   for (const c of r.ctx.input.comments) seen.set(c, (seen.get(c) ?? 0) + 1);
   for (const event of exported.events) {
     if (event.kind === "issue_body_updated") {
-      const hash = (JSON.parse(event.detail ?? "{}") as { body_hash?: string }).body_hash;
-      const body = hash === undefined ? undefined : store.getPayload(hash);
+      const detail = JSON.parse(event.detail ?? "{}") as {
+        body_hash?: string;
+        original_hash?: string;
+      };
+      const body = detail.body_hash === undefined ? undefined : store.getPayload(detail.body_hash);
       if (body !== undefined) r.ctx.input.body = body;
+      const original =
+        detail.original_hash === undefined ? undefined : store.getPayload(detail.original_hash);
+      if (original !== undefined) r.ctx.input.original = original;
     } else if (event.kind === "approved") {
       const comments = (JSON.parse(event.detail ?? "{}") as { comments?: string[] }).comments ?? [];
       for (const comment of comments) {

@@ -166,6 +166,27 @@ test("[interpreter] an action that returns an inputPatch body changes ctx.input.
   expect(h.store.getPayload(detail.body_hash)).toBe("STANDARDIZED BODY");
 });
 
+test("[interpreter] an inputPatch carrying original sets ctx.input.original and records its hash on the issue_body_updated event", async () => {
+  const h = harness({
+    workflow: WF(`  - id: standardize
+    actions: [standardize]
+  - id: build
+    agent: builder`),
+    script: { builder: [{ ok: {} }] },
+    actions: {
+      standardize: {
+        ok: true,
+        inputPatch: { body: "STANDARDIZED BODY", original: "ORIGINAL ISSUE TEXT" },
+      },
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  expect(h.ctx.input.original).toBe("ORIGINAL ISSUE TEXT");
+  const [event] = runEvents(h.store, h.runId, "issue_body_updated");
+  const detail = JSON.parse(event?.detail ?? "{}") as { original_hash?: string };
+  expect(h.store.getPayload(detail.original_hash ?? "")).toBe("ORIGINAL ISSUE TEXT");
+});
+
 test("[interpreter] an action that fails ends the run with the action as the reason", async () => {
   const h = harness({
     workflow: WF(`  - id: act

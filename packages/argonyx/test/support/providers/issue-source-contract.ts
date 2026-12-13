@@ -14,11 +14,14 @@ export interface IssueSourceFixture {
       body: string;
       labels?: string[];
       markers?: Marker[];
+      /** The person who opened the issue, when the provider records one. */
+      author?: string;
     }): Promise<string>;
     addMarker(key: string, m: Marker): Promise<void>;
     removeMarker(key: string, m: Marker): Promise<void>;
     close(key: string): Promise<void>;
-    comment(key: string, body: string): Promise<void>;
+    /** The commenter, when the provider records one. */
+    comment(key: string, body: string, author?: string): Promise<void>;
   };
   /** Makes the next operation fail with that kind. */
   failNext(kind: ProviderErrorKind): void;
@@ -139,6 +142,16 @@ export function issueSourceCases(): ContractCase[] {
     await fx.human.comment(key, "third");
     const issue = await source.getIssue(key);
     expect(issue?.comments.map((c) => c.body)).toEqual(["first", "second", "third"]);
+  });
+
+  add("getIssue returns the author of the issue", async (fx) => {
+    const key = await fx.human.createIssue({ title: "A", body: "b", author: "alice" });
+    expect((await fx.source.getIssue(key))?.author).toBe("alice");
+  });
+
+  add("getIssue leaves the author unset when none is known", async (fx) => {
+    const key = await fx.human.createIssue({ title: "U", body: "b" });
+    expect((await fx.source.getIssue(key))?.author).toBeUndefined();
   });
 
   add("getIssue reports closed state", async (fx) => {

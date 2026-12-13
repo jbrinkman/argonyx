@@ -318,15 +318,15 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
     if (rejection === undefined && envelope.status === "ok") {
       const planText = JSON.stringify(envelope.plan);
       const rejections: string[] = [];
+      // Only reviewers compare the plan with the original request (spec 53).
+      const originalInputs: Array<[string, string]> =
+        ctx.input.original === undefined ? [] : [["original_issue", ctx.input.original]];
       for (const [i, reviewer] of step.plan.reviewers.entries()) {
         const reviewed = await runInner(deps, ctx, view, {
           agent: reviewer,
           key: `${step.id}-review-${reviewer}`,
           path: `${view.path}/round-${round}/review-${i + 1}`,
-          inputs: [
-            ["spec", envelope.artifact],
-            ["plan", planText],
-          ],
+          inputs: [["spec", envelope.artifact], ["plan", planText], ...originalInputs],
         });
         if (reviewed.k === "cancelled") return { kind: "cancelled" };
         if (reviewed.k === "failed") return { kind: "failed", reason: reviewed.reason };

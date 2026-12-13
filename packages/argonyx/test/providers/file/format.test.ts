@@ -200,3 +200,22 @@ describe("issue file format: untrusted text", () => {
     expect(parsed(written).body).toBe(body);
   });
 });
+
+describe("issue file format: author front matter key", () => {
+  const WITH_AUTHOR = CANONICAL.replace(
+    "custom_key: keep me",
+    "author: alice\ncustom_key: keep me",
+  );
+
+  it("reads the author from the author front matter key", () => {
+    expect(parsed(WITH_AUTHOR).author).toBe("alice");
+  });
+
+  it("a file without an author key has an unknown author", () => {
+    expect(parsed(CANONICAL).author).toBeUndefined();
+  });
+
+  it("keeps the author key through a round trip", () => {
+    expect(serializeIssueFile(parsed(WITH_AUTHOR))).toBe(WITH_AUTHOR);
+  });
+});

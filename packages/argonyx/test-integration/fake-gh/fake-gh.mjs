@@ -338,6 +338,7 @@ function graphqlCall() {
         number: issue.number,
         title: issue.title,
         body: issue.body,
+        author: issue.author ? { login: issue.author } : null,
         state: issue.state,
         createdAt: issue.createdAt,
         updatedAt: issue.updatedAt,

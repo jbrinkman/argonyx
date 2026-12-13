@@ -386,3 +386,23 @@ steps:
   expect(task).toContain("Answer one.");
   expect(task).toContain("Answer two.");
 });
+
+test("[pause-resume] resume restores the original issue text from the stored issue_body_updated record, not from the tracker", async () => {
+  const ORIGINAL = "Please add an export button that keeps the audit column.";
+  const STANDARDIZED = "# Standardized\n\nThe rewritten issue body.";
+  const h = harness({ workflow: SIMPLE, script: { planner: [ok], builder: [ok] } });
+  await executeRun(h.deps, h.ctx);
+  expect(h.ctx.input.original).toBeUndefined();
+  h.store.appendRunEvent({
+    runId: h.runId,
+    kind: "issue_body_updated",
+    detail: {
+      action: "update_issue",
+      body_hash: h.store.putPayload(STANDARDIZED, "issue_body"),
+      original_hash: h.store.putPayload(ORIGINAL, "original_issue"),
+    },
+  });
+  await resumeRun(h.deps, h.ctx, { kind: "approved" });
+  expect(h.ctx.input.body).toBe(STANDARDIZED);
+  expect(h.ctx.input.original).toBe(ORIGINAL);
+});
