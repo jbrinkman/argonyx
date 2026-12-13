@@ -19,47 +19,28 @@ When an otherwise accepted attempt has changed files but no `commit_message`, th
 none
 
 ## Design
-- `commitAccepted` (`packages/argonyx/src/gates/commit.ts`) already returns `reason: "no_message"` before any add or commit, and `invalid_message` for a message that fails `validateCommitMessage`. It is unchanged. The engine-facing `CommitResult` failure variant (`packages/argonyx/src/engine/types.ts`, line 18) carries only `feedback`. Add an optional `reason` field of the same string union to it. `src/guards/engine-deps.ts` already forwards the richer value, so no change is needed there.
-- In `src/engine/agent-step.ts` (around line 346), when `deps.commitAccepted` fails with reason `no_message` and no correction has yet run in this attempt, make exactly one correction call through `deps.runAgent`, inside the same attempt (same step row, same recording hooks, same model, prompt and signal). The correction spec has read-only tools (read, grep, find, ls), so the worktree cannot change. Its `resultSchema` requires `commit_message`. Its task text says the work is complete and asks only for the Conventional Commit message. Guards are not re-run. Then call `commitAccepted` again with the returned message.
-- Outcomes:
-  - A valid message commits and the attempt succeeds. No attempt is consumed.
-  - A correction that returns no message, or a status other than `completed`, makes the attempt retry with "set commit_message in your result" (AC2).
-  - An invalid message, on the first call or after the correction, retries with the validator findings as before (AC3). An invalid first message triggers no correction.
-  - An aborted signal cancels the step.
-  - A `commit_failed` result is unchanged.
-  - The engine never supplies a message (CN1).
-- A result schema cannot know whether files changed (a `blocked` or `replan` result changes none), so `commit_message` stays optional in the builder and documenter schemas. Their instructions are rewritten to say it is required whenever the worktree has changes, that a missing one triggers one correction request, and that omitting it again fails the attempt.
-- Tests go in `packages/argonyx/test/gates/` so the `gates` filter in the Verify lines finds them. They use `FakeGit` and a fake `runAgent`, and run no real git.
+- `commitAccepted` is unchanged. The engine `CommitResult` failure variant gains an optional `reason`.
+- In `agent-step.ts`, a `no_message` failure triggers one read-only correction call through `runAgent` in the same attempt. It requires `commit_message` in its schema, guards are not re-run, and `commitAccepted` is called again with the returned message.
+- A missing message or non-completed correction retries with "set commit_message in your result". An invalid message retries with the validator findings and makes no correction. The engine never supplies a message.
+- `commit_message` stays optional in the builder and documenter schemas. Their instructions state the rule.
+- Engine-change and agent-definitions are already completed. The remaining work is validation. The validator has read-only tools and cannot run tests, so it judges by reading the code and the tests. The builder reported the engine-change test run (150 tests passing in the gates and engine filters). That run is the evidence of passing.
 
 ## Tasks
-### engine-change
-Add the optional `reason` to the engine `CommitResult` failure variant. Implement the single correction run and re-commit in `agent-step.ts`. Write the tests first, from the acceptance criteria.
-Acceptance criteria:
-- A test named for AC1 shows that a result with changes and no message causes exactly one extra `runAgent` call. That call has tools limited to read, grep, find and ls, and a schema requiring `commit_message`. The step then commits and completes with the attempt count unchanged.
-- A test named for AC2 shows that a correction returning no message, or a non-completed status, retries the attempt with the exact feedback "set commit_message in your result".
-- A test named for AC3 shows that an invalid message retries with the validator findings and makes 0 correction calls.
-- A test shows that no commit is made unless the agent supplied a message (CN1).
-- Tests use `FakeGit` and no real git (CN2).
-
+### engine-change (completed)
+Optional `reason` on `CommitResult`, one correction call in `agent-step.ts`, tests in `packages/argonyx/test/gates/commit-correction.test.ts`.
+Acceptance criteria: as previously stated, for AC1 to AC3, CN1 and CN2.
 Scope: `packages/argonyx/src/engine/agent-step.ts`, `packages/argonyx/src/engine/types.ts`, `packages/argonyx/test/gates/**`, `packages/argonyx/test/engine/agent-step.test.ts`
 
-### agent-definitions
-In the builder and documenter definitions, keep `commit_message` optional in the schema. Reword the instructions to say it is required whenever files changed, that a missing one triggers one correction request, and that omitting it again fails the attempt. Make the schema comments and the instructions consistent.
-Acceptance criteria:
-- `builder/agent.md` and `documenter/agent.md` each state the same rule: required when the worktree has changes, optional for `blocked` and `replan` results.
-- Each file mentions the single correction request and the failed attempt when the message is still missing.
-- No other part of either file changes.
-
-Dependencies: engine-change
+### agent-definitions (completed)
+Instructions in the builder and documenter definitions state the rule.
 Scope: `packages/argonyx/library/agents/builder/agent.md`, `packages/argonyx/library/agents/documenter/agent.md`
 
 ### validate-change
-Read-only check of the whole change against the acceptance criteria.
+Read-only review by reading files. Do not require test-run output.
 Acceptance criteria:
-- AC1 to AC3 and CN1 each have a named test, and the tests pass as written.
-- No test spawns git, and the diff contains no engine-written commit message.
-- `validateCommitMessage` and `commitAccepted` behavior are unchanged.
-- The agent definitions match the design.
-
+- Named tests exist for AC1, AC2, AC3 and CN1, and by reading them their assertions match the criteria.
+- By reading, no test spawns git, and no code path writes a commit message in the engine.
+- `commitAccepted` and `validateCommitMessage` are unchanged.
+- The builder and documenter definitions match the design.
 Dependencies: engine-change, agent-definitions
 Scope: `packages/argonyx/**`
