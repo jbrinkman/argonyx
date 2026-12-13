@@ -162,6 +162,7 @@ export async function runPlanRound(
   const inputs: Array<[string, string]> = [
     ["agent_catalog", buildCatalog(deps.definitions)],
     ["requirements", renderRequirements(extractRequirements(ctx.input.body))],
+    ["spec_file_path", `.argonyx/spec/${ctx.specFileName}`],
   ];
   if (args.previous) {
     inputs.push(["previous_spec", args.previous.spec], ["previous_plan", args.previous.plan]);

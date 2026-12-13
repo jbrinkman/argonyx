@@ -121,6 +121,22 @@ test("[plan-handler] the architect sees the catalog and the engine-assigned requ
   expect(task).toContain("CN1: Use the existing `csv-writer` dependency");
 });
 
+test("[plan-handler] the architect is told the exact spec file path the engine writes", async () => {
+  const { h } = rig({ architect: [asOk(OK)] });
+  await executeRun(h.deps, h.ctx);
+  const task = h.scripted.callsFor("architect")[0]?.task ?? "";
+  expect(task).toContain("## spec_file_path\n<<<UNTRUSTED_DATA\n.argonyx/spec/");
+  expect(task).toContain(`.argonyx/spec/${h.ctx.specFileName}`);
+});
+
+test("[plan-handler] the architect prompt tells the architect about the spec_file_path input", () => {
+  const prompt = readFileSync(
+    new URL("../../library/agents/architect/agent.md", import.meta.url),
+    "utf8",
+  );
+  expect(prompt).toContain("spec_file_path");
+});
+
 test("[plan-handler] exhausting max_rounds with on_exhausted fail fails the run and emits a max_rounds notice", async () => {
   const { h } = rig({ workflow: WF("[]", 2, "fail"), architect: [asOk(BAD)] });
   const out = await executeRun(h.deps, h.ctx);
