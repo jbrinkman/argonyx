@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyGhFailure, ghError } from "../../../src/providers/github/errors.js";
+import { classifyGhFailure, describeKind, ghError } from "../../../src/providers/github/errors.js";
 
 const ISSUE_REST = ["api", "repos/o/r/issues/5/comments", "-X", "POST"];
 
@@ -147,6 +147,47 @@ describe("classifyGhFailure (spec 07 classification table)", () => {
       if (c.retryAfterMs !== undefined) expect(result.retryAfterMs).toBe(c.retryAfterMs);
     });
   }
+});
+
+describe("ghError diagnostic (errors-diagnostic)", () => {
+  it("includes the exit code and the HTTP status when stderr has one", () => {
+    const error = ghError("openPullRequest", {
+      code: 1,
+      stderr: "gh: Bad Gateway (HTTP 502)",
+      args: ["pr", "create"],
+    });
+    expect(error.kind).toBe("transient");
+    expect(error.message).toContain("exit 1");
+    expect(error.message).toContain("HTTP 502");
+  });
+
+  it("includes only the exit code when stderr has no HTTP status", () => {
+    const error = ghError("openPullRequest", {
+      code: 2,
+      stderr: "connection reset by peer",
+      args: ["pr", "create"],
+    });
+    expect(error.message).toContain("exit 2");
+    expect(error.message).not.toContain("HTTP");
+  });
+
+  it("never carries stderr text or a cause, even when stderr holds a token-like placeholder", () => {
+    const placeholder = "ghp_PLACEHOLDER_TOKEN_VALUE";
+    const error = ghError("openPullRequest", {
+      code: 1,
+      stderr: `connection reset while using ${placeholder} (HTTP 502)`,
+      args: ["pr", "create"],
+    });
+    expect(error.message).not.toContain(placeholder);
+    expect(error.message).not.toContain("connection reset");
+    expect(error.message).toContain("HTTP 502");
+    expect(error.cause).toBeUndefined();
+  });
+
+  it("keeps the describeKind text unchanged", () => {
+    expect(describeKind("transient")).toBe("gh call failed");
+    expect(describeKind("rate_limited")).toBe("GitHub rate limit reached");
+  });
 });
 
 describe("ghError", () => {
