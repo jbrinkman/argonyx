@@ -87,3 +87,16 @@ test("[worktree] restore keeps a file the saved tree's ignore rule hides, even w
   expect(readFileSync(join(dir, ".gitignore"), "utf8")).toBe("cache/\n");
   expect(existsSync(join(dir, "cache", "build.bin"))).toBe(true);
 });
+
+test("[worktree] restore fails when a file the attempt hid with its own ignore rule is left behind", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  // The saved tree has no .gitignore; the attempt adds one that hides the file it strays with.
+  write(dir, ".gitignore", "*.log\n");
+  write(dir, "stray.log", "out of scope\n");
+
+  const out = await worktree.restore(dir, recorded.tree);
+  expect(out).toEqual({ ok: false, error: expect.stringContaining("stray.log") });
+});
