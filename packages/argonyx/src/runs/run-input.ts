@@ -32,14 +32,22 @@ function previousOf(
 
 /**
  * The original issue text a run recorded when it rewrote the body (spec 53). Read from the run's
- * own `issue_body_updated` record, never from the tracker comment. The latest such event wins.
+ * own `issue_body_updated` record, never from the tracker comment. The latest such event wins. A
+ * run that did not rewrite the body inherits the original of the run before it, so the chain is
+ * followed through `previous_run_id` until a record is found.
  */
 export function originalOf(store: Store, runId: string): string | undefined {
-  const events = store.exportRun(runId)?.events ?? [];
-  for (const event of [...events].reverse()) {
-    if (event.kind !== "issue_body_updated") continue;
-    const hash = (JSON.parse(event.detail ?? "{}") as { original_hash?: string }).original_hash;
-    if (hash !== undefined) return store.getPayload(hash);
+  const seen = new Set<string>();
+  for (let id: string | null = runId; id !== null && !seen.has(id); ) {
+    seen.add(id);
+    const exported = store.exportRun(id);
+    if (!exported) return undefined;
+    for (const event of [...exported.events].reverse()) {
+      if (event.kind !== "issue_body_updated") continue;
+      const hash = (JSON.parse(event.detail ?? "{}") as { original_hash?: string }).original_hash;
+      if (hash !== undefined) return store.getPayload(hash);
+    }
+    id = exported.run.previous_run_id;
   }
   return undefined;
 }
