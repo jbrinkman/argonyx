@@ -3,11 +3,14 @@ import { dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { GuardRegistry } from "../../src/engine/guards.js";
 import { executeRun, resumeRun } from "../../src/engine/interpreter.js";
+import { snapshotWorktree } from "../../src/gates/snapshot.js";
 import { scopeGuard } from "../../src/guards/scope.js";
+import { gitWorktree } from "../../src/plan/worktree.js";
 import { fakeGuards, type GuardScript } from "../support/engine/fake-guards.js";
 import { fakeWorktree } from "../support/engine/fake-worktree.js";
 import { exported, harness, runEvents } from "../support/engine/harness.js";
 import type { Reply } from "../support/engine/scripted-agents.js";
+import { FakeGit } from "../support/fake-git.js";
 
 // The task's scope for these tests. The real scope guard judges every change against it.
 const SCOPE = ["src/**"];
@@ -132,6 +135,35 @@ test("[engine-restore] AC1: after a scope failure and approval, the worktree equ
   expect(existsSync(join(h.worktree, STRAY))).toBe(false);
   // Two attempts before the pause, then the granted budget's first attempt.
   expect(h.scripted.callsFor("builder")).toHaveLength(3);
+});
+
+test("[engine-restore] AC1: over gitWorktree and FakeGit, approval restores a dirty pre-step tree and keeps ignored files", async () => {
+  const { h } = setup({
+    script: [
+      (spec, call) => {
+        if (call < 3) write(spec.cwd, { [IN_SCOPE]: "export const x = 2;\n", [STRAY]: "stray\n" });
+        return ok;
+      },
+    ],
+  });
+  // The chain under test is resumeRun -> gitWorktree.restore -> FakeGit, not the hand-written fake.
+  const git = new FakeGit();
+  git.createRepo(h.worktree, {
+    files: { [IN_SCOPE]: "export const x = 1;\n" },
+    ignore: ["cache/"],
+  });
+  h.deps.worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  h.deps.snapshot = (p) => snapshotWorktree(p, git);
+  // Before the step: a person's uncommitted edit and an ignored build cache.
+  write(h.worktree, { [IN_SCOPE]: "export const x = 1.5;\n", "cache/build.bin": "cache\n" });
+
+  expect(await executeRun(h.deps, h.ctx)).toMatchObject({ state: "paused", punchOut: "review" });
+  expect(existsSync(join(h.worktree, STRAY))).toBe(true);
+  expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+  expect(git.callsTo("restoreTree")).toHaveLength(1);
+  expect(existsSync(join(h.worktree, STRAY))).toBe(false);
+  expect(readFileSync(join(h.worktree, IN_SCOPE), "utf8")).toBe("export const x = 1.5;\n");
+  expect(existsSync(join(h.worktree, "cache", "build.bin"))).toBe(true);
 });
 
 test("[engine-restore] AC2: a no-edit retry after approval does not commit the earlier out-of-scope file", async () => {
