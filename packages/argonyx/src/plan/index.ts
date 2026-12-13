@@ -5,6 +5,7 @@ import { issueBodyGuard, issueStandardCheck } from "./intake.js";
 
 export * from "./catalog.js";
 export * from "./coverage.js";
+export * from "./coverage-table.js";
 export { executePlanHandler } from "./execute.js";
 export { accept, loadPlan, type PlanRoundArgs, planHandler, runPlanRound } from "./handler.js";
 export { issueBodyGuard, issueStandardCheck } from "./intake.js";
