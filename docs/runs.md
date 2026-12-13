@@ -34,6 +34,8 @@ The labels are a projection of SQLite state, not the source of truth.
 | Failed | `running` and `needs-human` cleared; `failed` set (by the workflow's `on_failure` actions or, if they did not, by the manager) with a comment |
 | Cancelled | `running` and `needs-human` cleared; the trigger is left alone |
 
+When a run fails with `provider_unavailable` and an earlier run in its `previous_run_id` chain failed with `provider_unavailable`, leaving its `failed` marker unconfirmed, and that earlier run attempted its failure comment, the new run does not post a failure comment. One outage therefore yields one failure comment. The run still records its own state.
+
 Every external write goes through an intent row (`withIntent`) keyed by run and action key, so a crash never duplicates a marker or comment. Each comment ends with `argonyx-run: <runId>/<actionKey>`, which is how recovery finds it. A marker the manager toggles more than once in a run (`running` and `needs-human` across a pause and resume) carries an epoch suffix, the number of pauses and resumes so far, so an earlier `done` intent does not hide a later write.
 
 ## Caps

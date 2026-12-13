@@ -46,9 +46,10 @@ export function guardEntryName(entry: GuardEntry): string {
 
 export type GuardsOutcome =
   | { k: "pass"; addInputs: Record<string, string> }
-  | { k: "retry"; reason: string }
+  /** `guard` names the guard that asked for the retry or punch-out. */
+  | { k: "retry"; reason: string; guard: string }
   | { k: "fail"; reason: string }
-  | { k: "punch_out"; punchOut: string; reason: string };
+  | { k: "punch_out"; punchOut: string; reason: string; guard: string };
 
 /**
  * Runs the guards of one phase in order and records every verdict with its evidence. The first
@@ -80,7 +81,7 @@ export async function applyGuards(
         if (input.phase === "pre") Object.assign(addInputs, verdict.addInputs ?? {});
         break;
       case "retry":
-        return { k: "retry", reason: verdict.reason };
+        return { k: "retry", reason: verdict.reason, guard: guard.name };
       case "fail":
         return { k: "fail", reason: `guard_failed:${guard.name}: ${verdict.reason}` };
       case "punch_out": {
@@ -88,7 +89,7 @@ export async function applyGuards(
         if (target === undefined || !Object.hasOwn(ctx.workflow.punchOuts, target)) {
           return { k: "fail", reason: `undeclared_punch_out:${target ?? "(none)"}` };
         }
-        return { k: "punch_out", punchOut: target, reason: verdict.reason };
+        return { k: "punch_out", punchOut: target, reason: verdict.reason, guard: guard.name };
       }
     }
   }

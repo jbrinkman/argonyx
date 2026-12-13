@@ -46,6 +46,10 @@ An issue is admitted oldest trigger first. It is admitted only when it has the t
 
 A run closed `interrupted` is re-admitted automatically as a new run while the trigger is present, up to `max_consecutive_interruptions` (default 3). After that the watcher comments once and sets `needs-human`; removing `needs-human` starts a new run with a fresh count.
 
+A run that failed while its `failed` marker was not confirmed (the marker write failed, for example during a provider outage) is not re-admitted on every poll. Let n be the number of consecutive such failed runs for the issue, counted from the store. While 1 <= n < `max_consecutive_unconfirmed_failures` (default 3), the next start waits `unconfirmed_failure_backoff_minutes` x 2^(n-1) after the last run finished: 5 minutes after the first failure, then 10 minutes after the second with the defaults. At n = `max_consecutive_unconfirmed_failures` the issue is held: the watcher posts one comment explaining why and sets `needs-human`, and it does not start another run. The hold survives a watcher restart because it is derived from the database.
+
+The hold is released when a human removes `needs-human`, or when the trigger is re-applied after the last run finished. Either starts a run with a fresh count. A hold counts as released only if its `needs-human` write was confirmed, so a notice that posted while setting `needs-human` failed does not release anything.
+
 ## Seeing why an issue is waiting
 
 Dependency waits and concurrency waits write nothing to the tracker. The watcher logs them and records them in the database:

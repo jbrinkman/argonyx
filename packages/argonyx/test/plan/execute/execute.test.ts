@@ -297,7 +297,7 @@ test("[checkpoints] a task with no changes creates no commit", async () => {
   expect(wt.commits(repo.dir)).toHaveLength(1);
 });
 
-test("[checkpoints] a result with changes but no commit_message fails the attempt with feedback to supply one", async () => {
+test("[checkpoints] a result with changes and no commit_message, still missing after the one correction, fails the attempt with feedback to supply one", async () => {
   const noMessage: ReplyFn = (spec, call, hooks) => {
     writes("src/report/a.ts")(spec, call, hooks);
     return { ok: { status: "done", summary: "no message" } };
@@ -305,12 +305,13 @@ test("[checkpoints] a result with changes but no commit_message fails the attemp
   const { h } = rig({
     script: {
       architect: [{ ok: TWO }],
-      builder: [noMessage, writes("src/report/a.ts", "feat: add a")],
+      // The second call is the correction, which also leaves the message out.
+      builder: [noMessage, noMessage, writes("src/report/a.ts", "feat: add a")],
       validator: [PASS],
     },
   });
   expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
-  expect(h.scripted.callsFor("builder")[1]?.task).toContain("set commit_message in your result");
+  expect(h.scripted.callsFor("builder")[2]?.task).toContain("set commit_message in your result");
 });
 
 test("[checkpoints] a failing hook fails the attempt, its output reaches the next attempt as feedback, and the changes remain; commits never skip hooks", async () => {

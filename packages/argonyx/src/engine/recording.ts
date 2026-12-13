@@ -19,12 +19,19 @@ export interface RecordingOptions {
   beforeToolCall?: (call: ToolCallInfo) => ToolDecision;
   logger?: StructuredLogger;
   now?: () => Date;
+  /**
+   * Messages already stored for the step by an earlier session of the same attempt. This
+   * recorder's first message is stored after them, not at position 0.
+   */
+  historyBase?: number;
 }
 
 export interface Recorder {
   hooks: RunHooks;
   /** Usage summed from `onUsage`. */
   usage(): { messages: number; totalTokens: number; cost: number };
+  /** How many of this recorder's messages have been handed to the store. */
+  stored(): number;
 }
 
 function textOf(content: unknown): string {
@@ -74,6 +81,7 @@ export function recordingHooks(
   const open = new Map<string, { call: ToolCallInfo; startedAt: string }>();
   const denied = new Set<string>();
   let lastCallId: string | undefined;
+  let stored = 0;
   let lastStart = now().toISOString();
 
   function onMessageEnd(message: PiMessage): void {
@@ -108,7 +116,8 @@ export function recordingHooks(
       startedAt: lastStart,
       endedAt,
     });
-    store.recordMessages(llmCallId, history);
+    store.recordMessages(llmCallId, history, options.historyBase ?? 0);
+    stored = history.length;
     lastCallId = llmCallId;
     lastStart = endedAt;
   }
@@ -166,7 +175,7 @@ export function recordingHooks(
       return decision;
     },
   };
-  return { hooks, usage: () => ({ ...totals }) };
+  return { hooks, usage: () => ({ ...totals }), stored: () => stored };
 }
 
 export type { UsageTotals };

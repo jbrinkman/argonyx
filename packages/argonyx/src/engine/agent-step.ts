@@ -5,7 +5,7 @@ import type { AgentRunResult, AgentRunSpec, ThinkingLevel } from "@argonyx/subag
 import type { ResolvedLimit } from "../config/limits.js";
 import type { AgentDef } from "../definitions/resolve.js";
 import type { AgentStep } from "../definitions/schemas.js";
-import { applyGuards, type GuardEntry, type WorktreeSnapshot } from "./guards.js";
+import { applyGuards, type GuardEntry, guardEntryName, type WorktreeSnapshot } from "./guards.js";
 import { effectiveStepTimeout, lowered } from "./limits.js";
 import { recordingHooks } from "./recording.js";
 import {
@@ -37,6 +37,11 @@ export interface AgentStepEnv {
   toolPolicy?: EngineDeps["toolPolicy"];
   /** A snapshot taken once for a caller that runs several attempts of one task (spec 12). */
   snapshot?: WorktreeSnapshot;
+  /**
+   * The step does not commit, but its caller commits the result later (a planned task): ask once
+   * for a missing `commit_message` inside this attempt, as a committing step does.
+   */
+  recoverCommitMessage?: boolean;
 }
 
 /**
@@ -58,10 +63,20 @@ export type OnceResult =
 
 type Attempt =
   | { k: "ok"; resultHash: string; result: Record<string, unknown>; commit?: string }
-  | { k: "retry"; reason: string }
+  | { k: "retry"; reason: string; guard?: string }
   | { k: "fail"; reason: string }
-  | { k: "punch_out"; punchOut: string; reason: string }
+  | { k: "punch_out"; punchOut: string; reason: string; guard?: string }
   | { k: "cancelled" };
+
+/** The read-only tools a message correction runs with, so the worktree cannot change. */
+const CORRECTION_TOOLS = ["read", "grep", "find", "ls"];
+const CORRECTION_SCHEMA = {
+  type: "object",
+  required: ["commit_message"],
+  properties: { commit_message: { type: "string" } },
+};
+const CORRECTION_TASK =
+  "The changes are already made and the work is complete. Reply with only the Conventional Commit message for them in commit_message. Do not change any file.";
 
 const REFERENCE = /\$\{\{\s*(run\.input|steps\.([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.artifact)\s*\}\}/g;
 
@@ -251,7 +266,45 @@ async function runAgentCore(
     // become the baseline of the next one.
     const snapshot =
       env.snapshot ?? (deps.snapshot ? await deps.snapshot(ctx.worktreePath) : undefined);
+    // A step with a scope guard keeps the worktree as it was before its first attempt, so a
+    // resume after a scope failure can restore it (the pause carries this tree).
+    let scopeTree: string | undefined;
+    if (!once && [...guards.pre, ...guards.post].some((g) => guardEntryName(g) === "scope")) {
+      const print = await deps.worktree.fingerprint(ctx.worktreePath);
+      if (!print.ok) {
+        const o = opened(attempt + 1);
+        return o.ok ? fail(`scope_baseline_failed: ${print.error}`, o.stepId) : o.flow;
+      }
+      scopeTree = print.tree;
+    }
+    // Set when the scope guard retries or punches out on any attempt of this step run.
+    let scopeFailed = false;
     let feedback: string | undefined = once?.feedback;
+    // Messages already stored per step, so a second session in the same attempt (the correction)
+    // is stored after the first one's messages instead of overwriting their positions.
+    const storedMessages = new Map<string, number>();
+    const invoke = async (s: AgentRunSpec, stepId: string): Promise<AgentRunResult> => {
+      const recorder = recordingHooks(
+        deps.store,
+        { stepId, promptVersionId },
+        {
+          logger: deps.logger,
+          now: deps.now,
+          historyBase: storedMessages.get(stepId) ?? 0,
+          ...(policy ? { beforeToolCall: (call) => policy(call, ctx) } : {}),
+        },
+      );
+      try {
+        return await deps.runAgent(
+          s,
+          recorder.hooks,
+          ctx.signal,
+          deps.modelRuntime ? { modelRuntime: deps.modelRuntime } : {},
+        );
+      } finally {
+        storedMessages.set(stepId, (storedMessages.get(stepId) ?? 0) + recorder.stored());
+      }
+    };
     for (;;) {
       attempt += 1;
       r.attempts.set(path, attempt);
@@ -294,21 +347,8 @@ async function runAgentCore(
             maxResultRetries: deps.limits.max_result_retries.value,
           },
         };
-        const recorder = recordingHooks(
-          deps.store,
-          { stepId, promptVersionId },
-          {
-            logger: deps.logger,
-            now: deps.now,
-            ...(policy ? { beforeToolCall: (call) => policy(call, ctx) } : {}),
-          },
-        );
-        const run = await deps.runAgent(
-          spec,
-          recorder.hooks,
-          ctx.signal,
-          deps.modelRuntime ? { modelRuntime: deps.modelRuntime } : {},
-        );
+        const startedAt = deps.now().getTime();
+        const run = await invoke(spec, stepId);
 
         if (run.status === "aborted" || ctx.signal.aborted) return { k: "cancelled" };
         if (run.status === "timeout") {
@@ -342,17 +382,76 @@ async function runAgentCore(
         });
         if (post.k !== "pass") return post;
 
+        // Asks once, read-only, for the missing message of work that is already done. It runs inside
+        // this attempt, under what is left of the attempt's own time, and never counts as an attempt.
+        const askForMessage = async (): Promise<{ cancelled: true } | { message?: string }> => {
+          const remainingMs = timeout.value * 1000 - (deps.now().getTime() - startedAt);
+          if (remainingMs <= 0) return {};
+          const summary = typeof result.summary === "string" ? result.summary : undefined;
+          const asked = await invoke(
+            {
+              ...spec,
+              tools: [...CORRECTION_TOOLS],
+              resultSchema: CORRECTION_SCHEMA,
+              limits: { ...spec.limits, stepTimeoutMs: remainingMs },
+              task: buildTaskPrompt(ctx.input, [
+                ...named.filter(([name]) => name !== "feedback"),
+                ...(summary !== undefined
+                  ? ([["summary", summary]] as Array<[string, string]>)
+                  : []),
+                ["correction", CORRECTION_TASK],
+              ]),
+            },
+            stepId,
+          );
+          if (asked.status === "aborted" || ctx.signal.aborted) return { cancelled: true };
+          const reply = asked.status === "completed" ? asked.envelope : undefined;
+          const message =
+            typeof reply === "object" && reply !== null && !Array.isArray(reply)
+              ? (reply as Record<string, unknown>).commit_message
+              : undefined;
+          return typeof message === "string" ? { message } : {};
+        };
+
         let commit: string | undefined;
+        let accepted = result;
         if (step.commit && deps.commitAccepted) {
           const message =
             typeof result.commit_message === "string" ? result.commit_message : undefined;
-          const committed = await deps.commitAccepted(ctx.worktreePath, message);
+          let committed = await deps.commitAccepted(ctx.worktreePath, message);
+          if (!committed.ok && committed.reason === "no_message") {
+            const again = await askForMessage();
+            if ("cancelled" in again) return { k: "cancelled" };
+            committed = await deps.commitAccepted(ctx.worktreePath, again.message);
+          }
           if (!committed.ok) return { k: "retry", reason: committed.feedback };
           commit = committed.sha;
+        } else if (
+          env.recoverCommitMessage &&
+          deps.commitAccepted &&
+          typeof result.commit_message !== "string"
+        ) {
+          // The caller commits at acceptance. Probing without a message commits nothing: it only
+          // says whether there are changes that would need one.
+          const probe = await deps.commitAccepted(ctx.worktreePath, undefined);
+          if (!probe.ok && probe.reason === "no_message") {
+            const again = await askForMessage();
+            if ("cancelled" in again) return { k: "cancelled" };
+            if (again.message !== undefined)
+              accepted = { ...result, commit_message: again.message };
+          }
         }
-        return { k: "ok", resultHash, result, ...(commit !== undefined ? { commit } : {}) };
+        return {
+          k: "ok",
+          resultHash,
+          result: accepted,
+          ...(commit !== undefined ? { commit } : {}),
+        };
       };
       const outcome = await runAttempt();
+      if ((outcome.k === "retry" || outcome.k === "punch_out") && outcome.guard === "scope") {
+        scopeFailed = true;
+      }
 
       switch (outcome.k) {
         case "ok":
@@ -379,7 +478,15 @@ async function runAgentCore(
           if (once) {
             return { k: "punch_out", stepId, punchOut: outcome.punchOut, reason: outcome.reason };
           }
-          return pauseAt(r, outcome.punchOut, outcome.reason, stepId, path, path);
+          return pauseAt(
+            r,
+            outcome.punchOut,
+            outcome.reason,
+            stepId,
+            path,
+            path,
+            scopeFailed ? scopeTree : undefined,
+          );
         }
         case "retry": {
           if (once) {
@@ -408,7 +515,16 @@ async function runAgentCore(
               adjust: [],
             });
             const reason = `attempts_exhausted:${step.id}: ${outcome.reason}`;
-            if (paused) return pauseAt(r, punchOut, reason, stepId, path, path);
+            if (paused)
+              return pauseAt(
+                r,
+                punchOut,
+                reason,
+                stepId,
+                path,
+                path,
+                scopeFailed ? scopeTree : undefined,
+              );
             return failFlow(r, reason, stepId);
           }
           deps.store.appendStepEvent({
@@ -426,7 +542,10 @@ async function runAgentCore(
   }
 }
 
-/** Appends the `paused` event and returns the paused outcome. */
+/**
+ * Appends the `paused` event and returns the paused outcome. `restoreTree` is set only for a pause
+ * that came from a scope failure: approval restores the worktree to it before the step runs again.
+ */
 export function pauseAt(
   r: RunState,
   punchOut: string,
@@ -434,6 +553,7 @@ export function pauseAt(
   stepId: string,
   path: string,
   budgetKey: string | undefined,
+  restoreTree?: string,
 ): Flow {
   const { deps, ctx } = r;
   if (!Object.hasOwn(ctx.workflow.punchOuts, punchOut)) {
@@ -448,8 +568,12 @@ export function pauseAt(
     detail: {
       punch_out: punchOut,
       message,
-      resume:
-        budgetKey === undefined ? { kind: "continue", path } : { kind: "retry", path, budgetKey },
+      resume: {
+        ...(budgetKey === undefined
+          ? { kind: "continue", path }
+          : { kind: "retry", path, budgetKey }),
+        ...(restoreTree !== undefined ? { restoreTree } : {}),
+      },
     },
   });
   return stop({

@@ -30,11 +30,14 @@ none
 build, then validate.
 `;
 
-export const COVERAGE = ["AC1", "AC2", "SC1", "SC2", "CN1"].map((id) => ({
-  requirement_id: id,
-  requirement: `text of ${id}`,
-  tasks: ["build"],
-}));
+/** Coverage whose requirement text is the text the Scope Coverage table in SPEC shows. */
+export const COVERAGE = [
+  { requirement_id: "AC1", requirement: "Export downloads report.csv" },
+  { requirement_id: "AC2", requirement: "One row per record" },
+  { requirement_id: "SC1", requirement: "Export button" },
+  { requirement_id: "SC2", requirement: "CSV writer" },
+  { requirement_id: "CN1", requirement: "Use csv-writer" },
+].map((c) => ({ ...c, tasks: ["build"] }));
 
 export function plan(overrides: Record<string, unknown> = {}) {
   return {

@@ -5,6 +5,7 @@ import {
   type PlanRuleContext,
   replanNotNoopRule,
   runPlanRules,
+  specFileRule,
   writtenSpecFindings,
 } from "../../src/plan/rules.js";
 import { composeSpec } from "../../src/plan/spec-file.js";
@@ -12,6 +13,7 @@ import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { CATALOG, COVERAGE, envelope, plan, SPEC } from "./fixtures.js";
 
 const requirements = extractRequirements(GOOD_ISSUE);
+const SPEC_FILE = "issue-arg-1-x.md";
 const run = (env: unknown, extra: Partial<PlanRuleContext> = {}) =>
   runPlanRules({
     envelope: env,
@@ -19,6 +21,7 @@ const run = (env: unknown, extra: Partial<PlanRuleContext> = {}) =>
     requirements,
     protectedPaths: [".github/**"],
     followUpLimit: 2,
+    specFileName: SPEC_FILE,
     ...extra,
   });
 const has = (findings: string[], rule: string) => findings.some((f) => f.startsWith(`${rule}:`));
@@ -172,16 +175,6 @@ test("[replan] validation_task checks the last task that will run, not a complet
   expect(has(none, "validation_task")).toBe(false);
 });
 
-test("[plan-rules] table_matches_coverage: a row-count mismatch and an unknown task fail", () => {
-  const fewer = SPEC.replace("| CN1 | Use csv-writer | build |\n", "");
-  expect(has(run(envelope({ artifact: fewer })), "table_matches_coverage")).toBe(true);
-  const ghost = SPEC.replace(
-    "| CN1 | Use csv-writer | build |",
-    "| CN1 | Use csv-writer | ghost |",
-  );
-  expect(run(envelope({ artifact: ghost })).join("\n")).toContain("unknown task ghost");
-});
-
 test("[plan-rules] commit_message: missing or non-conventional fails", () => {
   expect(has(run(envelope({ commit_message: undefined })), "commit_message")).toBe(true);
   expect(has(run(envelope({ commit_message: "Added a spec" })), "commit_message")).toBe(true);
@@ -221,52 +214,13 @@ test("[plan-rules] all findings from one plan are reported together", () => {
   const found = run(
     envelope({ plan: p, artifact: SPEC.replace("none\n", "x\n"), commit_message: "bad" }),
   );
-  for (const rule of [
-    "agents_exist",
-    "scope_coverage",
-    "deferred_none",
-    "commit_message",
-    "table_matches_coverage",
-  ]) {
+  for (const rule of ["agents_exist", "scope_coverage", "deferred_none", "commit_message"]) {
     expect(has(found, rule), rule).toBe(true);
   }
 });
 
 test("[plan-rules] a blocked envelope skips the plan rules", () => {
   expect(run({ status: "blocked", risk: "low", summary: "s", questions: ["q"] })).toEqual([]);
-});
-
-test("[plan-rules] table_matches_coverage: an escaped pipe inside a cell does not split it", () => {
-  const piped = SPEC.replace(
-    "| AC1 | Export downloads report.csv | build |",
-    "| AC1 | CSV \\| JSON export | build |",
-  );
-  expect(run(envelope({ artifact: piped }))).toEqual([]);
-});
-
-test("[plan-rules] table_matches_coverage: a row citing different tasks than coverage fails naming the id", () => {
-  const contradicting = SPEC.replace(
-    "| AC1 | Export downloads report.csv | build |",
-    "| AC1 | Export downloads report.csv | validate |",
-  );
-  const found = run(envelope({ artifact: contradicting }));
-  expect(found.join("\n")).toContain(
-    "table_matches_coverage: AC1 cites validate but coverage says build",
-  );
-});
-
-test("[plan-rules] table_matches_coverage: duplicate, unknown, and missing requirement ids in the table fail", () => {
-  const dup = SPEC.replace(
-    "| AC2 | One row per record | build |",
-    "| AC1 | One row per record | build |",
-  );
-  expect(run(envelope({ artifact: dup })).join("\n")).toContain("AC1 appears in 2 table rows");
-  expect(run(envelope({ artifact: dup })).join("\n")).toContain("AC2 is missing from the table");
-  const unknown = SPEC.replace(
-    "| AC2 | One row per record | build |",
-    "| AC9 | One row per record | build |",
-  );
-  expect(run(envelope({ artifact: unknown })).join("\n")).toContain("AC9 is not in coverage");
 });
 
 test("[plan-rules] task_fields: a broad scope overlapping a protected tree fails, a disjoint glob passes", () => {
@@ -440,4 +394,66 @@ test("[spec-structure] a plan block that differs from the validated plan fails",
   expect(writtenSpecFindings(written, plan(), HEADER)).toEqual([
     expect.stringContaining("spec_structure: the plan block does not equal the validated plan"),
   ]);
+});
+
+test("[plan-rules] spec_file: a task scope naming another spec file fails", () => {
+  const p = plan();
+  p.tasks[0] = { ...p.tasks[0], scope: [`.argonyx/spec/issue-arg-1-other.md`] } as never;
+  const findings = specFileRule(p, SPEC, SPEC_FILE);
+  expect(Array.isArray(findings)).toBe(true);
+  expect(
+    findings.some((f) => f.startsWith("spec_file:") && f.includes("issue-arg-1-other.md")),
+  ).toBe(true);
+  expect(has(run(envelope({ plan: p })), "spec_file")).toBe(true);
+});
+
+test("[plan-rules] spec_file: an artifact naming another spec file fails", () => {
+  const artifact = `${SPEC}\nWrite the spec to .argonyx/spec/issue-arg-1-other.md\n`;
+  const findings = specFileRule(plan(), artifact, SPEC_FILE);
+  expect(
+    findings.some((f) => f.startsWith("spec_file:") && f.includes("issue-arg-1-other.md")),
+  ).toBe(true);
+  expect(has(run(envelope({ artifact })), "spec_file")).toBe(true);
+});
+
+test("[plan-rules] spec_file: the engine's own spec path in scope and artifact gives no finding", () => {
+  const p = plan();
+  p.tasks[0] = { ...p.tasks[0], scope: [`.argonyx/spec/${SPEC_FILE}`] } as never;
+  const artifact = `${SPEC}\nSpec file: .argonyx/spec/${SPEC_FILE}\n`;
+  const findings = specFileRule(p, artifact, SPEC_FILE);
+  expect(findings.filter((f) => f.startsWith("spec_file:"))).toEqual([]);
+  expect(has(run(envelope({ plan: p, artifact })), "spec_file")).toBe(false);
+});
+
+test("[plan-rules] spec_file: the engine's own spec file followed by Markdown punctuation gives no finding", () => {
+  const forms = [
+    `Write .argonyx/spec/${SPEC_FILE}.`,
+    `Write .argonyx/spec/${SPEC_FILE}: done`,
+    `See [the spec](.argonyx/spec/${SPEC_FILE}#design) for details`,
+    `See [the spec](.argonyx/spec/${SPEC_FILE}?plain=1)`,
+    `Write **.argonyx/spec/${SPEC_FILE}** first`,
+    `Write <.argonyx/spec/${SPEC_FILE}>`,
+    `Files: .argonyx/spec/${SPEC_FILE}; others`,
+  ];
+  for (const form of forms) {
+    const findings = specFileRule(plan(), `${SPEC}\n${form}\n`, SPEC_FILE);
+    expect(findings, form).toEqual([]);
+  }
+});
+
+test("[plan-rules] spec_file: another spec file followed by a period is named without the period", () => {
+  const findings = specFileRule(
+    plan(),
+    `${SPEC}\nWrite .argonyx/spec/issue-arg-1-other.md.\n`,
+    SPEC_FILE,
+  );
+  expect(findings).toHaveLength(1);
+  expect(findings[0]).toContain("names .argonyx/spec/issue-arg-1-other.md,");
+});
+
+test("[plan-rules] spec_file: the rule returns findings and does not throw on odd input", () => {
+  const p = plan();
+  p.tasks[0] = { ...p.tasks[0], scope: ["`.argonyx\\\\spec\\\\issue-arg-1-other.md`"] } as never;
+  expect(() => specFileRule(p, "", SPEC_FILE)).not.toThrow();
+  expect(Array.isArray(specFileRule(p, "", SPEC_FILE))).toBe(true);
 });

@@ -9,6 +9,7 @@ import { escapeDelimiters } from "../engine/task-prompt.js";
 import type { EngineDeps, RunContext, StepResult, StepView } from "../engine/types.js";
 import { buildCatalog, catalogAgents } from "./catalog.js";
 import { extractRequirements, renderRequirements } from "./coverage.js";
+import { withCoverageTable } from "./coverage-table.js";
 import { runPlanRules, type SpecHeader } from "./rules.js";
 import type { ArchitectEnvelope, Plan } from "./schemas.js";
 import { composeSpec, discardSpecFile, writeSpecFile } from "./spec-file.js";
@@ -171,6 +172,7 @@ export async function runPlanRound(
   const inputs: Array<[string, string]> = [
     ["agent_catalog", buildCatalog(deps.definitions)],
     ["requirements", renderRequirements(extractRequirements(ctx.input.body))],
+    ["spec_file_path", `.argonyx/spec/${ctx.specFileName}`],
   ];
   if (args.previous) {
     inputs.push(["previous_spec", args.previous.spec], ["previous_plan", args.previous.plan]);
@@ -180,12 +182,14 @@ export async function runPlanRound(
   }
   if (args.completedTasks !== undefined) inputs.push(["completed_tasks", args.completedTasks]);
   if (args.evidence !== undefined) inputs.push(["evidence", args.evidence]);
-  return runInner(deps, ctx, view, {
+  const out = await runInner(deps, ctx, view, {
     agent: step.plan.planner,
     key: `${step.id}-architect`,
     path: `${view.path}/round-${round}/architect`,
     inputs,
   });
+  // The table is rendered before any rule, reviewer, or write sees the artifact.
+  return out.k === "result" ? { ...out, result: withCoverageTable(out.result) } : out;
 }
 
 function roundsUsed(store: Store, runId: string, path: string): { used: number; grants: number } {
@@ -317,6 +321,7 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
       requirements,
       protectedPaths: deps.projectSettings.protected_paths,
       followUpLimit: deps.limits.follow_up_limit.value,
+      specFileName: ctx.specFileName,
       specHeader: specHeaderOf(ctx),
     });
     const envelope = result as unknown as ArchitectEnvelope;
@@ -406,8 +411,9 @@ export async function accept(
   envelope: Extract<ArchitectEnvelope, { status: "ok" }>,
   reason: string,
 ): Promise<Accepted> {
+  const rendered = withCoverageTable(envelope);
   const text = composeSpec({
-    artifact: envelope.artifact,
+    artifact: rendered.artifact,
     issueKey: ctx.input.issueKey,
     projectId: ctx.projectId,
     projectAlias: ctx.projectAlias,
@@ -435,7 +441,7 @@ export async function accept(
   deps.store.recordPlanRevision({
     stepId: view.stepId,
     revision,
-    specText: envelope.artifact,
+    specText: rendered.artifact,
     planText: JSON.stringify(envelope.plan),
     questions: envelope.questions ?? [],
     reason,
@@ -444,7 +450,7 @@ export async function accept(
     ok: true,
     result: {
       kind: "completed",
-      artifact: envelope.artifact,
+      artifact: rendered.artifact,
       result: {
         status: "ok",
         risk: envelope.risk,

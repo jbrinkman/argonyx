@@ -1,5 +1,6 @@
 import type {
   EvalStatus,
+  IntentRow,
   RunDefinitionRow,
   RunEventKind,
   RunOutcome,
@@ -53,6 +54,8 @@ export interface RunDefinitionInput {
 
 const STATE_KINDS = "('started','paused','resumed','finished')";
 const TERMINAL: readonly string[] = ["success", "failed", "cancelled", "interrupted"];
+/** The intent key of the `failed` marker write (`markerKey("set", "failed")` in runs/projection.ts). */
+const FAILED_MARKER_ACTION_KEY = "marker:set:failed";
 
 export function runsRepo(ctx: Ctx) {
   const { db } = ctx;
@@ -254,6 +257,50 @@ export function runsRepo(ctx: Ctx) {
         current = current.previous_run_id ? getRun(current.previous_run_id) : undefined;
       }
       return count;
+    },
+
+    /**
+     * Runs in a row that ended `failed` with no confirmed `failed` marker (its `marker:set:failed`
+     * intent is absent or not `done`), following `previous_run_id` back from the issue's last run.
+     * A run whose state is not `failed`, or whose failed-marker intent is `done`, ends the count.
+     */
+    consecutiveUnconfirmedFailedRuns(projectId: string, issueRef: string): number {
+      let count = 0;
+      let current = lastRunForIssue(projectId, issueRef);
+      while (current && getRunState(current.run_id) === "failed") {
+        const marker = db.get<{ state: string | null }>(
+          `SELECT (SELECT e.kind FROM intent_events e WHERE e.intent_id = i.intent_id
+             ORDER BY e.rowid DESC LIMIT 1) AS state
+           FROM intents i WHERE i.run_id = :runId AND i.action_key = :actionKey`,
+          { runId: current.run_id, actionKey: FAILED_MARKER_ACTION_KEY },
+        );
+        if (marker?.state === "done") break;
+        count++;
+        current = current.previous_run_id ? getRun(current.previous_run_id) : undefined;
+      }
+      return count;
+    },
+
+    /** The reason and outcome of a run's `finished` event, or undefined while it runs. */
+    runFinishedReason(runId: string): { outcome: string; reason: string | null } | undefined {
+      const row = db.get<{ outcome: string | null; reason: string | null }>(
+        "SELECT outcome, reason FROM run_events WHERE run_id = :runId AND kind = 'finished' ORDER BY rowid DESC LIMIT 1",
+        { runId },
+      );
+      if (!row || row.outcome === null) return undefined;
+      return { outcome: row.outcome, reason: row.reason };
+    },
+
+    /** The intent a run recorded under an action key, with its latest state. */
+    intentForAction(runId: string, actionKey: string): IntentRow | undefined {
+      return db.get<IntentRow>(
+        `SELECT i.intent_id, i.run_id, i.action_key, i.kind,
+           (SELECT e.kind FROM intent_events e WHERE e.intent_id = i.intent_id ORDER BY e.rowid DESC LIMIT 1) AS state,
+           (SELECT e.effect_ref FROM intent_events e
+              WHERE e.intent_id = i.intent_id AND e.effect_ref IS NOT NULL ORDER BY e.rowid DESC LIMIT 1) AS effect_ref
+         FROM intents i WHERE i.run_id = :runId AND i.action_key = :actionKey`,
+        { runId, actionKey },
+      );
     },
 
     recordRunDefinitions(runId: string, definitions: RunDefinitionInput[]): void {

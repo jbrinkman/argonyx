@@ -170,13 +170,19 @@ export function llmRepo(ctx: Ctx) {
 
     /**
      * Stores only the messages of `history` not yet stored for the step, so history resent on each
-     * call is not duplicated. Positions already stored are skipped. Returns the new message ids.
+     * call is not duplicated. Positions already stored are skipped. `base` is the number of messages
+     * the step already had when this history began (a second session in one attempt): `history[0]`
+     * then sits at position `base`, not 0. Returns the new message ids.
      */
-    recordMessages(llmCallId: string, history: Array<{ role: string; content: string }>): string[] {
+    recordMessages(
+      llmCallId: string,
+      history: Array<{ role: string; content: string }>,
+      base = 0,
+    ): string[] {
       return db.transaction(() => {
         const c = messageContext(llmCallId);
         return history
-          .slice(c.stored)
+          .slice(Math.max(0, c.stored - base))
           .map((m, i) =>
             insertMessage(llmCallId, c.step_id, c.run_id, c.stored + i, m.role, m.content),
           );

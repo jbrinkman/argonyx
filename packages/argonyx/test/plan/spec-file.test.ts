@@ -109,6 +109,41 @@ test("[spec-file] accept keeps the first plan's spec when a second plan's commit
   expect(await repo.git.statusPaths(repo.dir)).toEqual([]);
 });
 
+test("[spec-file] AC4: the spec file accept writes has one Scope Coverage row per coverage entry", async () => {
+  const { repo, h } = rig();
+  const stepId = h.store.startStep({
+    path: "0",
+    runId: h.runId,
+    stepKey: "p",
+    kind: "plan",
+    attempt: 1,
+  });
+  const coverage = [
+    { requirement_id: "AC1", requirement: "Export works", tasks: ["build"] },
+    { requirement_id: "AC2", requirement: "Rows match", tasks: ["validate"] },
+    { requirement_id: "CN1", requirement: "Use CSV | writer", tasks: ["build", "validate"] },
+  ];
+  // The architect's table disagrees with coverage and has the wrong number of rows.
+  const env = envelope({ artifact: SPEC, plan: plan({ coverage }) });
+  const ok = await accept(
+    { ...h.deps, commitAccepted: (wt, m) => commitAccepted(repo.git, wt, m) },
+    h.ctx,
+    view(stepId),
+    env as never,
+    "initial",
+  );
+  expect(ok.ok).toBe(true);
+  const text = readFileSync(file(repo.dir), "utf8");
+  const start = text.indexOf("## Scope Coverage");
+  const section = text.slice(start, text.indexOf("## Deferred work"));
+  const rows = section
+    .split("\n")
+    .filter((l) => l.startsWith("|"))
+    .slice(2);
+  expect(rows).toHaveLength(coverage.length);
+  expect(rows).toContain("| CN1 | Use CSV \\| writer | build, validate |");
+});
+
 test("[spec-file] accept reports a cleanup failure instead of an ordinary rejection", async () => {
   const { repo, h } = rig();
   const stepId = h.store.startStep({

@@ -94,6 +94,7 @@ export async function replan(args: ReplanArgs): Promise<ReplanResult> {
       requirements,
       protectedPaths: deps.projectSettings.protected_paths,
       followUpLimit: deps.limits.follow_up_limit.value,
+      specFileName: ctx.specFileName,
       completed: new Set(args.completed.map((t) => t.id)),
       specHeader: specHeaderOf(ctx),
     });

@@ -247,6 +247,7 @@ const OUTCOME_METHODS = new Set([
   "resetHard",
   "clean",
   "readTree",
+  "restoreTree",
   "addAll",
   "writeTree",
   "unstage",
@@ -258,6 +259,8 @@ export class FakeGit implements Git {
   readonly calls: Call[] = [];
   private readonly failures = new Map<string, Failure[]>();
   private readonly indexes = new Map<string, Tree>();
+  /** Trees `writeTree` named, by the id it returned, so `restoreTree` can find them. */
+  private readonly namedTrees = new Map<string, Tree>();
   private hook: CommitHook | undefined;
 
   // ---- test setup --------------------------------------------------------------------------
@@ -816,11 +819,39 @@ export class FakeGit implements Git {
     if (fail) return { ok: false, error: fail };
     const c = this.ctx(cwd);
     if (!c) return { ok: false, error: "fatal: not a git repository" };
-    const head = this.headTree(c.repo, c.wt);
+    // Like `git clean`: a file the index does not track (or mark intent-to-add) is removed.
+    const index = this.indexTree(c.repo, c.wt);
     for (const p of this.disk(c.repo, c.wt).keys()) {
-      if (!head.has(p)) rmSync(join(c.wt.path, p), { force: true });
+      if (!index.has(p) && !c.wt.intent.has(p)) rmSync(join(c.wt.path, p), { force: true });
     }
     return { ok: true };
+  }
+
+  async restoreTree(cwd: string, tree: string): Promise<GitOutcome> {
+    this.record("restoreTree", cwd, tree);
+    const fail = this.injected("restoreTree", cwd);
+    if (fail) return { ok: false, error: fail };
+    const c = this.ctx(cwd);
+    if (!c) return { ok: false, error: "fatal: not a git repository" };
+    const target = this.namedTrees.get(tree) ?? this.committedTree(c.repo, tree);
+    if (!target) return { ok: false, error: `fatal: failed to unpack tree object ${tree}` };
+    // Like `read-tree --reset -u`: a tracked file the tree does not hold is removed; an untracked
+    // one stays for `clean`.
+    for (const p of this.indexTree(c.repo, c.wt).keys()) {
+      if (!target.has(p)) rmSync(join(c.wt.path, p), { force: true });
+    }
+    this.checkout(c.wt, target);
+    c.wt.index = new Map(target);
+    c.wt.intent.clear();
+    return { ok: true };
+  }
+
+  /** The tree of a commit in `repo`, when `id` names one by its tree id. */
+  private committedTree(repo: FakeRepo, id: string): Tree | undefined {
+    for (const commit of repo.commits.values()) {
+      if (this.treeId(commit.tree) === id) return commit.tree;
+    }
+    return undefined;
   }
 
   async readTree(cwd: string, ref: string, indexFile?: string): Promise<GitOutcome> {
@@ -864,7 +895,9 @@ export class FakeGit implements Git {
         ? (c.wt.index ?? this.headTree(c.repo, c.wt))
         : this.indexes.get(indexFile);
     if (!tree) return { ok: false, error: "error: index file missing" };
-    return { ok: true, tree: this.treeId(tree) };
+    const id = this.treeId(tree);
+    this.namedTrees.set(id, new Map(tree));
+    return { ok: true, tree: id };
   }
 
   async unstage(cwd: string, path: string): Promise<GitOutcome> {

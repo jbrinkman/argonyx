@@ -64,6 +64,8 @@ export interface FakeWorktree {
 export function fakeWorktree(): FakeWorktree {
   const states = new Map<string, State>();
   const unreadable = new Set<string>();
+  /** The content each fingerprint named, so `restore` can return to it. */
+  const trees = new Map<string, Map<string, Buffer>>();
   let reject: Parameters<FakeWorktree["onCommit"]>[0] = () => undefined;
 
   const stateOf = (path: string): State => {
@@ -127,7 +129,20 @@ export function fakeWorktree(): FakeWorktree {
       const s = stateOf(path);
       const { now } = changes(path);
       const lines = [...now].map(([p, b]) => `${p}:${hash(b)}`).sort();
-      return { ok: true, tree: hash(Buffer.from(`c${s.commits.length}\n${lines.join("\n")}`)) };
+      const tree = hash(Buffer.from(`c${s.commits.length}\n${lines.join("\n")}`));
+      trees.set(tree, now);
+      return { ok: true, tree };
+    },
+    async restore(path, tree) {
+      const saved = trees.get(tree);
+      if (!saved) return { ok: false, error: "unknown tree" };
+      const { now } = changes(path);
+      for (const p of now.keys()) if (!saved.has(p)) rmSync(join(path, p), { force: true });
+      for (const [p, b] of saved) {
+        mkdirSync(dirname(join(path, p)), { recursive: true });
+        writeFileSync(join(path, p), b);
+      }
+      return { ok: true };
     },
     async changedSince(before, path) {
       const s = stateOf(path);
@@ -151,7 +166,7 @@ export function fakeWorktree(): FakeWorktree {
     if (paths.length === 0) return { ok: true, skipped: true };
     // The message rules are the real commit helper's contract (spec 10), and pure.
     if (message === undefined || message.trim() === "") {
-      return { ok: false, feedback: "set commit_message in your result" };
+      return { ok: false, reason: "no_message", feedback: "set commit_message in your result" };
     }
     const checked = validateCommitMessage(message);
     if (!checked.ok) return { ok: false, feedback: checked.findings.join("; ") };

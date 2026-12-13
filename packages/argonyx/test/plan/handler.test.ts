@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import YAML from "yaml";
@@ -128,6 +128,22 @@ test("[plan-handler] the architect sees the catalog and the engine-assigned requ
     "## requirements\n<<<UNTRUSTED_DATA\nAC1: Clicking Export downloads a file named report.csv",
   );
   expect(task).toContain("CN1: Use the existing `csv-writer` dependency");
+});
+
+test("[plan-handler] the architect is told the exact spec file path the engine writes", async () => {
+  const { h } = rig({ architect: [asOk(OK)] });
+  await executeRun(h.deps, h.ctx);
+  const task = h.scripted.callsFor("architect")[0]?.task ?? "";
+  expect(task).toContain("## spec_file_path\n<<<UNTRUSTED_DATA\n.argonyx/spec/");
+  expect(task).toContain(`.argonyx/spec/${h.ctx.specFileName}`);
+});
+
+test("[plan-handler] the architect prompt tells the architect about the spec_file_path input", () => {
+  const prompt = readFileSync(
+    new URL("../../library/agents/architect/agent.md", import.meta.url),
+    "utf8",
+  );
+  expect(prompt).toContain("spec_file_path");
 });
 
 test("[plan-handler] exhausting max_rounds with on_exhausted fail fails the run and emits a max_rounds notice", async () => {
@@ -366,4 +382,25 @@ test("[plan-handler] a schema-invalid round clears the previous plan and shows t
   expect(third).not.toContain("## previous_plan");
   expect(third).toContain("schema:");
   expect(third).toContain("RAW-MARKER no plan here");
+});
+
+test("[plan-handler] a plan naming another spec file is rejected, and an accepted run leaves exactly one spec file", async () => {
+  // The harness's spec file name; the accepted round must name it in its artifact and a task scope.
+  const own = ".argonyx/spec/issue-arg-1-x.md";
+  const named = plan();
+  named.tasks[0] = { ...named.tasks[0], scope: [...(named.tasks[0]?.scope ?? []), own] } as never;
+  const { h, repo } = rig({
+    architect: [
+      asOk(envelope({ artifact: `${SPEC}\nAlso write .argonyx/spec/issue-arg-1-other.md\n` })),
+      asOk(envelope({ plan: named, artifact: `${SPEC}\nWrite the spec to ${own}.\n` })),
+    ],
+  });
+  expect(h.ctx.specFileName).toBe("issue-arg-1-x.md");
+  const out = await executeRun(h.deps, h.ctx);
+  expect(out.state).toBe("success");
+  const calls = h.scripted.callsFor("architect");
+  expect(calls).toHaveLength(2);
+  expect(calls[1]?.task).toContain("spec_file:");
+  expect(calls[1]?.task).toContain(".argonyx/spec/issue-arg-1-other.md");
+  expect(readdirSync(join(repo.dir, ".argonyx", "spec"))).toEqual([h.ctx.specFileName]);
 });
