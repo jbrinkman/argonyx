@@ -41,6 +41,16 @@ describe("path setting: config schemas (AC1)", () => {
   });
 
   it.each(schemas)(
+    "AC1: the %s schema judges a drive path by the platform's own rules, not by pattern",
+    (_kind, schema) => {
+      const windows = process.platform === "win32";
+      // `C:/issues` would resolve under the working directory off Windows, so it must be refused there.
+      expect(Value.Check(schema, { path: "C:/issues" })).toBe(windows);
+      expect(Value.Check(schema, { path: "C:\\Temp\\issues" })).toBe(windows);
+    },
+  );
+
+  it.each(schemas)(
     "AC1: the %s schema rejects a relative path with a message naming path",
     (kind) => {
       const ctx = providerContext({ projectId: "p1", repoPath: t.repo, dataDir: dataDir() });

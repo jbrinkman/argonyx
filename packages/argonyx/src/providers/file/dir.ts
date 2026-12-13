@@ -6,13 +6,15 @@ import type { ProviderContext } from "../registry.js";
 import type { PreflightResult } from "../types.js";
 
 /**
- * An absolute directory: POSIX `/...`, a Windows drive `C:\...` or `C:/...`, or a UNC `\\server`.
- * A relative value fails with a message naming `path`.
+ * An absolute directory by the platform's own rules (`isAbsolute`): `/...` off Windows, a drive
+ * path or UNC path on Windows. A pattern cannot tell, and `C:/x` would resolve under the working
+ * directory off Windows. A relative value fails with a message naming `path`.
  */
-export const absolutePathSchema = Type.String({
-  minLength: 1,
-  pattern: "^(/|[A-Za-z]:[\\/]|\\\\)",
-});
+export const absolutePathSchema = Type.Refine(
+  Type.String({ minLength: 1 }),
+  (value) => isAbsolute(value),
+  () => "must be an absolute path",
+);
 
 /** `path` when set, else `<dataDir>/issues/<project_id>`. Shared by the file source and the local host. */
 export function resolveProviderDir(
