@@ -8,11 +8,13 @@ export type Rebuilt =
       budgetKey?: string;
       punchOut: string;
       pausedStepId?: string;
+      /** Set only for a pause that came from a scope failure: the tree to restore on approval. */
+      restoreTree?: string;
     }
   | { ok: false; error: string };
 
 interface PausedDetail {
-  resume?: { kind?: string; path?: string; budgetKey?: string };
+  resume?: { kind?: string; path?: string; budgetKey?: string; restoreTree?: string };
 }
 
 function parseDetail(row: RunEventRow | undefined): PausedDetail {
@@ -133,5 +135,6 @@ export function rebuildFromStore(r: RunState): Rebuilt {
     ...(resume.budgetKey !== undefined ? { budgetKey: resume.budgetKey } : {}),
     punchOut: paused.punch_out ?? "",
     ...(pausedStep ? { pausedStepId: pausedStep.step_id } : {}),
+    ...(typeof resume.restoreTree === "string" ? { restoreTree: resume.restoreTree } : {}),
   };
 }

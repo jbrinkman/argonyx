@@ -452,7 +452,7 @@ export async function resumeRun(
   const r = newRunState(deps, ctx);
   const rebuilt = rebuildFromStore(r);
   if (!rebuilt.ok) return { state: "error", error: rebuilt.error };
-  const { position, budgetKey, pausedStepId } = rebuilt;
+  const { position, budgetKey, pausedStepId, restoreTree } = rebuilt;
   const { store } = deps;
   const comments = resolution.comments ?? [];
 
@@ -474,6 +474,15 @@ export async function resumeRun(
   });
   store.appendRunEvent({ runId: ctx.runId, kind: "resumed" });
   if (comments.length > 0) ctx.input.comments = [...ctx.input.comments, ...comments];
+
+  // A scope failure left out-of-scope changes in the worktree: approval returns it to its state
+  // before the step's first attempt, so the granted budget starts from a clean baseline.
+  if (restoreTree !== undefined) {
+    const restored = await deps.worktree.restore(ctx.worktreePath, restoreTree);
+    if (!restored.ok) {
+      return conclude(r, failFlow(r, `restore_failed: ${restored.error}`, pausedStepId));
+    }
+  }
 
   if (position.kind === "retry" && budgetKey !== undefined) {
     const counters = {
