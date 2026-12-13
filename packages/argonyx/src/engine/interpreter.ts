@@ -209,6 +209,11 @@ async function runStep(
         if (out.notices) r.notices.push(...out.notices);
         if (!out.ok) {
           const hash = storeResult(r, step.id, { actions: outcomes }, undefined);
+          // An action that stopped because of a cancel is a cancel, not a failed run.
+          if (ctx.signal.aborted) {
+            finishStep(r, stepId, "cancelled", { resultHash: hash });
+            return stop({ state: "cancelled" });
+          }
           finishStep(r, stepId, "failed", {
             resultHash: hash,
             reason: `action_failed:${ref.name}`,

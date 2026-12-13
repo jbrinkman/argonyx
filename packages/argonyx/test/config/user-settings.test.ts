@@ -37,6 +37,7 @@ const D14 = {
   max_replans: 2,
   follow_up_limit: 5,
   max_consecutive_interruptions: 3,
+  max_delivery_attempts: 3,
 };
 
 describe("user settings (spec 08 R3)", () => {
@@ -99,5 +100,14 @@ describe("user settings (spec 08 R3)", () => {
   it("malformed YAML is an error value, not a throw", async () => {
     const { errors } = await loadUserSettings(repoWith("a: [1\n"));
     expect(errors[0]).toMatch(/invalid YAML/);
+  });
+
+  it("max_delivery_attempts takes a user value of 5, and 0 is rejected by the schema", () => {
+    const ok = parseUserSettings({ max_delivery_attempts: 5 });
+    expect(ok.errors).toEqual([]);
+    expect(ok.settings.max_delivery_attempts).toBe(5);
+    const bad = parseUserSettings({ max_delivery_attempts: 0 });
+    expect(bad.errors).toEqual(["max_delivery_attempts: must be an integer of at least 1"]);
+    expect(bad.settings.max_delivery_attempts).toBe(3);
   });
 });

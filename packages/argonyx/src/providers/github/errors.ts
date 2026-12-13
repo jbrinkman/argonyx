@@ -83,12 +83,23 @@ export function describeKind(kind: ProviderErrorKind): string {
 }
 
 /**
- * Builds the `ProviderError` for a failed call. The message comes from the classification and the
- * operation name, never from stderr, so a token echoed in an error cannot leak. No `cause` is kept.
+ * The diagnostic for a failed call: the exit code, and the HTTP status only when stderr contains
+ * one. Built from numbers alone, so no stderr text can reach it.
+ */
+function diagnostic(failure: GhFailure): string {
+  const exit = Number.isSafeInteger(failure.code) ? String(failure.code) : "unknown";
+  const http = /\bHTTP (\d{3})\b/i.exec(failure.stderr);
+  return http?.[1] ? `exit ${exit}, HTTP ${http[1]}` : `exit ${exit}`;
+}
+
+/**
+ * Builds the `ProviderError` for a failed call. The message comes from the classification, the
+ * operation name and the numeric diagnostic, never from stderr text, so a token echoed in an error
+ * cannot leak. No `cause` is kept.
  */
 export function ghError(operation: string, failure: GhFailure): ProviderError {
   const { kind, retryAfterMs: retry } = classifyGhFailure(failure);
-  return new ProviderError(kind, `${operation}: ${describeKind(kind)}`, {
+  return new ProviderError(kind, `${operation}: ${describeKind(kind)} (${diagnostic(failure)})`, {
     ...(retry === undefined ? {} : { retryAfterMs: retry }),
   });
 }

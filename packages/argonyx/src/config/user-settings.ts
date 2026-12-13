@@ -29,6 +29,7 @@ export interface UserSettings {
   follow_up_limit: number;
   provider_extensions: string[];
   max_consecutive_interruptions: number;
+  max_delivery_attempts: number;
 }
 
 /** Spec 08 D14, owner-reviewed. */
@@ -58,6 +59,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   follow_up_limit: 5,
   provider_extensions: [],
   max_consecutive_interruptions: 3,
+  max_delivery_attempts: 3,
 };
 
 const positive: Shape = { t: "int", min: 1 };
@@ -85,6 +87,7 @@ const USER_SHAPE: Shape = {
     follow_up_limit: { t: "int", min: 0 },
     provider_extensions: { t: "strlist" },
     max_consecutive_interruptions: { t: "int", min: 0 },
+    max_delivery_attempts: { t: "int", min: 1 },
   },
 };
 

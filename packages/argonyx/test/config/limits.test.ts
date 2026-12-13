@@ -19,6 +19,7 @@ const ALL: LimitKey[] = [
   "concurrency_global",
   "concurrency_per_project",
   "max_consecutive_interruptions",
+  "max_delivery_attempts",
 ];
 const user = DEFAULT_USER_SETTINGS;
 const workflow = (limits: WorkflowDoc["limits"], policies?: WorkflowDoc["policies"]) => ({
@@ -137,5 +138,16 @@ describe("resolveLimits (spec 08 D12)", () => {
       locator: `${SETTINGS_LABEL}: gates.final[0].timeout_seconds`,
     });
     expect(limits.concurrency_per_project).toMatchObject({ value: 2, source: "project_settings" });
+  });
+
+  it("max_delivery_attempts defaults to 3 from user settings, and a user value of 5 resolves to 5", () => {
+    expect(resolveLimits({ userSettings: user }).max_delivery_attempts).toEqual({
+      value: 3,
+      source: "user_settings",
+      locator: "settings.yaml: max_delivery_attempts",
+    });
+    expect(
+      resolveLimits({ userSettings: { ...user, max_delivery_attempts: 5 } }).max_delivery_attempts,
+    ).toMatchObject({ value: 5, source: "user_settings" });
   });
 });
