@@ -1,6 +1,8 @@
 import { redact } from "../db/redact.js";
 import type { EngineAction } from "../engine/registries.js";
 import { loadPlan } from "../plan/handler.js";
+import { isProviderError, isRetryable, ProviderError } from "../providers/errors.js";
+import type { CodeHost, PullRequest } from "../providers/types.js";
 import { withIntent } from "../runs/intents.js";
 import { PR_KEY } from "./keys.js";
 import { buildPrBody, type GateLine } from "./pr-body.js";
@@ -9,6 +11,53 @@ import type { ActionEnv } from "./types.js";
 import { failure } from "./types.js";
 
 const MAX_TITLE = 72;
+
+/** Backoff before the second try, in ms; it doubles for each later try. Fixed, not a setting. */
+const DELIVERY_BACKOFF_BASE_MS = 2000;
+/** Upper bound on the backoff term, in ms. Fixed, not a setting. */
+const DELIVERY_BACKOFF_CAP_MS = 60_000;
+
+/** The backoff after try `attempt` (1-based) failed: 2 s, 4 s, 8 s, ... capped at 60 s. */
+function backoffMs(attempt: number): number {
+  return Math.min(DELIVERY_BACKOFF_CAP_MS, DELIVERY_BACKOFF_BASE_MS * 2 ** (attempt - 1));
+}
+
+/** The wait after a retryable failure. For `rate_limited` it is at least the provider's `retryAfterMs`. */
+function waitMs(error: ProviderError, attempt: number): number {
+  const backoff = backoffMs(attempt);
+  if (error.kind === "rate_limited" && error.retryAfterMs !== undefined) {
+    return Math.max(backoff, error.retryAfterMs);
+  }
+  return backoff;
+}
+
+/**
+ * Opens the pull request, retrying `transient` and `rate_limited` failures up to `maxTries` total
+ * tries. Other failures propagate at once. When every try fails, the error keeps its kind and says
+ * the branch is pushed and names it, so the work can be recovered.
+ */
+async function openPullRequestWithRetry(
+  codeHost: CodeHost,
+  maxTries: number,
+  branch: string,
+  input: { branch: string; base: string; title: string; body: string },
+): Promise<PullRequest> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await codeHost.openPullRequest(input);
+    } catch (error) {
+      if (!isProviderError(error) || !isRetryable(error)) throw error;
+      if (attempt >= maxTries) {
+        throw new ProviderError(
+          error.kind,
+          `${error.message}. The branch ${branch} is pushed, so the completed work is on the remote; the pull request was not opened.`,
+          { cause: error },
+        );
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, waitMs(error, attempt)));
+    }
+  }
+}
 
 /**
  * `<type>: <subject>`, a valid Conventional Commit, because the project squash-merges with the PR
@@ -75,12 +124,17 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
           return found ? { done: true, effectRef: found.url } : { done: false };
         },
         perform: async () => {
-          const pr = await env.codeHost.openPullRequest({
-            branch: env.branch,
-            base: await env.codeHost.defaultBranch(),
-            title,
-            body,
-          });
+          const pr = await openPullRequestWithRetry(
+            env.codeHost,
+            deps.limits.max_delivery_attempts.value,
+            env.branch,
+            {
+              branch: env.branch,
+              base: await env.codeHost.defaultBranch(),
+              title,
+              body,
+            },
+          );
           return { effectRef: pr.url };
         },
       });

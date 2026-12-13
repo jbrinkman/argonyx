@@ -89,13 +89,24 @@ const lim = (value: number): ResolvedLimit => ({
 export interface ActionRigOptions {
   requiresPush?: boolean;
   followUpLimit?: number;
+  deliveryAttempts?: number;
   /** Remote branch the origin already holds, as a commit that is not the branch tip. */
   remoteBranchAt?: string;
 }
 
 export async function actionRig(options: ActionRigOptions = {}) {
-  const limits: Partial<Record<LimitKey, ResolvedLimit>> =
-    options.followUpLimit === undefined ? {} : { follow_up_limit: lim(options.followUpLimit) };
+  const limits: Partial<Record<LimitKey, ResolvedLimit>> = {
+    ...(options.followUpLimit === undefined ? {} : { follow_up_limit: lim(options.followUpLimit) }),
+    ...(options.deliveryAttempts === undefined
+      ? {}
+      : {
+          max_delivery_attempts: {
+            value: options.deliveryAttempts,
+            source: "user_settings",
+            locator: "settings.yaml: max_delivery_attempts",
+          },
+        }),
+  };
   const h = harness({ workflow: WORKFLOW, limits, script: { intake: [], architect: [] } });
   const fx = await createFileIssueSourceFixture();
   cleanups.push(() => fx.teardown());
