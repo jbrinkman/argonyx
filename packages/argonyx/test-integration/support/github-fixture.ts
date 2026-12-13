@@ -31,6 +31,7 @@ export interface FakeIssue {
   number: number;
   title: string;
   body: string;
+  author?: string;
   state: "OPEN" | "CLOSED";
   createdAt: string;
   updatedAt: string;
@@ -157,6 +158,7 @@ function humanActions(fake: FakeGh): IssueSourceFixture["human"] {
         number,
         title: i.title,
         body: i.body,
+        ...(i.author === undefined ? {} : { author: i.author }),
         state: "OPEN",
         createdAt: at,
         updatedAt: at,
