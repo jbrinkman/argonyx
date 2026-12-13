@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import YAML from "yaml";
 import { executeRun, resumeRun } from "../../src/engine/interpreter.js";
 import type { CommitResult, EngineDeps } from "../../src/engine/types.js";
 import { commitAccepted } from "../../src/gates/commit.js";
@@ -162,7 +163,14 @@ test("[plan-handler] an accepted plan is stored, a plan_revisions row is recorde
   expect(out.state).toBe("success");
 
   const file = join(repo.dir, ".argonyx", "spec", h.ctx.specFileName);
-  expect(readFileSync(file, "utf8")).toBe(SPEC);
+  const written = readFileSync(file, "utf8");
+  expect(written.startsWith("Issue: 1\nproject_id: p1\nalias: arg\n")).toBe(true);
+  expect(written).toContain(SPEC);
+  const block = written.slice(
+    written.indexOf("```argonyx-plan\n") + 16,
+    written.lastIndexOf("\n```"),
+  );
+  expect(YAML.parse(block)).toEqual(plan());
   expect(logSubjects(repo.repo)[0]).toBe("docs: add the export spec");
   expect(headChanges(repo.repo)).toContain(`.argonyx/spec/${h.ctx.specFileName}`);
 

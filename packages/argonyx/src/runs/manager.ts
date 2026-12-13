@@ -579,6 +579,7 @@ export class RunManager {
     const ctx: RunContext = {
       runId: active.runId,
       projectId: active.project.record.project_id,
+      projectAlias: active.project.record.alias,
       worktreePath: active.worktreePath,
       baseSha: run.baseSha,
       specFileName: run.specFileName,

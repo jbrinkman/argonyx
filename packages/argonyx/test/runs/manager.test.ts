@@ -53,6 +53,15 @@ test("[run-start] a run through the manager reaches success, sets done through t
   expect(ok.store.findActiveRun("p1", ok.key)).toBeUndefined();
 });
 
+test("[run-start] the run context carries the project alias from the project record", async () => {
+  vi.mocked(executeRun).mockClear();
+  const rig = await makeRig();
+  const id = await started(rig);
+  await rig.manager.whenIdle();
+  expect(state(rig, id)).toBe("success");
+  expect(vi.mocked(executeRun).mock.calls[0]?.[1]).toMatchObject({ projectAlias: "arg" });
+});
+
 test("[run-start] a second start for an issue with an active run returns active_run_exists and changes nothing", async () => {
   const rig = await makeRig({ script: HANG });
   const first = await started(rig);

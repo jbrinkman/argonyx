@@ -164,6 +164,7 @@ export function harness(options: HarnessOptions): Harness {
   const ctx: RunContext = {
     runId: created.runId,
     projectId: "p1",
+    projectAlias: "arg",
     worktreePath: worktree,
     baseSha: "base",
     specFileName: "issue-arg-1-x.md",
