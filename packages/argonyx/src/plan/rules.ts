@@ -26,6 +26,8 @@ export interface PlanRuleContext {
   requirements: readonly Requirement[];
   protectedPaths: readonly string[];
   followUpLimit: number;
+  /** The engine's spec file name for this run; the only spec file a plan may name (spec file rule). */
+  specFileName: string;
   /** Ids of tasks already done. Set by a replan: they will not run again (spec 12). */
   completed?: ReadonlySet<string>;
 }
@@ -188,6 +190,37 @@ export function validationTaskRule(
   ];
 }
 
+/** A `.argonyx/spec/` path, up to whitespace, a quote, a bracket or a Markdown link or emphasis mark. */
+const SPEC_DIR_REF = /\.argonyx\/spec\/([^\s`"'()[\]<>|,#?*]+)/g;
+/** Sentence punctuation that follows a path in prose and is not part of the file name. */
+const TRAILING_PUNCTUATION = /[.:;!]+$/;
+
+/**
+ * Rejects a plan whose task scope or artifact names a `.argonyx/spec/` file other than the
+ * engine's own spec file. Returns findings; never throws.
+ */
+export function specFileRule(plan: Plan, artifact: string, specFileName: string): Finding[] {
+  const where = new Map<string, string[]>();
+  const note = (token: string, place: string) => {
+    const list = where.get(token) ?? [];
+    if (!list.includes(place)) list.push(place);
+    where.set(token, list);
+  };
+  const scan = (text: string, place: string) => {
+    for (const m of text.replaceAll("\\", "/").matchAll(SPEC_DIR_REF)) {
+      const token = (m[1] ?? "").replace(TRAILING_PUNCTUATION, "");
+      if (token !== "" && token !== specFileName) note(token, place);
+    }
+  };
+  for (const t of plan.tasks) {
+    for (const entry of t.scope) scan(entry, `task ${t.id} scope`);
+  }
+  scan(artifact, "the artifact");
+  return [...where].map(
+    ([token, places]) =>
+      `spec_file: ${places.join(" and ")} names .argonyx/spec/${token}, but the only spec file for this run is .argonyx/spec/${specFileName}`,
+  );
+}
 export function commitMessageRule(envelope: ArchitectEnvelope): Finding[] {
   if (envelope.status !== "ok") return [];
   if (envelope.commit_message === undefined || envelope.commit_message.trim() === "") {
@@ -295,5 +328,6 @@ export function runPlanRules(context: PlanRuleContext): Finding[] {
     ...validationTaskRule(plan, context.catalog, context.completed),
     ...commitMessageRule(envelope),
     ...followUpsRule(plan, context.followUpLimit),
+    ...specFileRule(plan, spec, context.specFileName),
   ];
 }

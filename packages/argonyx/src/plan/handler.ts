@@ -163,6 +163,7 @@ export async function runPlanRound(
   const inputs: Array<[string, string]> = [
     ["agent_catalog", buildCatalog(deps.definitions)],
     ["requirements", renderRequirements(extractRequirements(ctx.input.body))],
+    ["spec_file_path", `.argonyx/spec/${ctx.specFileName}`],
   ];
   if (args.previous) {
     inputs.push(["previous_spec", args.previous.spec], ["previous_plan", args.previous.plan]);
@@ -311,6 +312,7 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
       requirements,
       protectedPaths: deps.projectSettings.protected_paths,
       followUpLimit: deps.limits.follow_up_limit.value,
+      specFileName: ctx.specFileName,
     });
     const envelope = result as unknown as ArchitectEnvelope;
     const valid = envelope.status === "ok" && ruleFindings.every((f) => !f.startsWith("schema:"));
