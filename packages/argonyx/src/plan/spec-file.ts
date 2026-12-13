@@ -1,6 +1,27 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import YAML from "yaml";
+import type { Plan } from "./schemas.js";
 import type { Worktree } from "./worktree.js";
+
+export interface SpecInput {
+  artifact: string;
+  issueKey: string;
+  projectId: string;
+  projectAlias: string;
+  plan: Plan;
+}
+
+/**
+ * The spec as the engine writes it: a header naming the issue, `project_id` and alias, the
+ * architect's artifact, then the validated plan as a fenced `argonyx-plan` YAML block.
+ */
+export function composeSpec(input: SpecInput): string {
+  const header = `Issue: ${input.issueKey}\nproject_id: ${input.projectId}\nalias: ${input.projectAlias}\n`;
+  const body = input.artifact.endsWith("\n") ? input.artifact : `${input.artifact}\n`;
+  const block = `\`\`\`argonyx-plan\n${YAML.stringify(input.plan)}\`\`\`\n`;
+  return `${header}\n${body}\n${block}`;
+}
 
 export function specFilePath(worktreePath: string, specFileName: string): string {
   return join(worktreePath, ".argonyx", "spec", specFileName);

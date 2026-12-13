@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import YAML from "yaml";
 import type { EngineDeps } from "../../src/engine/types.js";
 import { commitAccepted } from "../../src/gates/commit.js";
 import { snapshotWorktree } from "../../src/gates/snapshot.js";
 import { accept } from "../../src/plan/handler.js";
-import { discardSpecFile, writeSpecFile } from "../../src/plan/spec-file.js";
+import { composeSpec, discardSpecFile, writeSpecFile } from "../../src/plan/spec-file.js";
 import { gitWorktree } from "../../src/plan/worktree.js";
 import { harness } from "../support/engine/harness.js";
 import { commitAll, tempRepo } from "../support/fake-repo-fixture.js";
@@ -89,6 +90,7 @@ test("[spec-file] accept keeps the first plan's spec when a second plan's commit
     "initial",
   );
   expect(ok.ok).toBe(true);
+  const firstWritten = readFileSync(file(repo.dir), "utf8");
 
   const rejecting: EngineDeps["commitAccepted"] = async (wt) => {
     await repo.git.addAll(wt);
@@ -103,7 +105,7 @@ test("[spec-file] accept keeps the first plan's spec when a second plan's commit
     "replan",
   );
   expect(out).toMatchObject({ ok: false, feedback: "HOOK: no" });
-  expect(readFileSync(file(repo.dir), "utf8")).toBe(SPEC);
+  expect(readFileSync(file(repo.dir), "utf8")).toBe(firstWritten);
   expect(await repo.git.statusPaths(repo.dir)).toEqual([]);
 });
 
@@ -161,4 +163,25 @@ test("[spec-file] accept reports a cleanup failure instead of an ordinary reject
     "initial",
   );
   expect(out).toMatchObject({ ok: false, cleanupFailed: expect.stringContaining("boom") });
+});
+
+test("[spec-file] the composed spec starts with the issue, project_id and alias lines and ends with a plan block equal to the validated plan", () => {
+  const validated = plan();
+  const text = composeSpec({
+    artifact: SPEC,
+    issueKey: "arg-7",
+    projectId: "proj-9",
+    projectAlias: "arg",
+    plan: validated,
+  });
+  const lines = text.split("\n");
+  expect(lines.slice(0, 3)).toEqual(["Issue: arg-7", "project_id: proj-9", "alias: arg"]);
+  expect(text).toContain(SPEC);
+
+  const open = "```argonyx-plan\n";
+  const start = text.indexOf(open);
+  expect(start).toBeGreaterThan(-1);
+  const block = text.slice(start + open.length, text.lastIndexOf("\n```"));
+  expect(text.trimEnd().endsWith("```")).toBe(true);
+  expect(YAML.parse(block)).toEqual(validated);
 });

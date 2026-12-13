@@ -103,7 +103,7 @@ test("[coverage-table] other sections are left exactly as they were", () => {
   const after = (out.artifact as string).split("## Scope Coverage")[0];
   expect(after).toBe(before);
   expect(out.artifact as string).toContain(
-    "## Deferred work\n\nnone\n\n## Tasks\n\nbuild, then validate.\n",
+    "## Deferred work\n\nnone\n\n## Validation\n\n- Run `pnpm test`\n\n## Tasks\n\nbuild, then validate.\n",
   );
 });
 

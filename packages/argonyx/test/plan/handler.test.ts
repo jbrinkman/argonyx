@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import YAML from "yaml";
 import { executeRun, resumeRun } from "../../src/engine/interpreter.js";
 import type { CommitResult, EngineDeps } from "../../src/engine/types.js";
 import { commitAccepted } from "../../src/gates/commit.js";
@@ -109,6 +110,14 @@ test("[plan-handler] a plan failing rules returns to the architect with the find
   expect(h.scripted.callsFor("plan-reviewer")).toHaveLength(2);
 });
 
+test("[plan-handler] a spec without a Validation section returns to the architect naming the section", async () => {
+  const noValidation = envelope({ artifact: SPEC.replace("## Validation", "## Checks") });
+  const { h } = rig({ architect: [asOk(noValidation), asOk(OK)] });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const calls = h.scripted.callsFor("architect");
+  expect(calls[1]?.task).toContain("spec_structure: the spec has no non-empty `## Validation`");
+});
+
 test("[plan-handler] the architect sees the catalog and the engine-assigned requirements", async () => {
   const { h } = rig({ architect: [asOk(OK)] });
   await executeRun(h.deps, h.ctx);
@@ -178,7 +187,14 @@ test("[plan-handler] an accepted plan is stored, a plan_revisions row is recorde
   expect(out.state).toBe("success");
 
   const file = join(repo.dir, ".argonyx", "spec", h.ctx.specFileName);
-  expect(readFileSync(file, "utf8")).toBe(SPEC);
+  const written = readFileSync(file, "utf8");
+  expect(written.startsWith("Issue: 1\nproject_id: p1\nalias: arg\n")).toBe(true);
+  expect(written).toContain(SPEC);
+  const block = written.slice(
+    written.indexOf("```argonyx-plan\n") + 16,
+    written.lastIndexOf("\n```"),
+  );
+  expect(YAML.parse(block)).toEqual(plan());
   expect(logSubjects(repo.repo)[0]).toBe("docs: add the export spec");
   expect(headChanges(repo.repo)).toContain(`.argonyx/spec/${h.ctx.specFileName}`);
 

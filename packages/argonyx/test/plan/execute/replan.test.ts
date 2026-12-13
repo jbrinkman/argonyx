@@ -6,6 +6,7 @@ import { executeRun, resumeRun } from "../../../src/engine/interpreter.js";
 import { loadPlan } from "../../../src/plan/index.js";
 import { replan } from "../../../src/plan/replan.js";
 import { exported } from "../../support/engine/harness.js";
+import { SPEC } from "../fixtures.js";
 import { lim, PASS, planOf, rig, writes } from "./rig.js";
 
 const THREE = planOf([
@@ -180,6 +181,34 @@ test("[replan] a revision that alters a completed task or equals the previous pl
     "completed_tasks_preserved: completed task one changed its description",
   );
   expect(architect[3]?.task).toContain("replan_not_noop");
+});
+
+test("[replan] a revision whose spec lacks a Validation section is returned to the planner", async () => {
+  const noValidation = planOf(
+    [
+      { id: "one" },
+      { id: "two", deps: ["one"], description: "second, redone" },
+      { id: "check", agent: "validator", deps: ["two"], scope: ["src/**"] },
+    ],
+    "no validation",
+  );
+  const bad = { ok: { ...noValidation, artifact: SPEC.replace("## Validation", "## Checks") } };
+  const { h } = replanRig({
+    script: {
+      architect: [{ ok: THREE }, bad, { ok: REVISED }],
+      builder: [
+        writes("src/report/one.ts", "feat: add one"),
+        FAIL,
+        FAIL,
+        writes("src/report/two.ts", "feat: add two"),
+      ],
+      validator: [PASS],
+    },
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const architect = h.scripted.callsFor("architect");
+  expect(architect).toHaveLength(3);
+  expect(architect[2]?.task).toContain("spec_structure: the spec has no non-empty `## Validation`");
 });
 
 // ---- bounds ----

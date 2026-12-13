@@ -1,3 +1,4 @@
+import YAML from "yaml";
 import { validateCommitMessage } from "../gates/commit-message.js";
 import { matchesAny } from "../gates/globs.js";
 import { dependenciesValue } from "../issues/dependencies.js";
@@ -12,12 +13,20 @@ import {
   type PlanTask,
   schemaErrors,
 } from "./schemas.js";
+import { composeSpec } from "./spec-file.js";
 
 export interface CatalogAgent {
   name: string;
   description: string;
   tools: readonly string[];
   tier?: string;
+}
+
+/** The header the engine writes above a spec: the issue, the project and its alias. */
+export interface SpecHeader {
+  issueKey: string;
+  projectId: string;
+  projectAlias: string;
 }
 
 export interface PlanRuleContext {
@@ -30,19 +39,45 @@ export interface PlanRuleContext {
   specFileName: string;
   /** Ids of tasks already done. Set by a replan: they will not run again (spec 12). */
   completed?: ReadonlySet<string>;
+  /** When set, the rules also check the spec as the engine would write it (header and plan block). */
+  specHeader?: SpecHeader;
 }
 
 export type Finding = string;
 
 const WRITE_TOOLS = ["write", "edit", "bash"];
 
+/** Marks which lines sit inside a fenced code block (the fence lines included). */
+function fencedLines(lines: readonly string[]): boolean[] {
+  let fence: { char: string; length: number } | undefined;
+  return lines.map((line) => {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (!fence) {
+      if (!m) return false;
+      const marks = m[1] as string;
+      fence = { char: marks[0] as string, length: marks.length };
+      return true;
+    }
+    // A closing fence uses the same character, at least as long, and nothing else on the line.
+    if (m && (m[1] as string)[0] === fence.char && (m[1] as string).length >= fence.length) {
+      if (line.trim() === m[1]) fence = undefined;
+    }
+    return true;
+  });
+}
+
+/** The text of `## <heading>` up to the next `## ` heading. Headings inside fenced code are ignored. */
 function sectionText(spec: string, heading: string): string | undefined {
   const lines = spec.replace(/\r\n/g, "\n").split("\n");
-  const start = lines.findIndex((l) => new RegExp(`^## +${heading}\\s*$`, "i").test(l));
+  const fenced = fencedLines(lines);
+  const start = lines.findIndex(
+    (l, i) => !fenced[i] && new RegExp(`^## +${heading}\\s*$`, "i").test(l),
+  );
   if (start < 0) return undefined;
   const out: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^## /.test(line)) break;
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (!fenced[i] && /^## /.test(line)) break;
     out.push(line);
   }
   return out.join("\n");
@@ -168,6 +203,63 @@ export function deferredNoneRule(spec: string): Finding[] {
   return value === "none"
     ? []
     : ["deferred_none: the `## Deferred work` section must be exactly `none`"];
+}
+
+/** Spec structure: the spec carries a non-empty `## Validation` section (AGENTS.md). */
+export function validationSectionRule(spec: string): Finding[] {
+  const text = sectionText(spec, "Validation");
+  return text === undefined || text.trim() === ""
+    ? [
+        "spec_structure: the spec has no non-empty `## Validation` section; copy the issue's Verify commands into it",
+      ]
+    : [];
+}
+
+const BLOCK_OPEN = "```argonyx-plan\n";
+
+/**
+ * Spec structure: the engine writes the plan block, so the architect's artifact must not hold one.
+ * A second block would put an unvalidated plan ahead of the engine's own.
+ */
+export function noOwnPlanBlockRule(spec: string): Finding[] {
+  return /^ {0,3}(`{3,}|~{3,}) *argonyx-plan\b/m.test(spec.replace(/\r\n/g, "\n"))
+    ? [
+        "spec_structure: the artifact holds an argonyx-plan block; the engine writes that block, so remove yours",
+      ]
+    : [];
+}
+
+/** JSON with the keys that hold `undefined` removed, the form a YAML round trip gives back. */
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value) ?? "null");
+
+/**
+ * Checks the written spec: it starts with the header, and its last `argonyx-plan` block parses to
+ * the validated plan. The engine writes both, so a finding means the composition itself broke.
+ */
+export function writtenSpecFindings(written: string, plan: Plan, header: SpecHeader): Finding[] {
+  const findings: Finding[] = [];
+  const head = `Issue: ${header.issueKey}\nproject_id: ${header.projectId}\nalias: ${header.projectAlias}\n`;
+  if (!written.startsWith(head)) {
+    findings.push(
+      "spec_structure: the written spec does not start with the header (Issue, project_id and alias)",
+    );
+  }
+  const trimmed = written.trimEnd();
+  const open = trimmed.lastIndexOf(BLOCK_OPEN);
+  if (open < 0 || !trimmed.endsWith("```")) {
+    findings.push("spec_structure: the written spec has no argonyx-plan block at its end");
+    return findings;
+  }
+  let parsed: unknown;
+  try {
+    parsed = YAML.parse(trimmed.slice(open + BLOCK_OPEN.length, -3));
+  } catch {
+    parsed = undefined;
+  }
+  if (stable(parsed) !== stable(plain(plan))) {
+    findings.push("spec_structure: the plan block does not equal the validated plan");
+  }
+  return findings;
 }
 
 export function validationTaskRule(
@@ -319,12 +411,18 @@ export function runPlanRules(context: PlanRuleContext): Finding[] {
   const planErrors = schemaErrors(PlanSchema, plan);
   if (planErrors.length > 0) return planErrors.map((e) => `schema: ${e}`);
   const spec = envelope.artifact;
+  const header = context.specHeader;
   return [
     ...agentsExistRule(plan, context.catalog),
     ...dependenciesRule(plan),
     ...taskFieldsRule(plan, context.protectedPaths),
     ...coverageFindings(context.requirements, plan.coverage, plan.tasks),
     ...deferredNoneRule(spec),
+    ...validationSectionRule(spec),
+    ...noOwnPlanBlockRule(spec),
+    ...(header
+      ? writtenSpecFindings(composeSpec({ artifact: spec, ...header, plan }), plan, header)
+      : []),
     ...validationTaskRule(plan, context.catalog, context.completed),
     ...commitMessageRule(envelope),
     ...followUpsRule(plan, context.followUpLimit),

@@ -73,6 +73,8 @@ export interface RunInput {
 export interface RunContext {
   runId: string;
   projectId: string;
+  /** The project's short alias, from its record (for example `arg`). */
+  projectAlias: string;
   worktreePath: string;
   baseSha: string;
   specFileName: string;
