@@ -5,7 +5,9 @@ import {
   type PlanRuleContext,
   replanNotNoopRule,
   runPlanRules,
+  writtenSpecFindings,
 } from "../../src/plan/rules.js";
+import { composeSpec } from "../../src/plan/spec-file.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { CATALOG, COVERAGE, envelope, plan, SPEC } from "./fixtures.js";
 
@@ -360,4 +362,57 @@ test("[replan] replan_not_noop rejects a revision whose tasks equal the previous
 test("[replan] replan_not_noop accepts a revision that differs", () => {
   const revised = plan({ tasks: [task("build"), { ...task("validate"), description: "new" }] });
   expect(replanNotNoopRule(revised, base)).toEqual([]);
+});
+
+// ---- spec structure ----
+
+const HEADER = { issueKey: "arg-1", projectId: "proj-1", projectAlias: "arg" };
+const structure = (findings: string[]) => findings.filter((f) => f.startsWith("spec_structure:"));
+
+test("[spec-structure] a spec without a ## Validation section fails with a finding naming it", () => {
+  const found = run(envelope({ artifact: SPEC.replace("## Validation", "## Checks") }), {
+    specHeader: HEADER,
+  });
+  expect(structure(found)).toHaveLength(1);
+  expect(structure(found)[0]).toContain("## Validation");
+});
+
+test("[spec-structure] an empty ## Validation section fails", () => {
+  const found = run(envelope({ artifact: SPEC.replace("- Run `pnpm test`", "") }), {
+    specHeader: HEADER,
+  });
+  expect(structure(found)[0]).toContain("## Validation");
+});
+
+test("[spec-structure] a spec with Validation, header and plan block passes", () => {
+  expect(structure(run(envelope(), { specHeader: HEADER }))).toEqual([]);
+  expect(structure(run(envelope()))).toEqual([]);
+});
+
+test("[spec-structure] the written form lacking the header fails", () => {
+  const written = composeSpec({ artifact: SPEC, ...HEADER, plan: plan() });
+  expect(writtenSpecFindings(written, plan(), HEADER)).toEqual([]);
+  const noHeader = written.replace(/^Issue: .*\n/, "");
+  expect(writtenSpecFindings(noHeader, plan(), HEADER)).toEqual([
+    expect.stringContaining("spec_structure: the written spec does not start with the header"),
+  ]);
+});
+
+test("[spec-structure] the written form lacking a plan block fails", () => {
+  const written = composeSpec({ artifact: SPEC, ...HEADER, plan: plan() });
+  const noBlock = written.slice(0, written.indexOf("```argonyx-plan"));
+  expect(writtenSpecFindings(noBlock, plan(), HEADER)).toEqual([
+    expect.stringContaining("spec_structure: the written spec has no argonyx-plan block"),
+  ]);
+});
+
+test("[spec-structure] a plan block that differs from the validated plan fails", () => {
+  const written = composeSpec({
+    artifact: SPEC,
+    ...HEADER,
+    plan: plan({ summary: "another plan" }),
+  });
+  expect(writtenSpecFindings(written, plan(), HEADER)).toEqual([
+    expect.stringContaining("spec_structure: the plan block does not equal the validated plan"),
+  ]);
 });

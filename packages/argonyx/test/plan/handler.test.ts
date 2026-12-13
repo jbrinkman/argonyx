@@ -110,6 +110,14 @@ test("[plan-handler] a plan failing rules returns to the architect with the find
   expect(h.scripted.callsFor("plan-reviewer")).toHaveLength(2);
 });
 
+test("[plan-handler] a spec without a Validation section returns to the architect naming the section", async () => {
+  const noValidation = envelope({ artifact: SPEC.replace("## Validation", "## Checks") });
+  const { h } = rig({ architect: [asOk(noValidation), asOk(OK)] });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const calls = h.scripted.callsFor("architect");
+  expect(calls[1]?.task).toContain("spec_structure: the spec has no non-empty `## Validation`");
+});
+
 test("[plan-handler] the architect sees the catalog and the engine-assigned requirements", async () => {
   const { h } = rig({ architect: [asOk(OK)] });
   await executeRun(h.deps, h.ctx);

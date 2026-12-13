@@ -21,6 +21,10 @@ export const SPEC = `# Spec
 
 none
 
+## Validation
+
+- Run \`pnpm test\`
+
 ## Tasks
 
 build, then validate.

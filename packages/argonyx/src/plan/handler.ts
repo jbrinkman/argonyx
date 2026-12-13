@@ -9,11 +9,20 @@ import { escapeDelimiters } from "../engine/task-prompt.js";
 import type { EngineDeps, RunContext, StepResult, StepView } from "../engine/types.js";
 import { buildCatalog, catalogAgents } from "./catalog.js";
 import { extractRequirements, renderRequirements } from "./coverage.js";
-import { runPlanRules } from "./rules.js";
+import { runPlanRules, type SpecHeader } from "./rules.js";
 import type { ArchitectEnvelope, Plan } from "./schemas.js";
 import { composeSpec, discardSpecFile, writeSpecFile } from "./spec-file.js";
 
 const INLINE_INPUTS = "plan_inputs";
+
+/** The header the engine writes above a spec, for this run. */
+export function specHeaderOf(ctx: RunContext): SpecHeader {
+  return {
+    issueKey: ctx.input.issueKey,
+    projectId: ctx.projectId,
+    projectAlias: ctx.projectAlias,
+  };
+}
 
 export interface PlanRoundArgs {
   step: PlanStep;
@@ -308,6 +317,7 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
       requirements,
       protectedPaths: deps.projectSettings.protected_paths,
       followUpLimit: deps.limits.follow_up_limit.value,
+      specHeader: specHeaderOf(ctx),
     });
     const envelope = result as unknown as ArchitectEnvelope;
     const valid = envelope.status === "ok" && ruleFindings.every((f) => !f.startsWith("schema:"));

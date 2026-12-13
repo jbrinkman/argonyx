@@ -1,3 +1,4 @@
+import YAML from "yaml";
 import { validateCommitMessage } from "../gates/commit-message.js";
 import { matchesAny } from "../gates/globs.js";
 import { dependenciesValue } from "../issues/dependencies.js";
@@ -12,12 +13,20 @@ import {
   type PlanTask,
   schemaErrors,
 } from "./schemas.js";
+import { composeSpec } from "./spec-file.js";
 
 export interface CatalogAgent {
   name: string;
   description: string;
   tools: readonly string[];
   tier?: string;
+}
+
+/** The header the engine writes above a spec: the issue, the project and its alias. */
+export interface SpecHeader {
+  issueKey: string;
+  projectId: string;
+  projectAlias: string;
 }
 
 export interface PlanRuleContext {
@@ -28,6 +37,8 @@ export interface PlanRuleContext {
   followUpLimit: number;
   /** Ids of tasks already done. Set by a replan: they will not run again (spec 12). */
   completed?: ReadonlySet<string>;
+  /** When set, the rules also check the spec as the engine would write it (header and plan block). */
+  specHeader?: SpecHeader;
 }
 
 export type Finding = string;
@@ -201,6 +212,51 @@ export function deferredNoneRule(spec: string): Finding[] {
     : ["deferred_none: the `## Deferred work` section must be exactly `none`"];
 }
 
+/** Spec structure: the spec carries a non-empty `## Validation` section (AGENTS.md). */
+export function validationSectionRule(spec: string): Finding[] {
+  const text = sectionText(spec, "Validation");
+  return text === undefined || text.trim() === ""
+    ? [
+        "spec_structure: the spec has no non-empty `## Validation` section; copy the issue's Verify commands into it",
+      ]
+    : [];
+}
+
+const BLOCK_OPEN = "```argonyx-plan\n";
+
+/** JSON with the keys that hold `undefined` removed, the form a YAML round trip gives back. */
+const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value) ?? "null");
+
+/**
+ * Checks the written spec: it starts with the header, and its last `argonyx-plan` block parses to
+ * the validated plan. The engine writes both, so a finding means the composition itself broke.
+ */
+export function writtenSpecFindings(written: string, plan: Plan, header: SpecHeader): Finding[] {
+  const findings: Finding[] = [];
+  const head = `Issue: ${header.issueKey}\nproject_id: ${header.projectId}\nalias: ${header.projectAlias}\n`;
+  if (!written.startsWith(head)) {
+    findings.push(
+      "spec_structure: the written spec does not start with the header (Issue, project_id and alias)",
+    );
+  }
+  const trimmed = written.trimEnd();
+  const open = trimmed.lastIndexOf(BLOCK_OPEN);
+  if (open < 0 || !trimmed.endsWith("```")) {
+    findings.push("spec_structure: the written spec has no argonyx-plan block at its end");
+    return findings;
+  }
+  let parsed: unknown;
+  try {
+    parsed = YAML.parse(trimmed.slice(open + BLOCK_OPEN.length, -3));
+  } catch {
+    parsed = undefined;
+  }
+  if (stable(parsed) !== stable(plain(plan))) {
+    findings.push("spec_structure: the plan block does not equal the validated plan");
+  }
+  return findings;
+}
+
 export function validationTaskRule(
   plan: Plan,
   catalog: readonly CatalogAgent[],
@@ -368,12 +424,17 @@ export function runPlanRules(context: PlanRuleContext): Finding[] {
   const planErrors = schemaErrors(PlanSchema, plan);
   if (planErrors.length > 0) return planErrors.map((e) => `schema: ${e}`);
   const spec = envelope.artifact;
+  const header = context.specHeader;
   return [
     ...agentsExistRule(plan, context.catalog),
     ...dependenciesRule(plan),
     ...taskFieldsRule(plan, context.protectedPaths),
     ...coverageFindings(context.requirements, plan.coverage, plan.tasks),
     ...deferredNoneRule(spec),
+    ...validationSectionRule(spec),
+    ...(header
+      ? writtenSpecFindings(composeSpec({ artifact: spec, ...header, plan }), plan, header)
+      : []),
     ...validationTaskRule(plan, context.catalog, context.completed),
     ...tableMatchesCoverageRule(plan, spec),
     ...commitMessageRule(envelope),

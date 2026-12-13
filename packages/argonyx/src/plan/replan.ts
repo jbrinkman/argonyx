@@ -4,7 +4,7 @@ import { lowered } from "../engine/limits.js";
 import type { EngineDeps, RunContext, StepView } from "../engine/types.js";
 import { catalogAgents } from "./catalog.js";
 import { extractRequirements } from "./coverage.js";
-import { accept, runPlanRound } from "./handler.js";
+import { accept, runPlanRound, specHeaderOf } from "./handler.js";
 import {
   completedTasksPreservedRule,
   type Finding,
@@ -95,6 +95,7 @@ export async function replan(args: ReplanArgs): Promise<ReplanResult> {
       protectedPaths: deps.projectSettings.protected_paths,
       followUpLimit: deps.limits.follow_up_limit.value,
       completed: new Set(args.completed.map((t) => t.id)),
+      specHeader: specHeaderOf(ctx),
     });
     const wellFormed = rejected.every((f) => !f.startsWith("schema:"));
     if (envelope.status !== "ok") {
