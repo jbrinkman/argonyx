@@ -44,6 +44,7 @@ export function resolveProjectProviders(
     ...base,
     projectId: record.project_id,
     repoPath: record.path,
+    peer: { kind: record.issue_source.kind, config: issueConfig },
   };
   const issueSource = resolveIssueSource(record.issue_source.kind, context, issueConfig);
   const codeHost = resolveCodeHost(record.code_host.kind, context, hostConfig);
