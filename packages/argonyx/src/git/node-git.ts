@@ -193,6 +193,9 @@ export function nodeGit(): Git {
     async clean(cwd) {
       return outcome(await run(cwd, ["clean", "-fdq"]));
     },
+    async restoreTree(cwd, tree) {
+      return outcome(await run(cwd, ["read-tree", "--reset", "-u", tree]));
+    },
     async readTree(cwd, ref, indexFile) {
       return outcome(await run(cwd, ["read-tree", ref], indexEnv(indexFile)));
     },
