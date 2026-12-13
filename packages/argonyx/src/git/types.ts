@@ -94,6 +94,8 @@ export interface Git {
   resetHard(cwd: string): Promise<GitOutcome>;
   /** `clean -fd`. Ignored files are kept. */
   clean(cwd: string): Promise<GitOutcome>;
+  /** `read-tree --reset -u <tree>`: the index and the tracked files become `tree`. Untracked files are left to `clean`. A tree git does not have is refused. */
+  restoreTree(cwd: string, tree: string): Promise<GitOutcome>;
   /** `read-tree <ref>`, into `indexFile` when given. */
   readTree(cwd: string, ref: string, indexFile?: string): Promise<GitOutcome>;
   /** `add -A -- .`, into `indexFile` when given. */

@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -220,6 +228,51 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
       expect((await git.clean(root)).ok).toBe(true);
       expect(await git.statusPaths(root)).toEqual([]);
       expect(readFileSync(join(root, "ignored", "keep.txt"), "utf8")).toBe("k\n");
+    });
+
+    test("restoreTree brings tracked and untracked files back to a recorded tree, and refuses a tree it does not have", async () => {
+      const { git, root } = await repo();
+      // The state to return to: a tracked edit, an untracked file, and a deleted tracked file.
+      put(root, "a.txt", "edited\n");
+      put(root, "pre.txt", "pre\n");
+      rmSync(join(root, "dir", "b.txt"));
+      const index = join(tmp(), "index");
+      expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+      expect((await git.addAll(root, index)).ok).toBe(true);
+      const written = await git.writeTree(root, index);
+      expect(written.ok).toBe(true);
+      const tree = written.ok ? written.tree : "";
+      // The worktree moves on: edits, a new file, and the deleted file comes back.
+      put(root, "a.txt", "later\n");
+      put(root, "pre.txt", "later pre\n");
+      put(root, "new.txt", "n\n");
+      put(root, "dir/b.txt", "b\n");
+      expect((await git.restoreTree(root, tree)).ok).toBe(true);
+      expect((await git.clean(root)).ok).toBe(true);
+      expect(checkedOut(join(root, "a.txt"))).toBe("edited\n");
+      expect(checkedOut(join(root, "pre.txt"))).toBe("pre\n");
+      expect(existsSync(join(root, "new.txt"))).toBe(false);
+      expect(existsSync(join(root, "dir", "b.txt"))).toBe(false);
+      // A refused restore is an outcome, and it leaves the worktree as it was.
+      const bad = await git.restoreTree(root, "0".repeat(40));
+      expect(bad.ok).toBe(false);
+      expect(checkedOut(join(root, "a.txt"))).toBe("edited\n");
+    });
+
+    test("restoreTree leaves an untracked file the tree does not hold for clean", async () => {
+      const { git, root } = await repo();
+      const index = join(tmp(), "index");
+      expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+      const written = await git.writeTree(root, index);
+      expect(written.ok).toBe(true);
+      const tree = written.ok ? written.tree : "";
+      put(root, "a.txt", "changed\n");
+      put(root, "new.txt", "n\n");
+      expect((await git.restoreTree(root, tree)).ok).toBe(true);
+      expect(checkedOut(join(root, "a.txt"))).toBe("a\n");
+      expect(existsSync(join(root, "new.txt"))).toBe(true);
+      expect((await git.clean(root)).ok).toBe(true);
+      expect(existsSync(join(root, "new.txt"))).toBe(false);
     });
 
     test("a private index gives a tree that changes with the content and leaves the real index alone", async () => {

@@ -24,10 +24,37 @@ export interface Worktree {
   discardUncommitted(worktreePath: string): Promise<DiscardResult>;
   /** An exact identity of the worktree's content, for an integrity check. */
   fingerprint(worktreePath: string): Promise<Fingerprint>;
+  /** Makes the worktree's content `tree` (a fingerprint) again. Ignored files are kept. */
+  restore(worktreePath: string, tree: string): Promise<DiscardResult>;
   /** Unstages one path (the undo of a rejected spec commit). */
   unstage(worktreePath: string, path: string): Promise<DiscardResult>;
   /** The sorted paths changed since `before` was taken. */
   changedSince(before: WorktreeSnapshot, worktreePath: string): Promise<string[]>;
+}
+
+/**
+ * Reads `tree` back over the tracked files, then removes untracked files. The order matters twice:
+ * a `.gitignore` the failed attempt changed is restored first, so `clean` honours the original
+ * ignore rules and keeps ignored files; and a refused read leaves every untracked file in place.
+ * A file still untracked afterwards is a refusal too. Every refusal is a value, so a caller can
+ * stop the run with a reason instead of catching an exception.
+ */
+async function restoreWorktree(
+  git: Git,
+  worktreePath: string,
+  tree: string,
+): Promise<DiscardResult> {
+  const read = await git.restoreTree(worktreePath, tree);
+  if (!read.ok) return { ok: false, error: `git read-tree failed: ${read.error}` };
+  const clean = await git.clean(worktreePath);
+  if (!clean.ok) return { ok: false, error: `git clean failed: ${clean.error}` };
+  // `clean` keeps files an ignore rule hides, and the failed attempt may have written that rule.
+  // A file left behind would join the next attempt's baseline, so the restore fails instead.
+  const left = await git.untrackedFiles(worktreePath);
+  if (left.length > 0) {
+    return { ok: false, error: `restore left untracked files: ${left.join(", ")}` };
+  }
+  return { ok: true };
 }
 
 /** The `Worktree` over a `Git`. `snapshot` is the engine's own snapshot function. */
@@ -40,6 +67,7 @@ export function gitWorktree(
     changeSummary: (path) => changeSummary(git, path),
     discardUncommitted: (path) => discardUncommitted(git, path),
     fingerprint: (path) => worktreeFingerprint(git, path),
+    restore: (path, tree) => restoreWorktree(git, path, tree),
     unstage: async (path, file) => {
       const out = await git.unstage(path, file);
       return out.ok ? { ok: true } : { ok: false, error: out.error };
