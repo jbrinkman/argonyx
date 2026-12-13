@@ -151,7 +151,7 @@ export function fakeWorktree(): FakeWorktree {
     if (paths.length === 0) return { ok: true, skipped: true };
     // The message rules are the real commit helper's contract (spec 10), and pure.
     if (message === undefined || message.trim() === "") {
-      return { ok: false, feedback: "set commit_message in your result" };
+      return { ok: false, reason: "no_message", feedback: "set commit_message in your result" };
     }
     const checked = validateCommitMessage(message);
     if (!checked.ok) return { ok: false, feedback: checked.findings.join("; ") };

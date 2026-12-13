@@ -388,6 +388,7 @@ async function runTask(env: Env, task: PlanTask): Promise<TaskOutcome> {
         parent: view.stepId,
         retrying: false,
         taskScope: task.scope,
+        recoverCommitMessage: true,
         ...(snapshot ? { snapshot } : {}),
       },
       { maxAttempts, used: used + 1 },
