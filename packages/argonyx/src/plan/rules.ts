@@ -45,13 +45,37 @@ export type Finding = string;
 
 const WRITE_TOOLS = ["write", "edit", "bash"];
 
+/** Marks which lines sit inside a fenced code block (the fence lines included). */
+function fencedLines(lines: readonly string[]): boolean[] {
+  let fence: { char: string; length: number } | undefined;
+  return lines.map((line) => {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (!fence) {
+      if (!m) return false;
+      const marks = m[1] as string;
+      fence = { char: marks[0] as string, length: marks.length };
+      return true;
+    }
+    // A closing fence uses the same character, at least as long, and nothing else on the line.
+    if (m && (m[1] as string)[0] === fence.char && (m[1] as string).length >= fence.length) {
+      if (line.trim() === m[1]) fence = undefined;
+    }
+    return true;
+  });
+}
+
+/** The text of `## <heading>` up to the next `## ` heading. Headings inside fenced code are ignored. */
 function sectionText(spec: string, heading: string): string | undefined {
   const lines = spec.replace(/\r\n/g, "\n").split("\n");
-  const start = lines.findIndex((l) => new RegExp(`^## +${heading}\\s*$`, "i").test(l));
+  const fenced = fencedLines(lines);
+  const start = lines.findIndex(
+    (l, i) => !fenced[i] && new RegExp(`^## +${heading}\\s*$`, "i").test(l),
+  );
   if (start < 0) return undefined;
   const out: string[] = [];
-  for (const line of lines.slice(start + 1)) {
-    if (/^## /.test(line)) break;
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (!fenced[i] && /^## /.test(line)) break;
     out.push(line);
   }
   return out.join("\n");
@@ -223,6 +247,18 @@ export function validationSectionRule(spec: string): Finding[] {
 }
 
 const BLOCK_OPEN = "```argonyx-plan\n";
+
+/**
+ * Spec structure: the engine writes the plan block, so the architect's artifact must not hold one.
+ * A second block would put an unvalidated plan ahead of the engine's own.
+ */
+export function noOwnPlanBlockRule(spec: string): Finding[] {
+  return /^ {0,3}(`{3,}|~{3,}) *argonyx-plan\b/m.test(spec.replace(/\r\n/g, "\n"))
+    ? [
+        "spec_structure: the artifact holds an argonyx-plan block; the engine writes that block, so remove yours",
+      ]
+    : [];
+}
 
 /** JSON with the keys that hold `undefined` removed, the form a YAML round trip gives back. */
 const plain = (value: unknown): unknown => JSON.parse(JSON.stringify(value) ?? "null");
@@ -432,6 +468,7 @@ export function runPlanRules(context: PlanRuleContext): Finding[] {
     ...coverageFindings(context.requirements, plan.coverage, plan.tasks),
     ...deferredNoneRule(spec),
     ...validationSectionRule(spec),
+    ...noOwnPlanBlockRule(spec),
     ...(header
       ? writtenSpecFindings(composeSpec({ artifact: spec, ...header, plan }), plan, header)
       : []),

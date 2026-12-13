@@ -384,6 +384,31 @@ test("[spec-structure] an empty ## Validation section fails", () => {
   expect(structure(found)[0]).toContain("## Validation");
 });
 
+test("[spec-structure] a ## Validation heading inside a fenced example does not count as the section", () => {
+  const fenced = SPEC.replace(
+    "## Validation\n\n- Run `pnpm test`\n",
+    "## Checks\n\n- Run `pnpm test`\n",
+  ).replace("## Tasks", "## Design\n\n```md\n## Validation\n\n- example\n```\n\n## Tasks");
+  const found = run(envelope({ artifact: fenced }), { specHeader: HEADER });
+  expect(structure(found)).toHaveLength(1);
+  expect(structure(found)[0]).toContain("## Validation");
+});
+
+test("[spec-structure] a fenced block with ## lines inside the real ## Validation section still counts", () => {
+  const spec = SPEC.replace("- Run `pnpm test`", "```sh\n## not a heading\npnpm test\n```");
+  expect(structure(run(envelope({ artifact: spec }), { specHeader: HEADER }))).toEqual([]);
+});
+
+test("[spec-structure] an artifact that already holds an argonyx-plan block fails", () => {
+  const own = `${SPEC}\n\`\`\`argonyx-plan\nsummary: unvalidated\n\`\`\`\n`;
+  const found = run(envelope({ artifact: own }), { specHeader: HEADER });
+  expect(structure(found)).toEqual([expect.stringContaining("argonyx-plan")]);
+  // The same rule applies without the engine's header, so a bare artifact check also catches it.
+  expect(structure(run(envelope({ artifact: own })))).toEqual([
+    expect.stringContaining("argonyx-plan"),
+  ]);
+});
+
 test("[spec-structure] a spec with Validation, header and plan block passes", () => {
   expect(structure(run(envelope(), { specHeader: HEADER }))).toEqual([]);
   expect(structure(run(envelope()))).toEqual([]);
