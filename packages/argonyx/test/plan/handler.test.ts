@@ -369,12 +369,17 @@ test("[plan-handler] a schema-invalid round clears the previous plan and shows t
 });
 
 test("[plan-handler] a plan naming another spec file is rejected, and an accepted run leaves exactly one spec file", async () => {
+  // The harness's spec file name; the accepted round must name it in its artifact and a task scope.
+  const own = ".argonyx/spec/issue-arg-1-x.md";
+  const named = plan();
+  named.tasks[0] = { ...named.tasks[0], scope: [...(named.tasks[0]?.scope ?? []), own] } as never;
   const { h, repo } = rig({
     architect: [
       asOk(envelope({ artifact: `${SPEC}\nAlso write .argonyx/spec/issue-arg-1-other.md\n` })),
-      asOk(OK),
+      asOk(envelope({ plan: named, artifact: `${SPEC}\nWrite the spec to ${own}.\n` })),
     ],
   });
+  expect(h.ctx.specFileName).toBe("issue-arg-1-x.md");
   const out = await executeRun(h.deps, h.ctx);
   expect(out.state).toBe("success");
   const calls = h.scripted.callsFor("architect");
