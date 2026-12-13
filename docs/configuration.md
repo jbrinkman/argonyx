@@ -78,6 +78,8 @@ Defaults live in code and the file holds only overrides. A missing file means al
 | `max_replans` | 2 |
 | `follow_up_limit` | 5 |
 | `max_consecutive_interruptions` | 3 |
+| `max_consecutive_unconfirmed_failures` | 3 |
+| `unconfirmed_failure_backoff_minutes` | 5 |
 | `provider_extensions` | empty |
 
 Errors: a default above its ceiling, a poll interval that is not an integer of at least 1, a backoff below the interval, and any wrongly typed value.
@@ -138,6 +140,22 @@ providers:
 ```
 
 Setup entries and gates take `name`, `run`, an optional `shell`, and an optional `timeout_seconds` (default 600; gates also take `when_changed`). A per-project cap above the global cap, limits above ceilings, and malformed gates are rejected.
+
+### Provider `path` (file issue source and local code host)
+
+The `file` issue source and the `local` code host accept one optional setting, `path`: the directory where the provider keeps its files. It may be set on the provider's block in the project record (`issue_source` or `code_host` in `projects.yaml`) or under `providers.issue_source` or `providers.code_host` in `projects/<alias>/settings.yaml`. Settings values take precedence over the record. `path` must be absolute (a POSIX `/...` path, a Windows drive path, or a UNC path). A relative value is rejected with an error that names `path`.
+
+- **`file` issue source:** issues are read and written under `path`.
+- **`local` code host:** review records are written to `reviews` under its own `path`. With no `path`, the host uses `reviews` under the file issue source's `path` when the project's issue source is `file` and sets one. Otherwise it uses `reviews` under the default directory.
+- **Default:** with no `path`, the directory is `<data>/issues/<project_id>` (see Directories).
+- **Preflight:** a `path` inside the registered repository fails preflight with a reason. Preflight checks only that checkout, so keep the directory out of any other checkout or worktree yourself.
+
+```yaml
+# projects/<alias>/settings.yaml
+providers:
+  issue_source: { path: /srv/argonyx/issues/<alias> }
+  code_host: { path: /srv/argonyx/reviews/<alias> }
+```
 
 ## Project commands
 

@@ -162,7 +162,10 @@ describe("open_pull_request retry (pr-retry)", () => {
 
   test("AC6: no user setting exists for the backoff base or cap", () => {
     const keys = Object.keys(DEFAULT_USER_SETTINGS);
-    expect(keys.filter((k) => /backoff|delay|base|cap/i.test(k))).toEqual([]);
+    // unconfirmed_failure_backoff_minutes is the poll-level hold after repeated
+    // unconfirmed failures, a different mechanism from the delivery retry.
+    const tuning = keys.filter((k) => k !== "unconfirmed_failure_backoff_minutes");
+    expect(tuning.filter((k) => /backoff|delay|base|cap/i.test(k))).toEqual([]);
   });
 
   test("AC5 of the spec's unauthorized case: an unauthorized failure is made once and not retried", async () => {

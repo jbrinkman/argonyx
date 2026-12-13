@@ -29,6 +29,8 @@ export interface UserSettings {
   follow_up_limit: number;
   provider_extensions: string[];
   max_consecutive_interruptions: number;
+  max_consecutive_unconfirmed_failures: number;
+  unconfirmed_failure_backoff_minutes: number;
   max_delivery_attempts: number;
 }
 
@@ -59,6 +61,8 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   follow_up_limit: 5,
   provider_extensions: [],
   max_consecutive_interruptions: 3,
+  max_consecutive_unconfirmed_failures: 3,
+  unconfirmed_failure_backoff_minutes: 5,
   max_delivery_attempts: 3,
 };
 
@@ -87,6 +91,8 @@ const USER_SHAPE: Shape = {
     follow_up_limit: { t: "int", min: 0 },
     provider_extensions: { t: "strlist" },
     max_consecutive_interruptions: { t: "int", min: 0 },
+    max_consecutive_unconfirmed_failures: { t: "int", min: 0 },
+    unconfirmed_failure_backoff_minutes: positive,
     max_delivery_attempts: { t: "int", min: 1 },
   },
 };

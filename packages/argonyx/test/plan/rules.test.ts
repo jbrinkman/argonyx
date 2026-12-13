@@ -173,16 +173,6 @@ test("[replan] validation_task checks the last task that will run, not a complet
   expect(has(none, "validation_task")).toBe(false);
 });
 
-test("[plan-rules] table_matches_coverage: a row-count mismatch and an unknown task fail", () => {
-  const fewer = SPEC.replace("| CN1 | Use csv-writer | build |\n", "");
-  expect(has(run(envelope({ artifact: fewer })), "table_matches_coverage")).toBe(true);
-  const ghost = SPEC.replace(
-    "| CN1 | Use csv-writer | build |",
-    "| CN1 | Use csv-writer | ghost |",
-  );
-  expect(run(envelope({ artifact: ghost })).join("\n")).toContain("unknown task ghost");
-});
-
 test("[plan-rules] commit_message: missing or non-conventional fails", () => {
   expect(has(run(envelope({ commit_message: undefined })), "commit_message")).toBe(true);
   expect(has(run(envelope({ commit_message: "Added a spec" })), "commit_message")).toBe(true);
@@ -222,52 +212,13 @@ test("[plan-rules] all findings from one plan are reported together", () => {
   const found = run(
     envelope({ plan: p, artifact: SPEC.replace("none\n", "x\n"), commit_message: "bad" }),
   );
-  for (const rule of [
-    "agents_exist",
-    "scope_coverage",
-    "deferred_none",
-    "commit_message",
-    "table_matches_coverage",
-  ]) {
+  for (const rule of ["agents_exist", "scope_coverage", "deferred_none", "commit_message"]) {
     expect(has(found, rule), rule).toBe(true);
   }
 });
 
 test("[plan-rules] a blocked envelope skips the plan rules", () => {
   expect(run({ status: "blocked", risk: "low", summary: "s", questions: ["q"] })).toEqual([]);
-});
-
-test("[plan-rules] table_matches_coverage: an escaped pipe inside a cell does not split it", () => {
-  const piped = SPEC.replace(
-    "| AC1 | Export downloads report.csv | build |",
-    "| AC1 | CSV \\| JSON export | build |",
-  );
-  expect(run(envelope({ artifact: piped }))).toEqual([]);
-});
-
-test("[plan-rules] table_matches_coverage: a row citing different tasks than coverage fails naming the id", () => {
-  const contradicting = SPEC.replace(
-    "| AC1 | Export downloads report.csv | build |",
-    "| AC1 | Export downloads report.csv | validate |",
-  );
-  const found = run(envelope({ artifact: contradicting }));
-  expect(found.join("\n")).toContain(
-    "table_matches_coverage: AC1 cites validate but coverage says build",
-  );
-});
-
-test("[plan-rules] table_matches_coverage: duplicate, unknown, and missing requirement ids in the table fail", () => {
-  const dup = SPEC.replace(
-    "| AC2 | One row per record | build |",
-    "| AC1 | One row per record | build |",
-  );
-  expect(run(envelope({ artifact: dup })).join("\n")).toContain("AC1 appears in 2 table rows");
-  expect(run(envelope({ artifact: dup })).join("\n")).toContain("AC2 is missing from the table");
-  const unknown = SPEC.replace(
-    "| AC2 | One row per record | build |",
-    "| AC9 | One row per record | build |",
-  );
-  expect(run(envelope({ artifact: unknown })).join("\n")).toContain("AC9 is not in coverage");
 });
 
 test("[plan-rules] task_fields: a broad scope overlapping a protected tree fails, a disjoint glob passes", () => {

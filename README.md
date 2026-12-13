@@ -155,6 +155,8 @@ Defaults live in code. Settings files hold only overrides, a missing file means 
 | `limits.defaults.*` and `limits.ceilings.*`      | step executions, attempts, iterations, rounds, and step timeout |
 | `max_replans`                                    | 2                                                               |
 | `max_consecutive_interruptions`                  | 3                                                               |
+| `max_consecutive_unconfirmed_failures`           | 3                                                               |
+| `unconfirmed_failure_backoff_minutes`            | 5                                                               |
 
 The active profile is chosen by the `ARGONYX_PROFILE` environment variable, else `active_profile`.
 

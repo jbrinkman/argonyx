@@ -9,6 +9,7 @@ import { escapeDelimiters } from "../engine/task-prompt.js";
 import type { EngineDeps, RunContext, StepResult, StepView } from "../engine/types.js";
 import { buildCatalog, catalogAgents } from "./catalog.js";
 import { extractRequirements, renderRequirements } from "./coverage.js";
+import { withCoverageTable } from "./coverage-table.js";
 import { runPlanRules } from "./rules.js";
 import type { ArchitectEnvelope, Plan } from "./schemas.js";
 import { discardSpecFile, writeSpecFile } from "./spec-file.js";
@@ -172,12 +173,14 @@ export async function runPlanRound(
   }
   if (args.completedTasks !== undefined) inputs.push(["completed_tasks", args.completedTasks]);
   if (args.evidence !== undefined) inputs.push(["evidence", args.evidence]);
-  return runInner(deps, ctx, view, {
+  const out = await runInner(deps, ctx, view, {
     agent: step.plan.planner,
     key: `${step.id}-architect`,
     path: `${view.path}/round-${round}/architect`,
     inputs,
   });
+  // The table is rendered before any rule, reviewer, or write sees the artifact.
+  return out.k === "result" ? { ...out, result: withCoverageTable(out.result) } : out;
 }
 
 function roundsUsed(store: Store, runId: string, path: string): { used: number; grants: number } {
@@ -398,7 +401,8 @@ export async function accept(
   envelope: Extract<ArchitectEnvelope, { status: "ok" }>,
   reason: string,
 ): Promise<Accepted> {
-  const { previous } = await writeSpecFile(ctx.worktreePath, ctx.specFileName, envelope.artifact);
+  const rendered = withCoverageTable(envelope);
+  const { previous } = await writeSpecFile(ctx.worktreePath, ctx.specFileName, rendered.artifact);
   if (deps.commitAccepted) {
     const committed = await deps.commitAccepted(ctx.worktreePath, envelope.commit_message);
     if (!committed.ok) {
@@ -420,7 +424,7 @@ export async function accept(
   deps.store.recordPlanRevision({
     stepId: view.stepId,
     revision,
-    specText: envelope.artifact,
+    specText: rendered.artifact,
     planText: JSON.stringify(envelope.plan),
     questions: envelope.questions ?? [],
     reason,
@@ -429,7 +433,7 @@ export async function accept(
     ok: true,
     result: {
       kind: "completed",
-      artifact: envelope.artifact,
+      artifact: rendered.artifact,
       result: {
         status: "ok",
         risk: envelope.risk,

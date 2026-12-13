@@ -46,6 +46,9 @@ export async function admitCandidates(
       projectId,
       summary,
       maxConsecutiveInterruptions: project.userSettings.max_consecutive_interruptions,
+      maxConsecutiveUnconfirmedFailures: project.userSettings.max_consecutive_unconfirmed_failures,
+      unconfirmedFailureBackoffMinutes: project.userSettings.unconfirmed_failure_backoff_minutes,
+      now: nowDate,
     });
     if (!eligibility.eligible) continue;
     due.push({

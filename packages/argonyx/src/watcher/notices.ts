@@ -6,19 +6,23 @@ import type { Issue, IssueSource } from "../providers/types.js";
 import { withAdmissionIntent } from "../runs/intents.js";
 import type { StructuredLogger } from "./types.js";
 
-export type NoticeReason = "bad_dependency" | "missing_workflow" | "crash_loop";
+export type NoticeReason = "bad_dependency" | "missing_workflow" | "crash_loop" | "failure_loop";
 
 const NOTICE_TITLE: Record<NoticeReason, string> = {
   bad_dependency: "Argonyx could not start this issue: its Dependencies line is not valid.",
   missing_workflow: "Argonyx could not start this issue: the workflow for it does not exist.",
   crash_loop:
     "Argonyx stopped retrying this issue: its runs were interrupted too many times in a row.",
+  failure_loop:
+    "Argonyx stopped retrying this issue: its runs failed and Argonyx could not confirm the failed marker.",
 };
 
 const NEXT_STEP: Record<NoticeReason, string> = {
   bad_dependency: "Fix the issue body, then re-apply the trigger to try again.",
   missing_workflow: `Fix the routing in ${PROJECT_SETTINGS_FILE} or add the workflow, then re-apply the trigger.`,
   crash_loop: "Remove needs-human when the cause is fixed to start a new run.",
+  failure_loop:
+    "Remove needs-human, or re-apply the trigger, when the cause is fixed to start a new run.",
 };
 
 export function bodyHash(issue: Pick<Issue, "body">): string {
@@ -64,7 +68,7 @@ export async function admissionNotice(input: NoticeInput): Promise<void> {
   });
   // The marker is set again whenever the notice recurs (a human may have cleared it), so each
   // occurrence is its own intent.
-  const marker = reason === "crash_loop" ? "needs-human" : "failed";
+  const marker = reason === "crash_loop" || reason === "failure_loop" ? "needs-human" : "failed";
   const keyPrefix = `marker:${marker}:${noticeKey}:`;
   const recorded = store
     .providerEvents(input.projectId, { issueRef: issue.key, kind: "admission_failed" })

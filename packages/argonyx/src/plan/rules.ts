@@ -48,39 +48,6 @@ function sectionText(spec: string, heading: string): string | undefined {
   return out.join("\n");
 }
 
-/** Splits a table row on unescaped pipes and unescapes `\\|` inside cells. */
-function splitRow(row: string): string[] {
-  const cells: string[] = [];
-  let cell = "";
-  const body = row.replace(/^\|/, "");
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i] as string;
-    if (ch === "\\" && body[i + 1] === "|") {
-      cell += "|";
-      i += 1;
-    } else if (ch === "|") {
-      cells.push(cell.trim());
-      cell = "";
-    } else cell += ch;
-  }
-  // A trailing pipe closes the last cell; text after the last pipe is a cell of its own.
-  if (cell.trim() !== "") cells.push(cell.trim());
-  return cells;
-}
-
-/** Rows of the first Markdown table in `text` (header and separator excluded). */
-function tableRows(text: string): string[][] {
-  const rows: string[][] = [];
-  for (const line of text.split("\n")) {
-    const t = line.trim();
-    if (!t.startsWith("|")) continue;
-    const cells = splitRow(t);
-    if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
-    rows.push(cells);
-  }
-  return rows.slice(1);
-}
-
 export function schemaRule(envelope: unknown): Finding[] {
   return schemaErrors(ArchitectEnvelopeSchema, envelope).map((e) => `schema: ${e}`);
 }
@@ -223,55 +190,6 @@ export function validationTaskRule(
   ];
 }
 
-export function tableMatchesCoverageRule(plan: Plan, spec: string): Finding[] {
-  const text = sectionText(spec, "Scope Coverage");
-  if (text === undefined)
-    return ["table_matches_coverage: the spec has no `## Scope Coverage` section"];
-  const rows = tableRows(text);
-  const findings: Finding[] = [];
-  if (rows.length !== plan.coverage.length) {
-    findings.push(
-      `table_matches_coverage: the Scope Coverage table has ${rows.length} rows but coverage has ${plan.coverage.length} entries`,
-    );
-  }
-  const ids = new Set(plan.tasks.map((t) => t.id));
-  const cited = (row: string[]) =>
-    (row[2] ?? "")
-      .split(/[\s,;]+/)
-      .map((t) => t.replaceAll("`", ""))
-      .filter((t) => t !== "");
-  const byId = new Map<string, string[][]>();
-  for (const row of rows) {
-    const id = (row[0] ?? "").replaceAll("`", "");
-    byId.set(id, [...(byId.get(id) ?? []), row]);
-    for (const token of cited(row)) {
-      if (!ids.has(token))
-        findings.push(`table_matches_coverage: the table cites unknown task ${token}`);
-    }
-  }
-  const known = new Set(plan.coverage.map((c) => c.requirement_id));
-  for (const [id, list] of byId) {
-    if (list.length > 1)
-      findings.push(`table_matches_coverage: ${id} appears in ${list.length} table rows`);
-    if (!known.has(id)) findings.push(`table_matches_coverage: ${id} is not in coverage`);
-  }
-  for (const entry of plan.coverage) {
-    const list = byId.get(entry.requirement_id);
-    if (list === undefined) {
-      findings.push(`table_matches_coverage: ${entry.requirement_id} is missing from the table`);
-      continue;
-    }
-    const inTable = [...new Set(cited(list[0] as string[]))].sort();
-    const inCoverage = [...new Set(entry.tasks)].sort();
-    if (inTable.join(",") !== inCoverage.join(",")) {
-      findings.push(
-        `table_matches_coverage: ${entry.requirement_id} cites ${inTable.join(", ") || "nothing"} but coverage says ${inCoverage.join(", ")}`,
-      );
-    }
-  }
-  return [...new Set(findings)];
-}
-
 /** A `.argonyx/spec/` path, up to whitespace, a quote, a bracket or a Markdown link or emphasis mark. */
 const SPEC_DIR_REF = /\.argonyx\/spec\/([^\s`"'()[\]<>|,#?*]+)/g;
 /** Sentence punctuation that follows a path in prose and is not part of the file name. */
@@ -303,7 +221,6 @@ export function specFileRule(plan: Plan, artifact: string, specFileName: string)
       `spec_file: ${places.join(" and ")} names .argonyx/spec/${token}, but the only spec file for this run is .argonyx/spec/${specFileName}`,
   );
 }
-
 export function commitMessageRule(envelope: ArchitectEnvelope): Finding[] {
   if (envelope.status !== "ok") return [];
   if (envelope.commit_message === undefined || envelope.commit_message.trim() === "") {
@@ -409,7 +326,6 @@ export function runPlanRules(context: PlanRuleContext): Finding[] {
     ...coverageFindings(context.requirements, plan.coverage, plan.tasks),
     ...deferredNoneRule(spec),
     ...validationTaskRule(plan, context.catalog, context.completed),
-    ...tableMatchesCoverageRule(plan, spec),
     ...commitMessageRule(envelope),
     ...followUpsRule(plan, context.followUpLimit),
     ...specFileRule(plan, spec, context.specFileName),
