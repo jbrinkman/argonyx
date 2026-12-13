@@ -22,6 +22,7 @@ import {
   clearMarkerIntent,
   commentKey,
   isEngineComment,
+  markerKey,
   originLabel,
   postCommentIntent,
   setMarkerIntent,
@@ -801,6 +802,8 @@ export class RunManager {
       ...(opts.detail ? [`Error: ${opts.detail}`] : []),
       ...(opts.notices?.length ? ["", ...opts.notices] : []),
     ];
+    // One provider outage fails each re-admitted run the same way: only the first posts the comment.
+    if (opts.reason === "provider_unavailable" && this.outageCommentPosted(active.runId)) return;
     await this.safely("failure comment", () =>
       postCommentIntent({
         store,
@@ -811,6 +814,28 @@ export class RunManager {
         body: opts.body ?? lines.join("\n"),
       }),
     );
+  }
+
+  /**
+   * True when an earlier run in this run's chain (following `previous_run_id`) already failed by
+   * the same outage: each run ended `provider_unavailable` with its `failed` marker unconfirmed,
+   * and one of them attempted the failure comment. A run that skipped its comment passes the
+   * check on to the runs before it, so a chain of N outage failures posts one comment.
+   */
+  private outageCommentPosted(runId: string): boolean {
+    const { store } = this;
+    let previousId = store.getRun(runId)?.previous_run_id ?? undefined;
+    while (previousId !== undefined) {
+      const previous = store.getRun(previousId);
+      if (!previous) return false;
+      const end = store.runFinishedReason(previousId);
+      if (end?.outcome !== "failed" || end.reason !== "provider_unavailable") return false;
+      const marker = store.intentForAction(previousId, markerKey("set", "failed"));
+      if (marker?.state === "done") return false;
+      if (store.intentForAction(previousId, commentKey("failure"))) return true;
+      previousId = previous.previous_run_id ?? undefined;
+    }
+    return false;
   }
 
   // ---- marker and worktree helpers -----------------------------------------------------------
