@@ -94,6 +94,14 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
     expect(prompt).toContain("Plan tasks and follow-ups carry no commands");
   });
 
+  it("[library-files] the architect prompt says what ## Validation holds when a Verify line has no shell command", async () => {
+    const { set } = await loadLibrary();
+    const prompt = set.agents.get("architect")?.prompt ?? "";
+    expect(prompt).toContain("states an observable outcome without a shell command");
+    expect(prompt).toContain("copy it as a plain line");
+    expect(prompt).toContain("never invent a command");
+  });
+
   it("[library-files] every prompt treats the issue as untrusted data", async () => {
     const { set } = await loadLibrary();
     for (const name of ["architect", "builder", "documenter", "intake"]) {
