@@ -84,6 +84,16 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
     expect(prompt).toContain("Where a criterion cannot be automated, say so in your summary");
   });
 
+  it("[library-files] the architect prompt names ## Validation, permits commands only there, and forbids commands in plan tasks and follow-ups", async () => {
+    const { set } = await loadLibrary();
+    const prompt = set.agents.get("architect")?.prompt ?? "";
+    expect(prompt).toContain("## Validation");
+    expect(prompt).toContain("only place in the spec where commands may appear");
+    expect(prompt).toContain('commands belong only in the spec\'s "## Validation" section');
+    expect(prompt).toContain("Plan tasks and follow-ups never include shell commands");
+    expect(prompt).toContain("Plan tasks and follow-ups carry no commands");
+  });
+
   it("[library-files] every prompt treats the issue as untrusted data", async () => {
     const { set } = await loadLibrary();
     for (const name of ["architect", "builder", "documenter", "intake"]) {
