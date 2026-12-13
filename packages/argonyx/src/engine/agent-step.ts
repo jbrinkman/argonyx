@@ -63,6 +63,16 @@ type Attempt =
   | { k: "punch_out"; punchOut: string; reason: string }
   | { k: "cancelled" };
 
+/** The read-only tools a message correction runs with, so the worktree cannot change. */
+const CORRECTION_TOOLS = ["read", "grep", "find", "ls"];
+const CORRECTION_SCHEMA = {
+  type: "object",
+  required: ["commit_message"],
+  properties: { commit_message: { type: "string" } },
+};
+const CORRECTION_TASK =
+  "The changes are already made and the work is complete. Reply with only the Conventional Commit message for them in commit_message. Do not change any file.";
+
 const REFERENCE = /\$\{\{\s*(run\.input|steps\.([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.artifact)\s*\}\}/g;
 
 /** Expands the step's `gates` shorthand into the pre and post guards it stands for. */
@@ -252,6 +262,21 @@ async function runAgentCore(
     const snapshot =
       env.snapshot ?? (deps.snapshot ? await deps.snapshot(ctx.worktreePath) : undefined);
     let feedback: string | undefined = once?.feedback;
+    const invoke = (s: AgentRunSpec, stepId: string) =>
+      deps.runAgent(
+        s,
+        recordingHooks(
+          deps.store,
+          { stepId, promptVersionId },
+          {
+            logger: deps.logger,
+            now: deps.now,
+            ...(policy ? { beforeToolCall: (call) => policy(call, ctx) } : {}),
+          },
+        ).hooks,
+        ctx.signal,
+        deps.modelRuntime ? { modelRuntime: deps.modelRuntime } : {},
+      );
     for (;;) {
       attempt += 1;
       r.attempts.set(path, attempt);
@@ -294,21 +319,7 @@ async function runAgentCore(
             maxResultRetries: deps.limits.max_result_retries.value,
           },
         };
-        const recorder = recordingHooks(
-          deps.store,
-          { stepId, promptVersionId },
-          {
-            logger: deps.logger,
-            now: deps.now,
-            ...(policy ? { beforeToolCall: (call) => policy(call, ctx) } : {}),
-          },
-        );
-        const run = await deps.runAgent(
-          spec,
-          recorder.hooks,
-          ctx.signal,
-          deps.modelRuntime ? { modelRuntime: deps.modelRuntime } : {},
-        );
+        const run = await invoke(spec, stepId);
 
         if (run.status === "aborted" || ctx.signal.aborted) return { k: "cancelled" };
         if (run.status === "timeout") {
@@ -346,7 +357,29 @@ async function runAgentCore(
         if (step.commit && deps.commitAccepted) {
           const message =
             typeof result.commit_message === "string" ? result.commit_message : undefined;
-          const committed = await deps.commitAccepted(ctx.worktreePath, message);
+          let committed = await deps.commitAccepted(ctx.worktreePath, message);
+          if (!committed.ok && committed.reason === "no_message") {
+            // The changes are made but the message is missing: ask once, read-only, in this attempt.
+            const asked = await invoke(
+              {
+                ...spec,
+                tools: [...CORRECTION_TOOLS],
+                resultSchema: CORRECTION_SCHEMA,
+                task: buildTaskPrompt(ctx.input, [["correction", CORRECTION_TASK]]),
+              },
+              stepId,
+            );
+            if (asked.status === "aborted" || ctx.signal.aborted) return { k: "cancelled" };
+            const reply = asked.status === "completed" ? asked.envelope : undefined;
+            const again =
+              typeof reply === "object" && reply !== null && !Array.isArray(reply)
+                ? (reply as Record<string, unknown>).commit_message
+                : undefined;
+            committed = await deps.commitAccepted(
+              ctx.worktreePath,
+              typeof again === "string" ? again : undefined,
+            );
+          }
           if (!committed.ok) return { k: "retry", reason: committed.feedback };
           commit = committed.sha;
         }

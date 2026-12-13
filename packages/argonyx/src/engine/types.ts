@@ -17,7 +17,12 @@ import type { ActionRegistry, CheckRegistry, StepHandlerRegistry } from "./regis
 /** What the engine needs from a commit; `commitAccepted` (spec 10) returns a richer, compatible value. */
 export type CommitResult =
   | { ok: true; sha?: string; skipped?: boolean }
-  | { ok: false; feedback: string };
+  | {
+      ok: false;
+      feedback: string;
+      /** Why the commit was refused, when the caller knows; the engine reads `no_message` to ask once more. */
+      reason?: "no_message" | "invalid_message" | "commit_failed";
+    };
 export type { StructuredLogger, ToolCallInfo, ToolDecision };
 
 export interface EngineDeps {
