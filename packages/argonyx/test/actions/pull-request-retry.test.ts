@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { DEFAULT_USER_SETTINGS } from "../../src/config/user-settings.js";
+import { executeRun } from "../../src/engine/interpreter.js";
 import { ProviderError } from "../../src/providers/errors.js";
+import { workflow } from "../support/engine/harness.js";
 import { type ActionRig, actionRig, BRANCH, seedPlan } from "./rig.js";
 
 const DIAGNOSTIC = "openPullRequest: gh call failed (exit 1, HTTP 502)";
@@ -176,5 +178,104 @@ describe("open_pull_request retry (pr-retry)", () => {
     expect(rig.host.opened).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(600_000);
     expect(opens.calls).toHaveLength(1);
+  });
+
+  test("review: a created PR whose trailing lookup failed is returned on the retry, not opened twice", async () => {
+    const rig = await actionRig();
+    seedPlan(rig);
+    const real = rig.host.openPullRequest.bind(rig.host);
+    let calls = 0;
+    rig.host.openPullRequest = async (input) => {
+      calls++;
+      const pr = await real(input);
+      // `gh pr create` succeeded, then the lookup that follows it failed.
+      if (calls === 1) throw transient();
+      return pr;
+    };
+    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(await done).toMatchObject({
+      ok: true,
+      value: { ok: true, detail: { url: "https://example.test/pr/1" } },
+    });
+    expect(rig.host.opened).toHaveLength(1);
+    expect(calls).toBe(1);
+  });
+
+  test("review: a failure that is not retried still says the branch is pushed", async () => {
+    const rig = await actionRig();
+    seedPlan(rig);
+    failingOpens(rig, [
+      new ProviderError("unauthorized", "openPullRequest: gh is not authenticated (exit 4)"),
+    ]);
+    const out = await settle(rig.run("open_pull_request", { from: "plan" }));
+
+    expect(out.ok).toBe(false);
+    if (out.ok) throw new Error("expected the run to fail");
+    const error = out.error as ProviderError;
+    expect(error.kind).toBe("unauthorized");
+    expect(error.message).toContain("exit 4");
+    expect(error.message).toContain(`The branch ${BRANCH} is pushed`);
+  });
+
+  test("review: the exhausted message does not claim the pull request was not opened", async () => {
+    const rig = await actionRig({ deliveryAttempts: 1 });
+    seedPlan(rig);
+    failingOpens(rig, [transient()]);
+    const out = await settle(rig.run("open_pull_request", { from: "plan" }));
+
+    if (out.ok) throw new Error("expected the run to fail");
+    expect((out.error as ProviderError).message).not.toContain("was not opened");
+    expect((out.error as ProviderError).message).toContain("could not be confirmed");
+  });
+
+  test("review: a delay beyond the timer limit is waited out in full, not run as 1 ms", async () => {
+    const rig = await actionRig();
+    seedPlan(rig);
+    const wait = 2_147_484_000; // Retry-After 2147484 s, over the 2^31-1 ms timer limit
+    const opens = failingOpens(rig, [
+      new ProviderError("rate_limited", "openPullRequest: GitHub rate limit reached", {
+        retryAfterMs: wait,
+      }),
+    ]);
+    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+
+    await vi.advanceTimersByTimeAsync(wait - 1);
+    expect(opens.calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(opens.calls).toHaveLength(2);
+    expect((await done).ok).toBe(true);
+  });
+
+  test("review: a cancel during the backoff stops the wait and opens no pull request", async () => {
+    const rig = await actionRig();
+    seedPlan(rig);
+    const opens = failingOpens(rig, [transient()]);
+    const out = executeRun(
+      { ...rig.deps, actions: rig.registry },
+      {
+        ...rig.ctx,
+        workflow: workflow(
+          `name: t
+steps:
+  - id: deliver
+    actions:
+      - open_pull_request: { from: plan }
+`,
+          "deliver",
+        ),
+      },
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    rig.controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The wait ended at the cancel: no timer is left to fire, and no second try follows.
+    expect(vi.getTimerCount()).toBe(0);
+    expect(await out).toEqual({ state: "cancelled" });
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(opens.calls).toHaveLength(1);
+    expect(rig.host.opened).toHaveLength(0);
   });
 });
