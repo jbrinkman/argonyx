@@ -1,14 +1,25 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import Type from "typebox";
 import type { ProviderContext } from "../registry.js";
 import type { PreflightResult } from "../types.js";
 
-/** `ctx.localPath` when set, else `<dataDir>/issues/<project_id>`. Shared by the file source and the local host. */
+/**
+ * An absolute directory: POSIX `/...`, a Windows drive `C:\...` or `C:/...`, or a UNC `\\server`.
+ * A relative value fails with a message naming `path`.
+ */
+export const absolutePathSchema = Type.String({
+  minLength: 1,
+  pattern: "^(/|[A-Za-z]:[\\/]|\\\\)",
+});
+
+/** `path` when set, else `<dataDir>/issues/<project_id>`. Shared by the file source and the local host. */
 export function resolveProviderDir(
-  ctx: Pick<ProviderContext, "dataDir" | "projectId" | "repoPath" | "localPath">,
+  ctx: Pick<ProviderContext, "dataDir" | "projectId" | "repoPath">,
+  path?: string,
 ): string {
-  return resolve(ctx.localPath ?? join(ctx.dataDir, "issues", ctx.projectId));
+  return resolve(path ?? join(ctx.dataDir, "issues", ctx.projectId));
 }
 
 export function isInside(parent: string, child: string): boolean {
