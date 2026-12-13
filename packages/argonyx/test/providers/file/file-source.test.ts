@@ -1,9 +1,11 @@
 import { mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { registerBuiltinProviders } from "../../../src/providers/builtin.js";
 import { isProviderErrorKind } from "../../../src/providers/errors.js";
 import { resolveProviderDir } from "../../../src/providers/file/dir.js";
 import { FileIssueSource } from "../../../src/providers/file/source.js";
+import { clearProviders, resolveIssueSource } from "../../../src/providers/registry.js";
 import {
   type FakeLogger,
   fakeLogger,
@@ -11,6 +13,7 @@ import {
   removeDir,
   sleep,
 } from "../../support/providers/file-support.js";
+import { must, providerContext } from "./path-context.js";
 
 let dir: string;
 let root: string;
@@ -227,7 +230,7 @@ describe("FileIssueSource: malformed files", () => {
 });
 
 describe("FileIssueSource: directory and preflight", () => {
-  it("defaults to <dataDir>/issues/<project_id>, outside repoPath", () => {
+  it("AC5: with no path set, defaults to <dataDir>/issues/<project_id>, outside repoPath", () => {
     const dataDir = join(root, "data");
     const repoPath = join(root, "repo");
     const resolved = resolveProviderDir({ dataDir, projectId: "p1", repoPath });
@@ -235,15 +238,24 @@ describe("FileIssueSource: directory and preflight", () => {
     expect(relative(repoPath, resolved).startsWith("..")).toBe(true);
   });
 
-  it("uses localPath when given", () => {
-    expect(
-      resolveProviderDir({
-        dataDir: "d",
-        projectId: "p",
-        repoPath: "r",
-        localPath: join(root, "x"),
-      }),
-    ).toBe(join(root, "x"));
+  it("AC2: a file issue source configured with a path reads and writes issues under that path", async () => {
+    registerBuiltinProviders();
+    try {
+      const custom = join(root, "custom-issues");
+      const ctx = providerContext({
+        projectId: "p1",
+        repoPath: join(root, "repo"),
+        dataDir: join(root, "data"),
+      });
+      const issues = must(resolveIssueSource("file", ctx, { path: custom }));
+      const { key } = await issues.createIssue({ title: "Under path", body: "b" });
+      const files = await readdir(custom);
+      expect(files.some((f) => f.startsWith(`${key}-`) && f.endsWith(".md"))).toBe(true);
+      expect((await issues.getIssue(key))?.title).toBe("Under path");
+      await expect(stat(join(root, "data", "issues", "p1"))).rejects.toThrow();
+    } finally {
+      clearProviders();
+    }
   });
 
   it("preflight creates a missing directory", async () => {
