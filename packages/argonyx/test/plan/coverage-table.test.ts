@@ -13,6 +13,7 @@ const run = (env: unknown, extra: Partial<PlanRuleContext> = {}) =>
     requirements,
     protectedPaths: [".github/**"],
     followUpLimit: 2,
+    specFileName: "issue-arg-1-x.md",
     ...extra,
   });
 
