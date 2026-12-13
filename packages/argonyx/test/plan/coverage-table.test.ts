@@ -149,3 +149,20 @@ test("[coverage-table] a level-two heading inside a fence does not end the real 
   expect(out).not.toContain("not a heading");
   expect(out).toContain("## Deferred work");
 });
+
+test("[coverage-table] a heading indented up to three spaces still bounds the section", () => {
+  const spec = SPEC.replace(
+    "## Deferred work",
+    "  ## Design\n\nKeep this design text.\n\n## Deferred work",
+  );
+  const out = renderCoverageTable(spec, COVERAGE);
+  expect(out).toContain("  ## Design\n\nKeep this design text.");
+  expect(out).toContain("## Deferred work");
+});
+
+test("[coverage-table] an indented Scope Coverage heading is the section", () => {
+  const spec = SPEC.replace("## Scope Coverage", "   ## Scope Coverage");
+  const out = renderCoverageTable(spec, COVERAGE);
+  expect(out.match(/Scope Coverage/g)).toHaveLength(1);
+  expect(out.match(/^\| (AC|SC|CN)\d/gm)).toHaveLength(COVERAGE.length);
+});

@@ -3,10 +3,10 @@ import Value from "typebox/value";
 import { type Coverage, CoverageSchema } from "./schemas.js";
 
 const CoverageList = Type.Array(CoverageSchema);
-const SCOPE_HEADING = /^## +Scope Coverage\s*$/i;
-const LEVEL_TWO = /^## /;
-const DEFERRED_HEADING = /^## +Deferred work\s*$/i;
-const DESIGN_HEADING = /^## +Design\s*$/i;
+const SCOPE_HEADING = /^ {0,3}## +Scope Coverage\s*$/i;
+const LEVEL_TWO = /^ {0,3}## /;
+const DEFERRED_HEADING = /^ {0,3}## +Deferred work\s*$/i;
+const DESIGN_HEADING = /^ {0,3}## +Design\s*$/i;
 
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})/;
 
