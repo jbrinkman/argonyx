@@ -1,14 +1,97 @@
 import { redact } from "../db/redact.js";
 import type { EngineAction } from "../engine/registries.js";
 import { loadPlan } from "../plan/handler.js";
+import { isProviderError, isRetryable, ProviderError } from "../providers/errors.js";
+import type { CodeHost, PullRequest } from "../providers/types.js";
 import { withIntent } from "../runs/intents.js";
 import { PR_KEY } from "./keys.js";
 import { buildPrBody, type GateLine } from "./pr-body.js";
 import { asStrings, executeStepsOf, planStepId, storedResult } from "./stored.js";
 import type { ActionEnv } from "./types.js";
-import { failure } from "./types.js";
+import { ActionFailure, failure } from "./types.js";
 
 const MAX_TITLE = 72;
+
+/** Backoff before the second try, in ms; it doubles for each later try. Fixed, not a setting. */
+const DELIVERY_BACKOFF_BASE_MS = 2000;
+/** Upper bound on the backoff term, in ms. Fixed, not a setting. */
+const DELIVERY_BACKOFF_CAP_MS = 60_000;
+
+/** The backoff after try `attempt` (1-based) failed: 2 s, 4 s, 8 s, ... capped at 60 s. */
+function backoffMs(attempt: number): number {
+  return Math.min(DELIVERY_BACKOFF_CAP_MS, DELIVERY_BACKOFF_BASE_MS * 2 ** (attempt - 1));
+}
+
+/** The wait after a retryable failure. For `rate_limited` it is at least the provider's `retryAfterMs`. */
+function waitMs(error: ProviderError, attempt: number): number {
+  const backoff = backoffMs(attempt);
+  if (error.kind === "rate_limited" && error.retryAfterMs !== undefined) {
+    return Math.max(backoff, error.retryAfterMs);
+  }
+  return backoff;
+}
+
+/** The longest delay `setTimeout` honours; a longer one fires after 1 ms. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** Waits `ms`, in timer-safe slices, and ends early when `signal` aborts. */
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const wait = (left: number) => {
+      timer = setTimeout(
+        () => {
+          if (left > MAX_TIMER_MS) return wait(left - MAX_TIMER_MS);
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        },
+        Math.min(left, MAX_TIMER_MS),
+      );
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    wait(ms);
+  });
+}
+
+/**
+ * Opens the pull request, retrying `transient` and `rate_limited` failures up to `maxTries` total
+ * tries. Any failure that ends the attempts keeps its kind and says the branch is pushed and names
+ * it, so the work can be recovered. Before a retry it looks for a pull request an earlier try
+ * created, because the failure can come after the creation. A cancel ends the wait and the retries.
+ */
+async function openPullRequestWithRetry(
+  codeHost: CodeHost,
+  maxTries: number,
+  branch: string,
+  input: { branch: string; base: string; title: string; body: string },
+  signal: AbortSignal,
+): Promise<PullRequest> {
+  for (let attempt = 1; ; attempt++) {
+    if (attempt > 1) {
+      const existing = await codeHost.findPullRequest(branch).catch(() => null);
+      if (existing?.state === "open") return existing;
+    }
+    try {
+      return await codeHost.openPullRequest(input);
+    } catch (error) {
+      if (!isProviderError(error)) throw error;
+      if (!isRetryable(error) || attempt >= maxTries) {
+        throw new ProviderError(
+          error.kind,
+          `${error.message}. Pull-request delivery could not be confirmed. The branch ${branch} is pushed, so the completed work is on the remote.`,
+          { cause: error },
+        );
+      }
+      await sleep(waitMs(error, attempt), signal);
+      if (signal.aborted) throw new ActionFailure("cancelled");
+    }
+  }
+}
 
 /**
  * `<type>: <subject>`, a valid Conventional Commit, because the project squash-merges with the PR
@@ -75,15 +158,25 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
           return found ? { done: true, effectRef: found.url } : { done: false };
         },
         perform: async () => {
-          const pr = await env.codeHost.openPullRequest({
-            branch: env.branch,
-            base: await env.codeHost.defaultBranch(),
-            title,
-            body,
-          });
+          const pr = await openPullRequestWithRetry(
+            env.codeHost,
+            deps.limits.max_delivery_attempts.value,
+            env.branch,
+            {
+              branch: env.branch,
+              base: await env.codeHost.defaultBranch(),
+              title,
+              body,
+            },
+            ctx.signal,
+          );
           return { effectRef: pr.url };
         },
+      }).catch((error: unknown) => {
+        if (error instanceof ActionFailure) return error;
+        throw error;
       });
+      if (outcome instanceof ActionFailure) return failure(outcome.reason, outcome.extra);
       return { ok: true, detail: { url: outcome.effectRef } };
     },
   };

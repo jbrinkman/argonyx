@@ -16,7 +16,8 @@ export type LimitKey =
   | "gate_timeout_seconds"
   | "concurrency_global"
   | "concurrency_per_project"
-  | "max_consecutive_interruptions";
+  | "max_consecutive_interruptions"
+  | "max_delivery_attempts";
 
 export type LimitSource =
   | "code_default"
@@ -221,6 +222,7 @@ export function resolveLimits(input: ResolveLimitsInput): ResolvedLimits {
     user.max_consecutive_interruptions,
     "max_consecutive_interruptions",
   );
+  out.max_delivery_attempts = fromUser(user.max_delivery_attempts, "max_delivery_attempts");
   out.max_result_retries = {
     value: MAX_RESULT_RETRIES_DEFAULT,
     source: "code_default",

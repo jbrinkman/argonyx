@@ -141,6 +141,22 @@ providers:
 
 Setup entries and gates take `name`, `run`, an optional `shell`, and an optional `timeout_seconds` (default 600; gates also take `when_changed`). A per-project cap above the global cap, limits above ceilings, and malformed gates are rejected.
 
+### Provider `path` (file issue source and local code host)
+
+The `file` issue source and the `local` code host accept one optional setting, `path`: the directory where the provider keeps its files. It may be set on the provider's block in the project record (`issue_source` or `code_host` in `projects.yaml`) or under `providers.issue_source` or `providers.code_host` in `projects/<alias>/settings.yaml`. Settings values take precedence over the record. `path` must be absolute (a POSIX `/...` path, a Windows drive path, or a UNC path). A relative value is rejected with an error that names `path`.
+
+- **`file` issue source:** issues are read and written under `path`.
+- **`local` code host:** review records are written to `reviews` under its own `path`. With no `path`, the host uses `reviews` under the file issue source's `path` when the project's issue source is `file` and sets one. Otherwise it uses `reviews` under the default directory.
+- **Default:** with no `path`, the directory is `<data>/issues/<project_id>` (see Directories).
+- **Preflight:** a `path` inside the registered repository fails preflight with a reason. Preflight checks only that checkout, so keep the directory out of any other checkout or worktree yourself.
+
+```yaml
+# projects/<alias>/settings.yaml
+providers:
+  issue_source: { path: /srv/argonyx/issues/<alias> }
+  code_host: { path: /srv/argonyx/reviews/<alias> }
+```
+
 ## Project commands
 
 `argonyx project add <path> --alias <a> [--name <n>] [--provider github|file] [--owner <o> --repo <r>] [--reuse]` registers a Git repository. It resolves the repository top level, takes `owner/repo` from the `origin` remote for `github`, runs both provider preflights (a failure registers nothing and prints the reason), mints a `project_id`, writes the record (with the repository path) to `projects.yaml`, registers the project in the database with the repository's root commit, adds `.argonyx/worktrees/` to the repo's git exclude file (no tracked `.gitignore` change), and writes `projects/<alias>/settings.yaml` in the config folder when that file does not exist. The file holds suggested `setup` and `gates` for the detected stack, or, when the repository has a `.argonyx/settings.yaml`, a copy of it made once (the message says the repository file is no longer read and may be deleted). An existing settings file is never overwritten. A path is registered only when `projects.yaml` has a record for it. Adding a path that is already registered writes a missing settings file and otherwise changes nothing.

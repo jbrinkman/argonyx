@@ -31,6 +31,7 @@ export interface UserSettings {
   max_consecutive_interruptions: number;
   max_consecutive_unconfirmed_failures: number;
   unconfirmed_failure_backoff_minutes: number;
+  max_delivery_attempts: number;
 }
 
 /** Spec 08 D14, owner-reviewed. */
@@ -62,6 +63,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   max_consecutive_interruptions: 3,
   max_consecutive_unconfirmed_failures: 3,
   unconfirmed_failure_backoff_minutes: 5,
+  max_delivery_attempts: 3,
 };
 
 const positive: Shape = { t: "int", min: 1 };
@@ -91,6 +93,7 @@ const USER_SHAPE: Shape = {
     max_consecutive_interruptions: { t: "int", min: 0 },
     max_consecutive_unconfirmed_failures: { t: "int", min: 0 },
     unconfirmed_failure_backoff_minutes: positive,
+    max_delivery_attempts: { t: "int", min: 1 },
   },
 };
 

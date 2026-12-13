@@ -135,6 +135,12 @@ export const LIMIT_KEYS: Record<LimitKey, LimitDescription> = {
     what: "how many runs in a row may be interrupted before an issue stops being re-admitted",
     adjust: ["raise max_consecutive_interruptions in settings.yaml"],
   },
+  max_delivery_attempts: {
+    title: "delivery attempts",
+    unit: "tries",
+    what: "how many tries, including the first, one pull request open may make before the run fails",
+    adjust: ["raise max_delivery_attempts in settings.yaml"],
+  },
 };
 
 /** Plain text in a fixed shape: no markdown tables, no secrets. */

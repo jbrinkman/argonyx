@@ -32,8 +32,11 @@ export interface ProviderContext {
   repoPath: string;
   /** The user data directory. */
   dataDir: string;
-  /** Storage directory override for the provider; nothing in core sets it yet. */
-  localPath?: string;
+  /**
+   * The project's issue source, for a code host that shares its storage. Holds only the source's
+   * kind and merged raw config; core code never reads its keys.
+   */
+  peer?: { kind: string; config: Record<string, unknown> };
   logger: Logger;
   /** For `gh` and other external tools. Git goes through `git`. */
   exec: ExecFn;
