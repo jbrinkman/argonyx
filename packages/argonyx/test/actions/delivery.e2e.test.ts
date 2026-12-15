@@ -7,10 +7,8 @@ const DELIVER = `name: deliver
 steps:
   - id: deliver
     actions:
-      - post_comment: { kind: plan_summary, from: plan }
       - commit_and_push: {}
       - open_pull_request: { from: plan }
-      - post_comment: { kind: pull_request }
       - set_marker: { marker: done }
       - clear_marker: { marker: running }
 `;
@@ -32,9 +30,9 @@ test("[e2e-and-docs] a scripted run ends with a pushed branch, an opened PR, the
   expect(await rig.markers()).toContain("done");
   expect(await rig.markers()).not.toContain("running");
   const comments = await rig.comments();
-  expect(comments).toHaveLength(2);
-  expect(comments[0]).toContain(PLAN.summary);
-  expect(comments[1]).toContain("https://example.test/pr/1");
+  expect(comments).toEqual([]);
+  expect(comments.join("\n")).not.toContain(PLAN.summary);
+  expect(comments.join("\n")).not.toContain("Pull request:");
 
   const before = {
     intents: rig.intents().map((i) => `${i.action_key}:${i.state}`),
@@ -43,10 +41,8 @@ test("[e2e-and-docs] a scripted run ends with a pushed branch, an opened PR, the
     markers: await rig.markers(),
   };
   for (const [name, args] of [
-    ["post_comment", { kind: "plan_summary", from: "plan" }],
     ["commit_and_push", {}],
     ["open_pull_request", { from: "plan" }],
-    ["post_comment", { kind: "pull_request" }],
     ["set_marker", { marker: "done" }],
     ["clear_marker", { marker: "running" }],
   ] as const) {
