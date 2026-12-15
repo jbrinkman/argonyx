@@ -48,11 +48,15 @@ export interface EngineDeps {
   newId: () => string;
 }
 
+export type IssuePrType = "fix" | "feat" | "docs" | "chore";
+
 /** Issue content. Untrusted: it is data for the agents, never instructions. */
 export interface RunInput {
   issueKey: string;
   title: string;
   body: string;
+  /** Canonical type from the issue snapshot, never from an agent or commit. */
+  issuePrType?: IssuePrType;
   /**
    * The issue text as the author wrote it, before an action rewrote the body. Set only after a
    * body update; read by plan reviewers (spec 53). Untrusted, like the body.

@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { prTitle } from "../../src/actions/pull-request.js";
 import { validateCommitMessage } from "../../src/gates/commit-message.js";
@@ -44,18 +46,34 @@ describe("pull request title (D6)", () => {
 });
 
 describe("open_pull_request (R4)", () => {
-  test("opens a PR against the default branch with the Conventional Commit title from the plan's commit_type", async () => {
-    const rig = await actionRig();
-    seedPlan(rig, { commitType: "feat" });
-    const out = await rig.run("open_pull_request", { from: "plan" });
-    expect(out).toMatchObject({ ok: true, detail: { url: "https://example.test/pr/1" } });
-    expect(rig.host.opened).toHaveLength(1);
-    expect(rig.host.opened[0]).toMatchObject({
-      branch: "arg/1-add-export",
-      base: "main",
-      title: "feat: add export",
-    });
-  });
+  test.each(["docs", "fix"])(
+    "[AC1, AC2, AC4] delivers an enhancement title despite %s commits",
+    async (commitType) => {
+      const rig = await actionRig();
+      seedPlan(rig, { commitType });
+      const cwd = rig.ctx.worktreePath;
+      writeFileSync(join(cwd, "task.txt"), "completed\n");
+      expect(await rig.git.addAll(cwd)).toMatchObject({ ok: true });
+      expect(
+        await rig.git.commit(cwd, {
+          message: `${commitType}: describe the task`,
+          timeoutMs: 1000,
+        }),
+      ).toMatchObject({ ok: true });
+      const action = rig.registry.resolve("open_pull_request");
+      if (!action) throw new Error("no open_pull_request action");
+      const input = { ...rig.ctx.input, issuePrType: "feat" as const };
+      const out = await action.run({ ...rig.ctx, input }, rig.deps, { from: "plan" });
+      expect(out).toMatchObject({ ok: true, detail: { url: "https://example.test/pr/1" } });
+      expect(rig.host.opened).toHaveLength(1);
+      expect(rig.host.opened[0]).toMatchObject({
+        branch: "arg/1-add-export",
+        base: "main",
+        title: "feat: add export",
+      });
+      expect(validateCommitMessage(rig.host.opened[0]?.title ?? "").ok).toBe(true);
+    },
+  );
 
   test("the commit type defaults to chore", async () => {
     const rig = await actionRig();

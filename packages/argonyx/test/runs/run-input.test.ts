@@ -41,6 +41,21 @@ test("[run-input] the key is <alias>-<n> and the body and title come from the is
   expect(input.original).toBeUndefined();
 });
 
+test.each([
+  [{ labels: ["bug"] }, "fix"],
+  [{ labels: ["Enhancement"] }, "feat"],
+  [{ labels: ["documentation"] }, "docs"],
+  [{ labels: ["feature", "bug"] }, "fix"],
+  [{ labels: ["bug", "feature"] }, "fix"],
+  [{ type: " Feature ", labels: ["bug"] }, "feat"],
+  [{ labels: ["epic:mvp"] }, "chore"],
+  [{ labels: [] }, "chore"],
+])("[AC3] snapshots the PR type from issue attributes %j", (attributes, expected) => {
+  const { store } = seeded();
+  const input = buildRunInput(store, project, { ...issue([]), attributes });
+  expect(input).toHaveProperty("issuePrType", expected);
+});
+
 test("[run-input] comments authored by the engine (ending in an argonyx-run line) are excluded", () => {
   const { store } = seeded();
   const input = buildRunInput(

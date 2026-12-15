@@ -125,9 +125,6 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
       const loaded = stepId === undefined ? undefined : loadPlan(deps.store, ctx.runId, stepId);
       if (stepId === undefined || loaded === undefined) return failure("no_plan");
 
-      const planResult = storedResult(deps.store, ctx.runId, stepId);
-      const commitType =
-        typeof planResult?.commit_type === "string" ? planResult.commit_type : "chore";
       // Of the `execute_plan` steps for this plan, the latest one that ran has the result that counts.
       const executed = executeStepsOf(ctx, stepId)
         .map((id) => storedResult(deps.store, ctx.runId, id))
@@ -143,7 +140,11 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
         });
       }
 
-      const title = prTitle(commitType, redact(ctx.input.title), ctx.input.issueKey);
+      const title = prTitle(
+        ctx.input.issuePrType ?? "chore",
+        redact(ctx.input.title),
+        ctx.input.issueKey,
+      );
       const body = buildPrBody({
         plan: loaded.plan,
         completed: new Set(asStrings(executed?.completed)),

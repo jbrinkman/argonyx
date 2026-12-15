@@ -6,6 +6,7 @@ import type { Store } from "../../src/db/store.js";
 import type { StepKind } from "../../src/db/types.js";
 import type { EngineAction } from "../../src/engine/registries.js";
 import type { CodeHost, PreflightResult, PullRequest } from "../../src/providers/types.js";
+import { buildRunInput } from "../../src/runs/run-input.js";
 import { tempDir } from "../db/helpers.js";
 import { harness } from "../support/engine/harness.js";
 import { FakeGit } from "../support/fake-git.js";
@@ -90,6 +91,7 @@ export interface ActionRigOptions {
   requiresPush?: boolean;
   followUpLimit?: number;
   deliveryAttempts?: number;
+  labels?: string[];
   /** Remote branch the origin already holds, as a commit that is not the branch tip. */
   remoteBranchAt?: string;
 }
@@ -114,6 +116,7 @@ export async function actionRig(options: ActionRigOptions = {}) {
     title: "Add export",
     body: "Please.",
     markers: ["trigger", "running"],
+    ...(options.labels === undefined ? {} : { labels: options.labels }),
   });
 
   const git = new FakeGit();
@@ -129,10 +132,12 @@ export async function actionRig(options: ActionRigOptions = {}) {
   if (options.remoteBranchAt) remote.heads.set(BRANCH, options.remoteBranchAt);
 
   const host = new StubCodeHost(options.requiresPush ?? true);
+  const issue = await fx.source.getIssue(key);
+  if (!issue) throw new Error("test issue was not found");
   const ctx = {
     ...h.ctx,
     worktreePath: worktree,
-    input: { ...h.ctx.input, issueKey: `arg-${key}`, title: "Add export", body: "Please." },
+    input: buildRunInput(h.store, { record: { alias: h.ctx.projectAlias } }, issue),
   };
   const registry = createActionRegistry({
     source: fx.source,

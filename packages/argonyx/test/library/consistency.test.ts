@@ -101,6 +101,14 @@ describe("library consistency with the engine's schemas (spec 16 R4)", () => {
     expect(p.commit_type?.enum).toEqual(envelopeProps.commit_type?.anyOf?.map((o) => o.const));
   });
 
+  it("[AC5] keeps legacy commit_type optional and tells the architect not to set it", async () => {
+    const { set } = await loadLibrary();
+    const architect = agentOf(set.agents, "architect");
+    expect(architect.result.required).not.toContain("commit_type");
+    expect(architect.prompt).toMatch(/omit.*commit_type/i);
+    expect(architect.prompt).not.toMatch(/commit_type.*best describes the change/i);
+  });
+
   it("[consistency-tests] the intake result schema equals the IntakeEnvelope schema", async () => {
     const { set } = await loadLibrary();
     const result = agentOf(set.agents, "intake").result;

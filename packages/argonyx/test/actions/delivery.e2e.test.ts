@@ -16,8 +16,8 @@ steps:
 `;
 
 test("[e2e-and-docs] a scripted run ends with a pushed branch, an opened PR, the done marker and a plan summary comment; a repeat changes nothing", async () => {
-  const rig = await actionRig();
-  seedPlan(rig, { commitType: "feat" });
+  const rig = await actionRig({ labels: ["enhancement"] });
+  seedPlan(rig, { commitType: "docs" });
   seedGateRun(rig, { name: "test", exitCode: 0, durationMs: 900 });
 
   const out = await executeRun(
