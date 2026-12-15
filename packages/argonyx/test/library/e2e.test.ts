@@ -202,6 +202,7 @@ test("[e2e-selfhost-readiness] a blocked plan in the built-in workflow posts the
     "Questions:\n1. Which columns belong in the CSV?",
   );
   expect(t.ran()).toContain("ask-questions");
+  expect((await t.rig.comments()).join("\n")).toContain("Paused at punch-out `plan-needs-input`");
   expect(t.rig.scripted.callsFor("builder")).toHaveLength(0);
   expect(t.branches()).toHaveLength(0);
 });
