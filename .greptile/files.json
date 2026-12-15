@@ -1,0 +1,12 @@
+{
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "description": "Binding repo rules for every coding agent. Outranks specs and issues."
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "description": "Contribution rules for people; matches AGENTS.md."
+    }
+  ]
+}
