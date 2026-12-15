@@ -109,10 +109,11 @@ test("[e2e-selfhost-readiness] a trigger-marked issue is admitted, planned, buil
   expect(t.branches()).toHaveLength(1);
   const pr = await t.localHost.findPullRequest(t.branches()[0] as string);
   expect(pr?.url).toBeTruthy();
-  // The done marker, a plan summary comment, and a success outcome.
+  // The done marker, no plan summary or pull request comment, and a success outcome.
   expect(await t.rig.markers()).toContain("done");
   const comments = await t.rig.comments();
-  expect(comments.some((c) => c.includes("add export"))).toBe(true);
+  expect(comments.some((c) => c.includes("Plan revision:"))).toBe(false);
+  expect(comments.some((c) => c.includes("Pull request:"))).toBe(false);
   expect(t.rig.store.exportRun(t.runId())?.events.at(-1)).toMatchObject({
     kind: "finished",
     outcome: "success",
@@ -182,18 +183,28 @@ test("[e2e-selfhost-readiness] a blocked plan pauses, a human answer plus removi
   expect(t.rig.scripted.callsFor("architect")[1]?.task).toContain("All columns, in table order.");
 });
 
-test("[e2e-selfhost-readiness] a high-risk plan pauses at plan-approval and resumes after approval", async () => {
+test("[e2e-selfhost-readiness] a high-risk plan does not pause: the run builds, delivers and succeeds with no needs-human marker", async () => {
   const t = await libraryRig({ script: { architect: [planReply({ risk: "high" })] } });
+  await t.rig.poll();
+  await t.settle("success");
+  expect(await t.rig.markers()).not.toContain("needs-human");
+  expect(t.rig.scripted.callsFor("builder").length).toBeGreaterThan(0);
+  expect(t.ran()).not.toContain("announce-plan");
+  expect(t.branches()).toHaveLength(1);
+});
+
+test("[e2e-selfhost-readiness] a blocked plan in the built-in workflow posts the numbered questions and pauses at plan-needs-input", async () => {
+  const t = await libraryRig({ script: { architect: [BLOCKED] } });
   await t.rig.poll();
   await t.settle("paused");
   expect(await t.rig.markers()).toContain("needs-human");
+  expect((await t.rig.comments()).join("\n")).toContain(
+    "Questions:\n1. Which columns belong in the CSV?",
+  );
+  expect(t.ran()).toContain("ask-questions");
+  expect((await t.rig.comments()).join("\n")).toContain("Paused at punch-out `plan-needs-input`");
   expect(t.rig.scripted.callsFor("builder")).toHaveLength(0);
-  expect(t.ran()).toContain("announce-plan");
-
-  await t.answer();
-  await t.settle("success");
-  expect(t.rig.scripted.callsFor("builder").length).toBeGreaterThan(0);
-  expect(t.branches()).toHaveLength(1);
+  expect(t.branches()).toHaveLength(0);
 });
 
 test("[e2e-selfhost-readiness] exhausting the QA loop pauses at qa-failed and approval grants one more round", async () => {
@@ -291,7 +302,7 @@ test("[e2e-selfhost-readiness] a QA fixer's replan with an edit outside the plan
 });
 
 test("[e2e-selfhost-readiness] a rejected punch-out ends the run failed with reason rejected and the failed marker", async () => {
-  const t = await libraryRig({ script: { architect: [planReply({ risk: "high" })] } });
+  const t = await libraryRig({ script: { architect: [BLOCKED] } });
   await t.rig.poll();
   await t.settle("paused");
   await t.rig.fx.advanceTime();

@@ -7,7 +7,6 @@ Actions are the engine steps that touch the outside world: markers, comments, th
   actions:
     - commit_and_push: {}
     - open_pull_request: {}
-    - post_comment: { kind: pull_request }
     - set_marker: { marker: done }
     - clear_marker: { marker: running }
 ```
@@ -50,7 +49,6 @@ An action that returns `ok: false` fails its step with the reason; the run ends 
 | Kind | Body | Key |
 |---|---|---|
 | `plan_summary` | The accepted plan's summary, tasks, open questions, follow-up count and revision. For a blocked plan: the architect's summary and numbered questions only. | `comment:plan_summary:<hash12>` |
-| `pull_request` | The PR URL. Fails with `no_pull_request` when the branch has none. | `comment:pull_request` |
 | `follow_ups` | The follow-up issues `create_issues` made. Does nothing when none were created. | `comment:follow_ups` |
 | `intake_questions` | The intake agent's summary and numbered questions, with the instruction to answer and remove `needs-human`. | `comment:intake_questions:<hash12>` |
 | `failure` | The failure reason, origin step and run id, and any limit notice. Only in `on_failure`. | `comment:failure` |
