@@ -258,19 +258,20 @@ describe("post_comment (R2)", () => {
     ).toBe(true);
   });
 
-  test("pull_request carries the PR URL and fails when no PR exists", async () => {
+  test("a pull_request comment is refused as unsupported_kind and posts nothing, even when a PR exists", async () => {
     const rig = await actionRig();
-    expect(await rig.run("post_comment", { kind: "pull_request" })).toMatchObject({ ok: false });
     await rig.host.openPullRequest({
       branch: "arg/1-add-export",
       base: "main",
       title: "t",
       body: "b",
     });
-    expect(await rig.run("post_comment", { kind: "pull_request" })).toMatchObject({ ok: true });
-    const [body = ""] = await rig.comments();
-    expect(body).toContain("https://example.test/pr/1");
-    expect(rig.intents().map((i) => i.action_key)).toContain("comment:pull_request");
+    expect(await rig.run("post_comment", { kind: "pull_request" })).toMatchObject({
+      ok: false,
+      detail: { reason: "unsupported_kind" },
+    });
+    expect(await rig.comments()).toEqual([]);
+    expect(rig.intents().map((i) => i.action_key)).not.toContain("comment:pull_request");
   });
 
   test("failure carries the reason, origin step and run id, and the limit notice text", async () => {

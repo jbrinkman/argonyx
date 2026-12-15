@@ -51,13 +51,6 @@ steps:
       - id: plan-questions
         if: ${{ steps.plan.result.status == 'blocked' }}
         punch_out: plan-needs-input
-  - id: announce-plan
-    actions:
-      - post_comment:
-          kind: plan_summary
-  - id: approve-plan
-    if: ${{ steps.plan.result.risk == 'high' }}
-    punch_out: plan-approval
   - id: execute
     execute_plan: plan
     max_replans: 2
@@ -129,8 +122,6 @@ steps:
       - create_issues:
           from: plan
       - post_comment:
-          kind: pull_request
-      - post_comment:
           kind: follow_ups
       - set_marker:
           marker: done
@@ -147,8 +138,6 @@ punch_outs:
     message: Intake still needed information after three rounds of questions, or standardize ran out of attempts without producing a valid issue body. Add the missing details or edit the issue to follow the standard structure, then remove the needs-human label to grant a fresh budget.
   plan-needs-input:
     message: The architect needs answers before it can plan. Answer in a comment on the issue, then remove the needs-human label.
-  plan-approval:
-    message: High-risk plan. Review the plan summary comment and remove the needs-human label to approve building.
   plan-failed:
     message: The architect could not produce a plan that passed the plan rules and review. Edit the issue or add comments, then remove the needs-human label to try again.
   build-failed:

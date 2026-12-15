@@ -14,7 +14,6 @@ import { failure } from "./types.js";
  */
 export const WORKFLOW_COMMENT_KINDS = [
   "plan_summary",
-  "pull_request",
   "follow_ups",
   "intake_questions",
   "failure",
@@ -72,12 +71,6 @@ function planSummary(ctx: RunContext, deps: EngineDeps, args: Record<string, unk
   return { key: contentCommentKey("plan_summary", body), body };
 }
 
-async function pullRequestComment(env: ActionEnv): Promise<Built> {
-  const pr = await env.codeHost.findPullRequest(env.branch);
-  if (pr === null) return failure("no_pull_request", { branch: env.branch });
-  return { key: commentKey("pull_request"), body: `Pull request: ${pr.url}` };
-}
-
 function followUpsComment(
   ctx: RunContext,
   deps: EngineDeps,
@@ -129,9 +122,6 @@ export function postCommentAction(env: ActionEnv): EngineAction {
       switch (kind) {
         case "plan_summary":
           built = planSummary(ctx, deps, args);
-          break;
-        case "pull_request":
-          built = await pullRequestComment(env);
           break;
         case "follow_ups": {
           const b = followUpsComment(ctx, deps, args);

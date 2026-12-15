@@ -1,0 +1,10 @@
+{
+  "rules": [
+    {
+      "id": "specs-report-only",
+      "rule": "Files under .argonyx/spec/ are frozen records of what the code was generated from. Review them for defects (missing or malformed header, scope coverage table, step breakdown, validation commands, plan block or stage criteria; contradictions with AGENTS.md or docs/maturity-model; plans that carry shell commands), because a defect may be a bug in spec generation. Report each defect as a comment naming the problem and why it matters. Never request changes to a spec, never propose a committable edit, and never ask the author to add, fix or update a section. Specs are not edited in review.",
+      "scope": [".argonyx/spec/**"],
+      "severity": "medium"
+    }
+  ]
+}
