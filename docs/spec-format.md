@@ -14,7 +14,7 @@ The architect returns an envelope (`ArchitectEnvelope`).
 | `plan` | Required when `ok`. See below. |
 | `artifact` | Required when `ok`. The spec Markdown. |
 | `commit_message` | Required when `ok`. A Conventional Commit message for adding the spec file. |
-| `commit_type` | Optional. `feat`, `fix`, `refactor`, `docs`, `test`, `perf`, `build`, `ci`, or `chore` (default `chore`). Used for the PR title. |
+| `commit_type` | Optional legacy field. Still accepted for compatibility but ignored for PR titles; the engine uses the [issue-based title rules](actions.md#open_pull_request). |
 | `questions` | Required and non-empty when `blocked`, with no plan. |
 
 A `blocked` result ends the step at once with `status: blocked` and the questions. The workflow routes it to a punch-out. The planner never writes to the tracker or edits the issue.
