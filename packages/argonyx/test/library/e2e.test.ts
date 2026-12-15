@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { storedResult } from "../../src/actions/stored.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
 import { PASS, writes } from "../plan/execute/rig.js";
 import { envelope } from "../plan/fixtures.js";
@@ -61,6 +62,9 @@ async function libraryRig(options: Options = {}) {
       architect: [planReply()],
       builder: [builder],
       validator: [PASS],
+      "delivery-title": [
+        { ok: { status: "selected", commit_type: "feat", reason: "The CSV export is new." } },
+      ],
       intake: [{ ok: { status: "ok", summary: "standardized", artifact: GOOD_ISSUE } }],
       ...options.script,
     },
@@ -122,6 +126,11 @@ test("[e2e-selfhost-readiness] a trigger-marked issue is admitted, planned, buil
   expect(t.ran()).not.toContain("update-issue");
   // Every agent the plan used ran with its own tools.
   expect(t.rig.scripted.callsFor("builder").length).toBeGreaterThan(0);
+  expect(t.rig.scripted.callsFor("delivery-title")).toHaveLength(1);
+  expect(storedResult(t.rig.store, t.runId(), "decide-title")).toMatchObject({
+    commit_type: "feat",
+    reason: "The CSV export is new.",
+  });
 });
 
 test("[e2e-selfhost-readiness] a conforming issue with no Dependencies line skips intake and update-issue", async () => {
@@ -315,6 +324,7 @@ test("[e2e-selfhost-readiness] every run's definitions are recorded with eval st
   expect(builtIn.map((d) => `${d.kind}:${d.name}`).sort()).toEqual([
     "agent:architect",
     "agent:builder",
+    "agent:delivery-title",
     "agent:documenter",
     "agent:intake",
     "agent:validator",

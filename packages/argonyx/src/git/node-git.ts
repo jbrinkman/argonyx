@@ -89,6 +89,50 @@ export function nodeGit(): Git {
       ]);
       return r.code === 0 ? text(r).trim() : undefined;
     },
+    async commitsSince(cwd, base) {
+      const history = text(
+        await must(cwd, [
+          "log",
+          "--reverse",
+          "--format=%H%x00%P%x00%B",
+          "-z",
+          "--end-of-options",
+          `${base}..HEAD`,
+          "--",
+        ]),
+      );
+      if (history === "") return [];
+      const fields = history.split("\0");
+      fields.pop();
+      const commits = [];
+      for (let i = 0; i < fields.length; i += 3) {
+        const sha = fields[i];
+        const firstParent = fields[i + 1]?.split(" ")[0];
+        const message = fields[i + 2];
+        if (sha === undefined || message === undefined)
+          throw new GitError("git log returned incomplete commit evidence");
+        commits.push({ sha, ...(firstParent ? { firstParent } : {}), message: message.trimEnd() });
+      }
+      return commits;
+    },
+    async commitPaths(cwd, sha) {
+      return splitNul(
+        text(
+          await must(cwd, [
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "--name-only",
+            "--diff-merges=first-parent",
+            "-r",
+            "-z",
+            "--end-of-options",
+            sha,
+            "--",
+          ]),
+        ),
+      );
+    },
     async rootCommits(cwd) {
       const r = await run(cwd, ["rev-list", "--max-parents=0", "HEAD", "--"]);
       return r.code === 0

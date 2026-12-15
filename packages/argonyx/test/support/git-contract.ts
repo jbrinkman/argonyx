@@ -83,6 +83,30 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
       expect(await git.rootCommits(tmp())).toEqual([]);
     });
 
+    test("commitsSince keeps messages and revision order after the base only", async () => {
+      const { git, root, base } = await repo();
+      expect(await git.commitsSince(root, base)).toEqual([]);
+
+      put(root, "docs.md", "updated notes\n");
+      expect((await git.addAll(root)).ok).toBe(true);
+      expect(await commit(git, root, "docs: add notes\n\nA separate body.")).toEqual({ ok: true });
+      const first = await git.resolveCommit(root, "HEAD");
+      put(root, "dir/b.txt", "changed\n");
+      expect((await git.addAll(root)).ok).toBe(true);
+      expect(await commit(git, root, "fix: update output")).toEqual({ ok: true });
+      const second = await git.resolveCommit(root, "HEAD");
+      if (first === undefined || second === undefined)
+        throw new Error("test history was not recorded");
+      expect(await git.commitPaths(root, first)).toEqual(["docs.md"]);
+      expect(await git.commitPaths(root, second)).toEqual(["dir/b.txt"]);
+      expect(await git.commitPaths(root, base)).toEqual([".gitignore", "a.txt", "dir/b.txt"]);
+
+      expect(await git.commitsSince(root, base)).toEqual([
+        { sha: first, firstParent: base, message: "docs: add notes\n\nA separate body." },
+        { sha: second, firstParent: first, message: "fix: update output" },
+      ]);
+    });
+
     test("isShallow is false for a full repository and for a directory that is not one (vibe-arg-19 shallow history)", async () => {
       const { git, root } = await repo();
       expect(await git.isShallow(root)).toBe(false);

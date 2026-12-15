@@ -22,7 +22,7 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
     }
   });
 
-  it("[library-files] the five agents have the tiers, tool lists and plannable flags the spec gives", async () => {
+  it("[library-files] the built-in agents have the tiers, tool lists and plannable flags the spec gives", async () => {
     const { set } = await loadLibrary();
     const shape = (name: string) => {
       const a = set.agents.get(name);
@@ -38,6 +38,7 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
       tools: ["read", "grep", "find", "ls"],
       plannable: false,
     });
+    expect(shape("delivery-title")).toEqual({ tier: "reasoning", tools: [], plannable: false });
     expect(shape("validator")).toEqual({
       tier: "reasoning",
       tools: ["read", "grep", "find", "ls"],

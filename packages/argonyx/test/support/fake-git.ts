@@ -29,6 +29,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, relative, resolve, sep } from "node:path";
 import {
+  type CommitEvidence,
   type CommitInput,
   type CommitOutcome,
   type Git,
@@ -505,6 +506,40 @@ export class FakeGit implements Git {
     if (fail) throw new GitError(fail);
     const c = this.ctx(cwd);
     return c ? this.resolve(c.repo, c.wt, ref) : undefined;
+  }
+
+  async commitsSince(cwd: string, base: string) {
+    this.record("commitsSince", cwd, base);
+    const c = this.must(cwd, "log");
+    const head = this.resolve(c.repo, c.wt, "HEAD");
+    const baseSha = this.resolve(c.repo, c.wt, base);
+    if (!head || !baseSha) throw new GitError("git log failed: missing revision");
+    const commits: CommitEvidence[] = [];
+    const seen = new Set<string>();
+    const visit = (sha: string) => {
+      if (seen.has(sha) || this.reaches(c.repo, baseSha, sha)) return;
+      seen.add(sha);
+      const commit = c.repo.commits.get(sha);
+      if (!commit) return;
+      for (const parent of commit.parents) visit(parent);
+      const firstParent = commit.parents[0];
+      commits.push({
+        sha,
+        ...(firstParent ? { firstParent } : {}),
+        message: commit.message.trimEnd(),
+      });
+    };
+    visit(head);
+    return commits;
+  }
+
+  async commitPaths(cwd: string, sha: string): Promise<string[]> {
+    this.record("commitPaths", cwd, sha);
+    const c = this.must(cwd, "diff-tree");
+    const commit = c.repo.commits.get(sha);
+    if (!commit) throw new GitError("git diff-tree failed: missing commit");
+    const parent = commit.parents[0];
+    return parent === undefined ? [...commit.tree.keys()].sort() : this.diffNames(cwd, parent, sha);
   }
 
   async rootCommits(cwd: string): Promise<string[]> {

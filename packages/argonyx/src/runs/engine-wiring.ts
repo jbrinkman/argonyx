@@ -1,4 +1,5 @@
 import type { ExtensionRef, ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
+import { deliveryEvidence } from "../actions/delivery-evidence.js";
 import type { LoadedLibrary } from "../config/library.js";
 import { resolveLimits } from "../config/limits.js";
 import type { ResolvedProfile } from "../config/profiles.js";
@@ -154,7 +155,7 @@ export function buildEngineDeps(w: EngineWiring): EngineDeps {
     ...(w.modelRuntime ? { modelRuntime: w.modelRuntime } : {}),
     handlers: planHandlers(),
     actions: w.actions,
-    checks: planChecks(),
+    checks: planChecks({ delivery_evidence: deliveryEvidence(w.git) }),
     projectSettings: settings,
     ...guard,
     logger: w.logger,

@@ -29,6 +29,12 @@ export class GitError extends Error {
   }
 }
 
+export interface CommitEvidence {
+  sha: string;
+  firstParent?: string;
+  message: string;
+}
+
 /**
  * Every git operation the application performs. The real implementation (`nodeGit`) maps each
  * method to exactly one git command with an argument array and holds no logic; everything that
@@ -45,6 +51,10 @@ export interface Git {
   isRepository(cwd: string): Promise<boolean>;
   /** `rev-parse --show-toplevel`. */
   topLevel(cwd: string): Promise<string | undefined>;
+  /** Commits reachable from HEAD but not base, oldest first; no worktree changes. */
+  commitsSince(cwd: string, base: string): Promise<CommitEvidence[]>;
+  /** Paths changed by one commit, comparing a merge to its first parent. */
+  commitPaths(cwd: string, sha: string): Promise<string[]>;
   /** The commit `ref` names, or undefined when it names none. */
   resolveCommit(cwd: string, ref: string): Promise<string | undefined>;
   /** `rev-list --max-parents=0 HEAD`: the root commits of the history `HEAD` reaches, sorted. Empty when `HEAD` names no commit. */

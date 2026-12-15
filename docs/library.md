@@ -40,6 +40,7 @@ Every agent has an explicit tool allowlist from Pi's built-in tools, a ten-minut
 | `validator` | Read-only verification of a change against the plan and acceptance criteria, and review of a plan before building. | `reasoning` | `read`, `grep`, `find`, `ls` | yes |
 | `documenter` | Updates documentation to match a change. Left out of plans that need none. | `build` | `read`, `grep`, `find`, `ls`, `edit`, `write` | yes |
 | `intake` | Rewrites a human-written issue into the standard issue structure without changing its meaning, or lists exactly what information is missing. Never plans. | `reasoning` | `read`, `grep`, `find`, `ls` | no |
+| `delivery-title` | Selects the Conventional Commit type from the issue and the delivered commits. | `reasoning` | none | no |
 
 The validator has no write tool and no shell. That is what lets it be the last task of a plan. It also means the engine never runs the `Verify:` lines of an issue: running commands taken from issue text or agent output is the prompt-injection path the design removes. The builder is told to turn each `Verify:` line into an automated test, so that the project's own gates run it, and to say in its summary which criteria it could not automate.
 
@@ -49,11 +50,12 @@ Each agent finishes by calling `submit_result`. The result is a JSON object chec
 
 | Agent | Result fields (required in bold) |
 |---|---|
-| `architect` | **`status`** (`ok` or `blocked`), **`risk`** (`low`, `medium`, `high`), **`summary`**, `commit_type`, `commit_message`, `questions`, `artifact` (the spec, in Markdown), `plan` (summary, tasks, coverage, follow-ups) |
+| `architect` | **`status`** (`ok` or `blocked`), **`risk`** (`low`, `medium`, `high`), **`summary`**, `commit_type` (legacy, ignored for PR titles), `commit_message`, `questions`, `artifact` (the spec, in Markdown), `plan` (summary, tasks, coverage, follow-ups) |
 | `builder` | **`status`** (`done`, `blocked`, or `replan`), **`summary`**, `artifact`, `commit_message`, `needed_paths` and `reason` (with `replan`: the paths it needs outside its scope and why; the architect gets them as evidence, and the scope is widened only by a revised plan) |
 | `validator` | **`status`** (`pass`, `fail`, `replan`), **`summary`**, `artifact` (the findings) |
 | `documenter` | **`status`** (`done` or `blocked`), **`summary`**, `artifact`, `commit_message` |
 | `intake` | **`status`** (`ok` or `blocked`), **`summary`**, `questions`, `artifact` (the standardized issue body) |
+| `delivery-title` | **`status`** (`selected` or `no_decision`), `commit_type`, `reason`; delivery validates both and records a fallback when needed. |
 
 The `plan` property of the architect's schema is structurally equivalent to the plan schema the engine validates, and a test fails when the two drift apart. No result schema has a command field: plans never carry shell commands.
 
@@ -71,6 +73,8 @@ Every agent that can write files, and the architect, returns a `commit_message`.
 | `approve-plan` | Runs only for a `high` risk plan: pauses at `plan-approval`. |
 | `execute` | `execute_plan`: runs the tasks in dependency order with up to 2 replans. Builders and documenters are held to their scope. Builders also may not add binary files and must pass the project's per-task gates. Documenters may add images and other binary files. |
 | `qa` (loop, at most 3 rounds) | `validate` runs the project's final gates, then the validator. When it returns `fail`, `fix` runs the builder with the findings and commits, limited to the union of the accepted plan's task scopes (`scope_from: plan`). A `replan` result does not trigger `fix`: `qa-needs-redesign` pauses the run at `qa-replan` at once, because fixing the code cannot satisfy the criteria. If the fixing builder itself returns `replan` (it needs a file outside the plan's scopes), the guard `pause_on_replan:qa-replan` pauses at `qa-replan` before the fix is committed, so the request is not dropped. After a human answers and removes `needs-human`, the loop validates again. |
+| `delivery-evidence` | Reads the issue, labels, commit messages, and paths changed in each commit since the run's base. It redacts them and puts them in a delimited block. |
+| `decide-title` | The `delivery-title` agent selects a type and gives a reason. It has no tools and cannot change the delivery. |
 | `deliver` | Commits and pushes, opens the pull request, creates follow-up issues from the plan, posts the pull request and follow-up comments, and sets the `done` marker. |
 
 An agent step may name a punch-out in `on_exhausted`. When its attempts run out, the run pauses at that punch-out instead of failing. Approval (removing `needs-human`) gives the step a fresh attempt budget. An agent step without `on_exhausted` fails the run with `attempts_exhausted:<step>`, as before. A workflow that names an undeclared punch-out is rejected at validation. In `issue-to-pr`, `standardize` sets `on_exhausted: intake-failed`, so intake output that keeps failing the `schema` or `issue_body` guards pauses the run for a human to fix the issue. On failure the workflow posts a failure comment and sets the `failed` marker. There is no per-task review loop by default. A project that wants one adds a `review` policy in a forked workflow.

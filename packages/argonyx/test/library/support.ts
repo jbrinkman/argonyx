@@ -13,7 +13,14 @@ import {
 
 export const LIBRARY_DIR = fileURLToPath(new URL("../../library/", import.meta.url));
 
-export const AGENT_NAMES = ["architect", "builder", "documenter", "intake", "validator"];
+export const AGENT_NAMES = [
+  "architect",
+  "builder",
+  "delivery-title",
+  "documenter",
+  "intake",
+  "validator",
+];
 
 export async function loadLibrary() {
   return loadDefinitions({

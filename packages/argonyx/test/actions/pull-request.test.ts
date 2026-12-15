@@ -1,5 +1,3 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { prTitle } from "../../src/actions/pull-request.js";
 import { validateCommitMessage } from "../../src/gates/commit-message.js";
@@ -47,37 +45,74 @@ describe("pull request title (D6)", () => {
 
 describe("open_pull_request (R4)", () => {
   test.each(["docs", "fix"])(
-    "[AC1, AC2, AC4] delivers an enhancement title despite %s commits",
+    "[#101 AC3, AC4, AC7] uses and records the delivery decision, not the %s plan",
     async (commitType) => {
       const rig = await actionRig();
       seedPlan(rig, { commitType });
-      const cwd = rig.ctx.worktreePath;
-      writeFileSync(join(cwd, "task.txt"), "completed\n");
-      expect(await rig.git.addAll(cwd)).toMatchObject({ ok: true });
-      expect(
-        await rig.git.commit(cwd, {
-          message: `${commitType}: describe the task`,
-          timeoutMs: 1000,
-        }),
-      ).toMatchObject({ ok: true });
-      const action = rig.registry.resolve("open_pull_request");
-      if (!action) throw new Error("no open_pull_request action");
-      const input = { ...rig.ctx.input, issuePrType: "feat" as const };
-      const out = await action.run({ ...rig.ctx, input }, rig.deps, { from: "plan" });
-      expect(out).toMatchObject({ ok: true, detail: { url: "https://example.test/pr/1" } });
-      expect(rig.host.opened).toHaveLength(1);
-      expect(rig.host.opened[0]).toMatchObject({
-        branch: "arg/1-add-export",
-        base: "main",
-        title: "feat: add export",
+      recordStep(rig.store, rig.runId, "decide-title", "agent", {
+        commit_type: "perf",
+        reason: "Reduce the export time.",
       });
+
+      const out = await rig.run("open_pull_request", { from: "plan" });
+
+      expect(out).toMatchObject({
+        ok: true,
+        detail: { titleDecision: { commit_type: "perf", reason: "Reduce the export time." } },
+      });
+      expect(rig.host.opened[0]?.title).toBe("perf: add export");
       expect(validateCommitMessage(rig.host.opened[0]?.title ?? "").ok).toBe(true);
     },
   );
 
-  test("the commit type defaults to chore", async () => {
+  test.each([
+    ["invalid", { commit_type: "not-a-type", reason: "not used" }],
+    ["missing", {}],
+  ])("[#101 AC3] delivers a typed fallback on %s type", async (kind, result) => {
+    const rig = await actionRig();
+    seedPlan(rig, { commitType: "feat" });
+    recordStep(rig.store, rig.runId, "decide-title", "agent", result);
+
+    const out = await rig.run("open_pull_request", { from: "plan" });
+
+    expect(out).toMatchObject({
+      ok: true,
+      detail: {
+        titleDecision: {
+          commit_type: "chore",
+          source: "fallback",
+          reason: expect.stringContaining(kind),
+        },
+      },
+    });
+    expect(rig.host.opened[0]?.title).toBe("chore: add export");
+  });
+
+  test("uses the fallback and records why the agent did not choose a title type", async () => {
     const rig = await actionRig();
     seedPlan(rig);
+    recordStep(rig.store, rig.runId, "decide-title", "agent", {
+      status: "no_decision",
+      reason: "No commit evidence was available.",
+    });
+
+    const out = await rig.run("open_pull_request", { from: "plan" });
+
+    expect(out).toMatchObject({
+      ok: true,
+      detail: {
+        titleDecision: {
+          commit_type: "chore",
+          reason: "No commit evidence was available.",
+          source: "fallback",
+        },
+      },
+    });
+  });
+
+  test("a legacy workflow with no title agent still delivers a deterministic title", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, { commitType: "feat" });
     await rig.run("open_pull_request", { from: "plan" });
     expect(rig.host.opened[0]?.title).toBe("chore: add export");
   });

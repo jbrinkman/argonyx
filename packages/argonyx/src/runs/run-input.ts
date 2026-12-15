@@ -1,5 +1,5 @@
 import type { Store } from "../db/store.js";
-import type { IssuePrType, RunInput } from "../engine/types.js";
+import type { RunInput } from "../engine/types.js";
 import type { Issue } from "../providers/types.js";
 import { isEngineComment } from "./projection.js";
 import type { ProjectRuntime } from "./types.js";
@@ -57,32 +57,6 @@ function after(createdAt: string, since: string): boolean {
   return Date.parse(createdAt) > Date.parse(since);
 }
 
-function recognizedIssueType(
-  signal: string | undefined,
-): Exclude<IssuePrType, "chore"> | undefined {
-  switch (signal?.trim().toLowerCase()) {
-    case "bug":
-    case "fix":
-      return "fix";
-    case "enhancement":
-    case "feature":
-      return "feat";
-    case "documentation":
-    case "docs":
-      return "docs";
-    default:
-      return undefined;
-  }
-}
-
-function issuePrType(attributes: Issue["attributes"]): IssuePrType {
-  const explicit = recognizedIssueType(attributes.type);
-  if (explicit !== undefined) return explicit;
-
-  const types = new Set(attributes.labels.map(recognizedIssueType));
-  return (["fix", "feat", "docs"] as const).find((type) => types.has(type)) ?? "chore";
-}
-
 /**
  * The run's input (spec 13 R9). Untrusted issue text for the agents. Only comments by the issue's
  * author are kept (all are dropped when the author is unknown), the engine's own comments are left
@@ -106,7 +80,7 @@ export function buildRunInput(
     issueKey: `${project.record.alias}-${issue.key}`,
     title: issue.title,
     body: issue.body,
-    issuePrType: issuePrType(issue.attributes),
+    labels: [...issue.attributes.labels],
     ...(original !== undefined ? { original } : {}),
     comments,
     ...(previous?.input ? { previous: previous.input } : {}),

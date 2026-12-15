@@ -112,6 +112,16 @@ steps:
       - id: qa-needs-redesign
         if: ${{ steps.validate.result.status == 'replan' }}
         punch_out: qa-replan
+  - id: delivery-evidence
+    check: delivery_evidence
+  - id: decide-title
+    if: ${{ steps.delivery-evidence.result.status == 'ok' }}
+    agent: delivery-title
+    inputs:
+      delivery-evidence: ${{ steps.delivery-evidence.artifact }}
+    guards:
+      post:
+        - schema
   - id: deliver
     actions:
       - commit_and_push

@@ -30,11 +30,12 @@ export const KNOWN_GUARD_PREFIXES: readonly string[] = [
   "pause_on_replan:",
 ];
 
-export const KNOWN_CHECKS: ReadonlySet<string> = new Set(["issue_standard"]);
+export const KNOWN_CHECKS: ReadonlySet<string> = new Set(["issue_standard", "delivery_evidence"]);
 
 /** The `status` values each check declares, so a later `if` can reference `steps.<id>.result.status`. */
 export const CHECK_STATUS_VALUES: Readonly<Record<string, readonly string[]>> = {
   issue_standard: ["conforming", "nonconforming"],
+  delivery_evidence: ["ok", "unavailable"],
 };
 
 export const KNOWN_ACTIONS: ReadonlySet<string> = new Set([

@@ -117,6 +117,54 @@ export function prTitle(commitType: string, issueTitle: string, issueKey: string
   return `${prefix}${subject}`;
 }
 
+const TITLE_TYPES = [
+  "feat",
+  "fix",
+  "refactor",
+  "docs",
+  "test",
+  "perf",
+  "build",
+  "ci",
+  "chore",
+  "style",
+  "revert",
+] as const;
+
+type TitleType = (typeof TITLE_TYPES)[number];
+
+type TitleDecision = { commit_type: TitleType; reason: string; source: "agent" | "fallback" };
+
+function deliveryTitle(result: Record<string, unknown> | undefined): TitleDecision {
+  const value = result?.commit_type;
+  const commitType = TITLE_TYPES.find((type) => type === value);
+  const reason =
+    typeof result?.reason === "string" ? redact(result.reason.trim()).slice(0, 300) : "";
+  if (result?.status === "no_decision") {
+    return {
+      commit_type: "chore",
+      reason: reason || "delivery agent did not choose a type",
+      source: "fallback",
+    };
+  }
+  if (commitType !== undefined && reason !== "") {
+    return { commit_type: commitType, reason, source: "agent" };
+  }
+
+  return {
+    commit_type: "chore",
+    reason:
+      result === undefined
+        ? "missing delivery title decision"
+        : value === undefined
+          ? "missing commit type in delivery title decision"
+          : commitType === undefined
+            ? "invalid commit type in delivery title decision"
+            : "missing reason in delivery title decision",
+    source: "fallback",
+  };
+}
+
 export function openPullRequestAction(env: ActionEnv): EngineAction {
   return {
     name: "open_pull_request",
@@ -140,11 +188,8 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
         });
       }
 
-      const title = prTitle(
-        ctx.input.issuePrType ?? "chore",
-        redact(ctx.input.title),
-        ctx.input.issueKey,
-      );
+      const titleDecision = deliveryTitle(storedResult(deps.store, ctx.runId, "decide-title"));
+      const title = prTitle(titleDecision.commit_type, redact(ctx.input.title), ctx.input.issueKey);
       const body = buildPrBody({
         plan: loaded.plan,
         completed: new Set(asStrings(executed?.completed)),
@@ -178,7 +223,7 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
         throw error;
       });
       if (outcome instanceof ActionFailure) return failure(outcome.reason, outcome.extra);
-      return { ok: true, detail: { url: outcome.effectRef } };
+      return { ok: true, detail: { url: outcome.effectRef, titleDecision } };
     },
   };
 }

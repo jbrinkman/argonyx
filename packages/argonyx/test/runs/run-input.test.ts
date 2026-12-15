@@ -41,19 +41,12 @@ test("[run-input] the key is <alias>-<n> and the body and title come from the is
   expect(input.original).toBeUndefined();
 });
 
-test.each([
-  [{ labels: ["bug"] }, "fix"],
-  [{ labels: ["Enhancement"] }, "feat"],
-  [{ labels: ["documentation"] }, "docs"],
-  [{ labels: ["feature", "bug"] }, "fix"],
-  [{ labels: ["bug", "feature"] }, "fix"],
-  [{ type: " Feature ", labels: ["bug"] }, "feat"],
-  [{ labels: ["epic:mvp"] }, "chore"],
-  [{ labels: [] }, "chore"],
-])("[AC3] snapshots the PR type from issue attributes %j", (attributes, expected) => {
+test("[#101 AC2] preserves issue labels without choosing a delivery title type", () => {
   const { store } = seeded();
-  const input = buildRunInput(store, project, { ...issue([]), attributes });
-  expect(input).toHaveProperty("issuePrType", expected);
+  const labels = ["enhancement", "documentation"];
+  const input = buildRunInput(store, project, { ...issue([]), attributes: { labels } });
+  expect(input.labels).toEqual(labels);
+  expect(input).not.toHaveProperty("issuePrType");
 });
 
 test("[run-input] comments authored by the engine (ending in an argonyx-run line) are excluded", () => {
