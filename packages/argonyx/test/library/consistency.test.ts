@@ -154,7 +154,7 @@ describe("library consistency with the engine's schemas (spec 16 R4)", () => {
       if (!parsed.ok) throw new Error(parsed.error);
       used.add(`${parsed.value.step}.${parsed.value.field}`);
     }
-    for (const ref of ["plan.status", "plan.risk", "validate.status", "standardize.status"]) {
+    for (const ref of ["plan.status", "validate.status", "standardize.status"]) {
       expect(used.has(ref)).toBe(true);
     }
     const architect = props(agentOf(loaded.set.agents, "architect").result) as Record<string, Json>;
@@ -167,6 +167,16 @@ describe("library consistency with the engine's schemas (spec 16 R4)", () => {
     // And a literal outside the enum is rejected by the validator, so these are real checks.
     expect(architect.risk?.enum).toContain("high");
     expect(validator.status?.enum).toContain("pass");
+  });
+
+  it("[AC3] the built-in library has no announce-plan step, no approve-plan step and no plan-approval punch-out", async () => {
+    const loaded = await loadLibrary();
+    const workflow = workflowOf(loaded.set.workflows);
+    const ids = flat(workflow.steps).map((s) => s.id);
+    for (const removed of ["announce-plan", "approve-plan", "plan-approval"]) {
+      expect(ids).not.toContain(removed);
+      expect(Object.keys(workflow.punchOuts)).not.toContain(removed);
+    }
   });
 
   it("[consistency-tests] no agent result schema contains a command field", async () => {
