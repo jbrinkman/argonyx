@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Review-bot configuration. AGENTS.md is the source of truth for repo rules.
+reviews:
+  path_instructions:
+    - path: ".argonyx/spec/**"
+      instructions: |
+        Specs are frozen records of what the code was generated from (AGENTS.md, "Specifications").
+        Review them for defects, because a defect here may be a bug in spec generation: a missing or
+        malformed header, scope coverage table, step breakdown, validation commands, plan block or
+        stage criteria; a contradiction with AGENTS.md or docs/maturity-model; a plan that carries
+        shell commands. Report each defect as a comment that names the problem and why it matters.
+        Do NOT ask for changes to the spec file. No "request changes", no committable suggestions,
+        no "please add/fix/update this section". Specs are never edited in review. A spec problem is
+        reported to the author, who handles it outside the PR.
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - "AGENTS.md"
+      - "CLAUDE.md"
+      - "CONTRIBUTING.md"
