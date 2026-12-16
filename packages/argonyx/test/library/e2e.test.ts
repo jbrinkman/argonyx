@@ -230,6 +230,44 @@ test("[e2e-selfhost-readiness] exhausting the QA loop pauses at qa-failed and ap
   expect(t.branches()).toHaveLength(1);
 });
 
+// [library-qa] AC1: a fix that changes nothing, then a failing validation, ends the QA loop at qa-replan.
+test("[library-qa] a fix round that changes no files, followed by another failing validation, ends the QA loop at qa-replan", async () => {
+  const NO_CHANGE: Reply = {
+    ok: {
+      status: "done",
+      summary: "no code change: the findings concern the spec",
+      artifact: "The spec needs a revision of the export criterion.",
+      no_change: true,
+    },
+  };
+  // Calls: plan review, the plan's validate task, final validation (fail), the no-change fix, final
+  // validation again (fail, the same findings). The loop must stop there, without a third round.
+  const t = await libraryRig({
+    script: { validator: [PASS, PASS, FAIL, FAIL, PASS], builder: [builder, NO_CHANGE] },
+  });
+  await t.rig.poll();
+  await t.settle("paused");
+  expect(await t.rig.markers()).toContain("needs-human");
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(4);
+  expect(t.rig.scripted.callsFor("builder")).toHaveLength(2);
+  const pause = (await t.rig.comments()).find((c) => c.includes("Punch-out: qa-replan"));
+  expect(pause).toContain("The plan or spec needs to change");
+  expect(t.branches()).toHaveLength(0);
+});
+
+// [library-qa] AC2: a QA failure that a builder fixes keeps its rounds and completes without a pause.
+test("[library-qa] a QA failure that a builder fixes completes the loop with no pause", async () => {
+  const t = await libraryRig({
+    script: { validator: [PASS, PASS, FAIL, PASS, PASS], builder: [builder, fixing] },
+  });
+  await t.rig.poll();
+  await t.settle("success");
+  expect(await t.rig.markers()).not.toContain("needs-human");
+  expect(t.rig.scripted.callsFor("builder")).toHaveLength(2);
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(5);
+  expect(t.branches()).toHaveLength(1);
+});
+
 test("[e2e-selfhost-readiness] a replan verdict in QA pauses at qa-replan at once, without a fix or another validation, and validates again after approval", async () => {
   const REPLAN: Reply = {
     ok: {

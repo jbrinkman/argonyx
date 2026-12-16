@@ -33,8 +33,10 @@ back is a bounded `loop`.
 | `punch_out` | Pauses the run at a named, declared human decision point. |
 | `plan`, `execute_plan` | Dispatched to a handler registered in `deps.handlers` (specs 11 and 12; see [execute_plan](#execute_plan)). A missing handler fails the run with `unsupported_step_kind:<kind>`. |
 
-An `if` on any step skips it when false and records a `skipped` step event. A condition on a step
-that has no result (for example one that was itself skipped) is false for both `==` and `!=`.
+An `if` on any step skips it when false and records a `skipped` step event. An `if` may be a list of
+conditions, which all must hold (AND). A condition on a step that has no result (for example one that was
+itself skipped) is false for both `==` and `!=`. Inside a loop body, a condition may read a later step of
+the same loop from the previous iteration; it is false on the first iteration.
 
 Every step row has a `path`: `3` for a top-level step, and `3/qa/1/0` for the first inner step of
 the first iteration of loop `qa` at index 3. The first failed step and its nesting are traceable

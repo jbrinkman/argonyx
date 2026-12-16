@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCondition } from "../../src/definitions/conditions.js";
+import { conditionList, parseCondition } from "../../src/definitions/conditions.js";
 import { CHECK_STATUS_VALUES } from "../../src/definitions/index.js";
 import type { AgentDef, WorkflowDef } from "../../src/definitions/resolve.js";
 import type { Step } from "../../src/definitions/schemas.js";
@@ -145,7 +145,7 @@ describe("library consistency with the engine's schemas (spec 16 R4)", () => {
     const loaded = await loadLibrary();
     const workflow = workflowOf(loaded.set.workflows);
     const conditions = flat(workflow.steps).flatMap((s) => [
-      ...(s.if ? [s.if] : []),
+      ...conditionList(s.if),
       ...(s.kind === "loop" ? [s.until] : []),
     ]);
     const used = new Set<string>();

@@ -50,6 +50,10 @@ Top level: `name`, `steps`, optional `on_failure.actions`, `punch_outs`, `polici
 
 The only form is `${{ steps.<id>.result.<field> <op> <literal> }}`. `<op>` is `==` or `!=`. `<literal>` is a single-quoted string, `true`, `false`, or a number. There is no expression language. The field must be an enum or boolean in the source agent's `result` schema. A condition may reference only an earlier step. A step inside a loop counts as earlier than the steps after the loop, and is visible to later steps in the loop body and to the loop's `until`, but not to the loop's own `if`.
 
+An `if` may also be a non-empty list of conditions, written as a YAML list. It is an AND: the step runs only when every item holds. A list item that refers to a step with no result is false.
+
+Inside a loop body, a condition may refer to a later step of the same loop body (for example, a `fix` step's result read by an earlier `qa-stalled` step). It reads that step's result from the previous iteration, and is false on the first iteration, when there is none. A later step outside the loop, or in another loop, is still rejected (`condition_later_step`). A step skipped in one iteration keeps its earlier result.
+
 ## Layers
 
 | Layer | Source | Read |

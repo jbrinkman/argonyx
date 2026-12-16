@@ -61,3 +61,17 @@ describe("conditions (spec 04 D8)", () => {
     if (!parsed.ok) expect(parsed.error.length).toBeGreaterThan(0);
   });
 });
+
+describe("condition lists (engine-conditions)", () => {
+  // [engine-conditions] an `if` is one condition or a list of conditions; both forms reach the evaluator as a list.
+  it("conditionList turns a single condition, a list, or no condition into a list", async () => {
+    const { conditionList } = await import("../../src/definitions/conditions.js");
+    expect(conditionList("${{ steps.a.result.x == true }}")).toEqual([
+      "${{ steps.a.result.x == true }}",
+    ]);
+    expect(
+      conditionList(["${{ steps.a.result.x == true }}", "${{ steps.b.result.y == 'z' }}"]),
+    ).toEqual(["${{ steps.a.result.x == true }}", "${{ steps.b.result.y == 'z' }}"]);
+    expect(conditionList(undefined)).toEqual([]);
+  });
+});

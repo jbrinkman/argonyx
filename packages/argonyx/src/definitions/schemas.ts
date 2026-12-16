@@ -76,7 +76,7 @@ export interface Limits {
 }
 
 interface StepBase {
-  if?: string;
+  if?: string | string[];
 }
 export interface AgentStep extends StepBase {
   kind: "agent";
@@ -514,14 +514,20 @@ function parseStep(
   );
   const before = errors.length;
 
-  if (raw.if !== undefined && typeof raw.if !== "string") {
+  const ifValid =
+    raw.if === undefined ||
+    typeof raw.if === "string" ||
+    (Array.isArray(raw.if) &&
+      raw.if.length > 0 &&
+      raw.if.every((item) => typeof item === "string"));
+  if (!ifValid) {
     errors.push({
       code: "invalid_field",
-      message: `${join(locator, "if")}: must be a string`,
+      message: `${join(locator, "if")}: must be a string or a non-empty list of strings`,
       locator: join(locator, "if"),
     });
   }
-  const ifPart = typeof raw.if === "string" ? { if: raw.if } : {};
+  const ifPart = ifValid && raw.if !== undefined ? { if: raw.if as string | string[] } : {};
 
   let id: string;
   if (type === "loop") {
