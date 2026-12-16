@@ -54,6 +54,10 @@ export const FAILURE_REASONS: Readonly<Record<string, FailureExplanation>> = {
     sentence: "The project alias is already used by another project.",
     next: RETRY_NEXT,
   },
+  attempts_exhausted: {
+    sentence: "A step failed on every attempt it was allowed, so the run stopped.",
+    next: RETRY_NEXT,
+  },
   bad_dependency: {
     sentence: "The issue's Dependencies line is not valid, so Argonyx could not start it.",
     next: RETRY_NEXT,
@@ -64,6 +68,15 @@ export const FAILURE_REASONS: Readonly<Record<string, FailureExplanation>> = {
   },
   branch_exists: {
     sentence: "The branch for this run already exists, so Argonyx could not create it.",
+    next: RETRY_NEXT,
+  },
+  cancelled: {
+    sentence: "The run was stopped before this step finished.",
+    next: RETRY_NEXT,
+  },
+  branch_exists_diverged: {
+    sentence:
+      "The branch for this run already exists on the remote with different commits, so Argonyx did not overwrite it.",
     next: RETRY_NEXT,
   },
   commit_failed: {
@@ -235,8 +248,16 @@ export const FAILURE_REASONS: Readonly<Record<string, FailureExplanation>> = {
     sentence: "Argonyx could not reach the issue tracker or the code host.",
     next: RETRY_NEXT,
   },
+  push_failed: {
+    sentence: "Argonyx could not push the branch to the remote.",
+    next: RETRY_NEXT,
+  },
   replan: {
     sentence: "The plan needs to be revised.",
+    next: RETRY_NEXT,
+  },
+  rejected: {
+    sentence: "A person declined the work at a pause, so the run ended.",
     next: RETRY_NEXT,
   },
   replans_exhausted: {

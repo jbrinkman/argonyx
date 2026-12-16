@@ -31,6 +31,7 @@ function reasonCodesInSource(): Set<string> {
   const patterns = [
     /\breason: "([a-z][a-z_]*)"/g,
     /\bfailure\(\s*"([a-z][a-z_]*)"/g,
+    /\bnew ActionFailure\(\s*"([a-z][a-z_]*)"/g,
     /(?:\breason: |\bfail\(|\bfailFlow\(\w+, )`([a-z][a-z_]*):/g,
   ];
   const codes = new Set<string>();
@@ -136,6 +137,17 @@ describe("failure comments", () => {
       (code) => !Object.hasOwn(FAILURE_REASONS, code),
     );
     expect(missing).toEqual([]);
+  });
+
+  // Review comment: expected outcomes (exhausted attempts, human rejection) are known reasons.
+  test("[AC5] attempts_exhausted and rejected reasons are known, with or without a suffix", () => {
+    for (const reason of [
+      "attempts_exhausted:implement: gates failed",
+      "attempts_exhausted",
+      "rejected",
+    ]) {
+      expect(explainFailure(reason).known, reason).toBe(true);
+    }
   });
 
   test("[AC4] a prefixed reason is explained by its prefix", () => {
