@@ -20,7 +20,10 @@ const TITLE_HEADER =
 function validStoredTitle(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const title = redact(value);
-  return title.length <= MAX_TITLE && TITLE_HEADER.test(title) ? title : undefined;
+  // NUL cannot be passed as a process argument, so such a title could never be delivered.
+  return title.length <= MAX_TITLE && !title.includes("\0") && TITLE_HEADER.test(title)
+    ? title
+    : undefined;
 }
 
 /** Backoff before the second try, in ms; it doubles for each later try. Fixed, not a setting. */

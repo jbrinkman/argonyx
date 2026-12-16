@@ -76,6 +76,8 @@ describe("open_pull_request title from the pr-title step (R4)", () => {
     ["an empty subject", { status: "pass", title: "feat: " }],
     ["no colon after the type", { status: "pass", title: "feat add export" }],
     ["a non-string title", { status: "pass", title: 42 }],
+    ["a title with a NUL character", { status: "pass", title: "feat: add\u0000export" }],
+    ["a NUL character in the scope", { status: "pass", title: "feat(a\u0000b): add export" }],
     ["a title with no field", { status: "pass" }],
   ])(
     "%s yields the chore fallback from the issue subject and the action does not throw",
