@@ -1,4 +1,4 @@
-import { type Condition, parseCondition } from "./conditions.js";
+import { type Condition, type ConditionText, conditionList, parseCondition } from "./conditions.js";
 import { CHECK_STATUS_VALUES, KNOWN_GUARD_PREFIXES } from "./known-names.js";
 import type { AgentDef, DefinitionSet, LoadReport, WorkflowDef } from "./resolve.js";
 import type { ActionRef, GuardRef, Issue, Policy, Step } from "./schemas.js";
@@ -204,7 +204,28 @@ function checkOutcomeTarget(target: string | undefined, locator: string, w: Walk
   }
 }
 
-function checkCondition(text: string, locator: string, w: Walk, markStatus: boolean): void {
+/**
+ * Checks one condition or a list of them (all must hold). `later` names the steps that come after
+ * this one in the same loop body: a condition inside a loop may read them, from the previous
+ * iteration.
+ */
+function checkCondition(
+  text: ConditionText,
+  locator: string,
+  w: Walk,
+  markStatus: boolean,
+  later: ReadonlySet<string>,
+): void {
+  for (const item of conditionList(text)) checkOneCondition(item, locator, w, markStatus, later);
+}
+
+function checkOneCondition(
+  text: string,
+  locator: string,
+  w: Walk,
+  markStatus: boolean,
+  later: ReadonlySet<string>,
+): void {
   const parsed = parseCondition(text);
   if (!parsed.ok) {
     w.out.error("invalid_condition", parsed.error, locator);
@@ -216,7 +237,7 @@ function checkCondition(text: string, locator: string, w: Walk, markStatus: bool
     w.out.error("condition_unknown_step", `condition references unknown step "${c.step}"`, locator);
     return;
   }
-  if (!w.visible.has(c.step)) {
+  if (!w.visible.has(c.step) && !later.has(c.step)) {
     w.out.error(
       "condition_later_step",
       `condition references step "${c.step}", which does not come earlier`,
@@ -317,9 +338,13 @@ function checkPolicy(name: string, policy: Policy, at: string, w: Walk): void {
   if (policy.diagnostic) checkAgent(policy.diagnostic.agent, `${at}.diagnostic.agent`, w);
 }
 
-function walkSteps(steps: Step[], base: string, w: Walk): void {
+function walkSteps(steps: Step[], base: string, w: Walk, inLoopBody: boolean): void {
   steps.forEach((step, index) => {
     const at = `${w.workflow.provenance.locator}#${base}[${index}]`;
+    // Only a loop body's later siblings may be read early (from the previous iteration).
+    const later: ReadonlySet<string> = inLoopBody
+      ? new Set(steps.slice(index + 1).map((s) => s.id))
+      : new Set();
     const key = step.kind === "loop" ? "loop" : "id";
     if (w.ids.has(step.id)) {
       w.out.error(
@@ -329,7 +354,7 @@ function walkSteps(steps: Step[], base: string, w: Walk): void {
       );
     }
     w.ids.add(step.id);
-    if (step.if !== undefined) checkCondition(step.if, `${at}.if`, w, false);
+    if (step.if !== undefined) checkCondition(step.if, `${at}.if`, w, false, later);
 
     switch (step.kind) {
       case "agent": {
@@ -391,8 +416,8 @@ function walkSteps(steps: Step[], base: string, w: Walk): void {
       case "loop": {
         checkOutcomeTarget(step.onExhausted, `${at}.on_exhausted`, w);
         w.visible.add(step.id);
-        walkSteps(step.steps, `${base}[${index}].steps`, w);
-        checkCondition(step.until, `${at}.until`, w, true);
+        walkSteps(step.steps, `${base}[${index}].steps`, w, true);
+        checkCondition(step.until, `${at}.until`, w, true, later);
         return;
       }
       case "punch_out": {
@@ -448,7 +473,7 @@ function validateWorkflow(
     punchOuts: new Set(Object.keys(workflow.punchOuts)),
   };
   // Plans are registered as the walk reaches them, so a later plan does not satisfy an earlier execute_plan.
-  walkSteps(workflow.steps, "steps", w);
+  walkSteps(workflow.steps, "steps", w, false);
   for (const action of workflow.onFailure?.actions ?? []) {
     if (!context.knownActions.has(action.name))
       out.error("unknown_action", `unknown action "${action.name}"`, `${base}#on_failure.actions`);

@@ -230,3 +230,52 @@ test("[interpreter] executeRun refuses a run that is not running", async () => {
   await executeRun(h.deps, h.ctx);
   expect(await executeRun(h.deps, h.ctx)).toMatchObject({ state: "error" });
 });
+
+// [engine-conditions] a list-form `if` runs the step only when every item holds.
+test("[interpreter] a list-form if runs a step only when every item holds, and not when an item is false or its step has no result", async () => {
+  const h = harness({
+    workflow: WF(`  - id: lint
+    check: lint
+  - id: sec
+    check: sec
+  - id: never
+    agent: never-agent
+    if: "\${{ steps.lint.result.status == 'clean' }}"
+  - id: both
+    agent: both-agent
+    if:
+      - "\${{ steps.lint.result.status == 'dirty' }}"
+      - "\${{ steps.sec.result.status == 'dirty' }}"
+  - id: flip
+    agent: flip-agent
+    if:
+      - "\${{ steps.lint.result.status == 'clean' }}"
+      - "\${{ steps.sec.result.status == 'clean' }}"
+  - id: no-result
+    agent: nr-agent
+    if:
+      - "\${{ steps.lint.result.status == 'dirty' }}"
+      - "\${{ steps.never.result.status != 'dirty' }}"
+  - id: lint-only
+    agent: lint-agent
+    if:
+      - "\${{ steps.lint.result.status == 'dirty' }}"
+      - "\${{ steps.sec.result.status == 'clean' }}"`),
+    checks: {
+      lint: async () => ({ status: "dirty", findings: [] }),
+      sec: async () => ({ status: "clean", findings: [] }),
+    },
+    script: {
+      "never-agent": [{ ok: {} }],
+      "both-agent": [{ ok: {} }],
+      "flip-agent": [{ ok: {} }],
+      "nr-agent": [{ ok: {} }],
+      "lint-agent": [{ ok: {} }],
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toEqual({ state: "success" });
+  for (const name of ["never-agent", "both-agent", "flip-agent", "nr-agent"]) {
+    expect(h.scripted.callsFor(name)).toHaveLength(0);
+  }
+  expect(h.scripted.callsFor("lint-agent")).toHaveLength(1);
+});

@@ -16,6 +16,18 @@ export interface Condition {
 
 export type ParseResult = { ok: true; value: Condition } | { ok: false; error: string };
 
+/**
+ * A step's `if`: one condition, or a non-empty list of conditions that must all hold. The list
+ * form is an AND; there is no OR.
+ */
+export type ConditionText = string | string[];
+
+/** The conditions of an `if` as a list; no `if` is an empty list (no condition to hold). */
+export function conditionList(text: ConditionText | undefined): string[] {
+  if (text === undefined) return [];
+  return Array.isArray(text) ? text : [text];
+}
+
 const FORM =
   /^\$\{\{\s*steps\.([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\.result\.([A-Za-z_][A-Za-z0-9_]*)\s*(==|!=)\s*(.*?)\s*\}\}$/s;
 const STRING_LITERAL = /^'([^']*)'$/;

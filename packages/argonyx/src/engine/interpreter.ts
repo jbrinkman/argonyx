@@ -1,3 +1,4 @@
+import { conditionList } from "../definitions/conditions.js";
 import type { ActionRef, AgentStep, LoopStep, Step } from "../definitions/schemas.js";
 import { scopedToolPolicy } from "../guards/tool-policy.js";
 import { loadPlan, wrapUntrusted } from "../plan/handler.js";
@@ -104,7 +105,11 @@ async function runStep(
         kind: step.kind,
         ...(parent ? { parentStepId: parent } : {}),
       });
-      deps.store.appendStepEvent({ stepId, kind: "skipped", reason: step.if });
+      deps.store.appendStepEvent({
+        stepId,
+        kind: "skipped",
+        reason: conditionList(step.if).join(" && "),
+      });
       return OK;
     }
   }

@@ -1,5 +1,10 @@
 import type { StepKind } from "../db/types.js";
-import { evaluateCondition, parseCondition } from "../definitions/conditions.js";
+import {
+  type ConditionText,
+  conditionList,
+  evaluateCondition,
+  parseCondition,
+} from "../definitions/conditions.js";
 import { emitLimitNotice, type LimitNotice } from "./notices.js";
 import type { EngineDeps, RunContext, RunOutcome, StepView } from "./types.js";
 
@@ -108,10 +113,16 @@ export function resultsObject(r: RunState): Record<string, Record<string, unknow
 
 export type IfOutcome = { ok: true; value: boolean } | { ok: false; error: string };
 
-export function evaluateIf(r: RunState, text: string): IfOutcome {
-  const parsed = parseCondition(text);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
-  return { ok: true, value: evaluateCondition(parsed.value, resultsObject(r)) };
+/** Every condition in the list must hold. A condition that does not parse is an error value. */
+export function evaluateIf(r: RunState, text: ConditionText): IfOutcome {
+  const results = resultsObject(r);
+  let value = true;
+  for (const item of conditionList(text)) {
+    const parsed = parseCondition(item);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+    if (!evaluateCondition(parsed.value, results)) value = false;
+  }
+  return { ok: true, value };
 }
 
 export function pathKey(segs: readonly string[]): string {

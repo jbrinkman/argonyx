@@ -216,3 +216,30 @@ steps:
   const openRow = exported(paused.store, paused.runId).steps.find((s) => s.kind === "loop");
   expect(openRow?.events.some((e) => e.kind === "finished")).toBe(false);
 });
+
+// [engine-conditions] a loop body step reads a later step of its loop: false on iteration 1, the previous iteration's result after.
+test("[loops] a loop body step reads a later step of the same loop from the previous iteration", async () => {
+  const h = harness({
+    workflow: `name: t
+steps:
+  - loop: qa
+    max_iterations: 3
+    until: "\${{ steps.review.result.status == 'pass' }}"
+    on_exhausted: fail
+    steps:
+      - id: fix
+        agent: fixer
+        if: "\${{ steps.review.result.status == 'fail' }}"
+      - id: review
+        agent: checker
+`,
+    script: {
+      fixer: [{ ok: {} }, { ok: {} }],
+      checker: replies("fail", "fail", "pass"),
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toEqual({ state: "success" });
+  // Iteration 1 has no review result, so fix is skipped; iterations 2 and 3 read the earlier fail.
+  expect(h.scripted.callsFor("fixer")).toHaveLength(2);
+  expect(h.scripted.callsFor("checker")).toHaveLength(3);
+});
