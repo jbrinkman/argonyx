@@ -208,7 +208,8 @@ test("[e2e-selfhost-readiness] a blocked plan in the built-in workflow posts the
 });
 
 test("[e2e-selfhost-readiness] exhausting the QA loop pauses at qa-failed and approval grants one more round", async () => {
-  // Calls: plan review, the plan's validate task, then final validation each round.
+  // Calls: plan review, the plan's validate task, then final validation each round; after the QA
+  // loop passes, the pr-title step calls the validator once more (it gets the last reply, PASS).
   const t = await libraryRig({
     script: {
       validator: [PASS, PASS, FAIL, FAIL, FAIL, PASS],
@@ -223,7 +224,7 @@ test("[e2e-selfhost-readiness] exhausting the QA loop pauses at qa-failed and ap
 
   await t.answer();
   await t.settle("success");
-  expect(t.rig.scripted.callsFor("validator")).toHaveLength(6);
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(7);
   expect(t.branches()).toHaveLength(1);
 });
 
@@ -235,7 +236,8 @@ test("[e2e-selfhost-readiness] a replan verdict in QA pauses at qa-replan at onc
       artifact: "The export needs a new API.",
     },
   };
-  // Calls: plan review, the plan's validate task, final validation (replan), final validation again.
+  // Calls: plan review, the plan's validate task, final validation (replan), final validation again,
+  // then the pr-title step (the last reply, PASS, repeats).
   const t = await libraryRig({ script: { validator: [PASS, PASS, REPLAN, PASS] } });
   await t.rig.poll();
   await t.settle("paused");
@@ -246,7 +248,7 @@ test("[e2e-selfhost-readiness] a replan verdict in QA pauses at qa-replan at onc
 
   await t.answer("Add the API in a separate issue; keep this one to the writer.");
   await t.settle("success");
-  expect(t.rig.scripted.callsFor("validator")).toHaveLength(4);
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(5);
   expect(t.branches()).toHaveLength(1);
 });
 
@@ -273,7 +275,7 @@ test("[e2e-selfhost-readiness] a QA fixer that asks for a replan pauses at qa-re
   await t.answer("Add the API in a separate issue; keep this one to the writer.");
   await t.settle("success");
   expect(t.rig.scripted.callsFor("builder")).toHaveLength(3);
-  expect(t.rig.scripted.callsFor("validator")).toHaveLength(4);
+  expect(t.rig.scripted.callsFor("validator")).toHaveLength(5);
   expect(t.branches()).toHaveLength(1);
 });
 
