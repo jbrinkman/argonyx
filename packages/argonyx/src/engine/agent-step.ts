@@ -478,15 +478,9 @@ async function runAgentCore(
           if (once) {
             return { k: "punch_out", stepId, punchOut: outcome.punchOut, reason: outcome.reason };
           }
-          return pauseAt(
-            r,
-            outcome.punchOut,
-            outcome.reason,
-            stepId,
-            path,
-            path,
-            scopeFailed ? scopeTree : undefined,
-          );
+          const restoreTree = scopeFailed ? scopeTree : undefined;
+          if (restoreTree !== undefined) await pinScopeTree(r, restoreTree);
+          return pauseAt(r, outcome.punchOut, outcome.reason, stepId, path, path, restoreTree);
         }
         case "retry": {
           if (once) {
@@ -515,16 +509,11 @@ async function runAgentCore(
               adjust: [],
             });
             const reason = `attempts_exhausted:${step.id}: ${outcome.reason}`;
-            if (paused)
-              return pauseAt(
-                r,
-                punchOut,
-                reason,
-                stepId,
-                path,
-                path,
-                scopeFailed ? scopeTree : undefined,
-              );
+            if (paused) {
+              const restoreTree = scopeFailed ? scopeTree : undefined;
+              if (restoreTree !== undefined) await pinScopeTree(r, restoreTree);
+              return pauseAt(r, punchOut, reason, stepId, path, path, restoreTree);
+            }
             return failFlow(r, reason, stepId);
           }
           deps.store.appendStepEvent({
@@ -539,6 +528,19 @@ async function runAgentCore(
     }
   } finally {
     if (skills.dir) await rm(skills.dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Keeps the tree a scope-failure pause will restore reachable until the pause resolves. A refused
+ * pin does not change the pause: it is reported as a notice and never thrown.
+ */
+async function pinScopeTree(r: RunState, tree: string): Promise<void> {
+  const pinned = await r.deps.worktree.pin(r.ctx.worktreePath, r.ctx.runId, tree);
+  if (!pinned.ok) {
+    r.notices.push(
+      `The saved worktree state could not be pinned (${pinned.error}); approval may fail if git prunes it.`,
+    );
   }
 }
 

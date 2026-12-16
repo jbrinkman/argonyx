@@ -26,6 +26,10 @@ export interface Worktree {
   fingerprint(worktreePath: string): Promise<Fingerprint>;
   /** Makes the worktree's content `tree` (a fingerprint) again. Ignored files are kept. */
   restore(worktreePath: string, tree: string): Promise<DiscardResult>;
+  /** Keeps `tree` reachable under the run's restore ref, so git cannot prune it during a pause. */
+  pin(worktreePath: string, runId: string, tree: string): Promise<DiscardResult>;
+  /** Removes the run's restore ref. Removing a ref that is already gone is accepted. */
+  unpin(worktreePath: string, runId: string): Promise<DiscardResult>;
   /** Unstages one path (the undo of a rejected spec commit). */
   unstage(worktreePath: string, path: string): Promise<DiscardResult>;
   /** The sorted paths changed since `before` was taken. */
@@ -57,6 +61,9 @@ async function restoreWorktree(
   return { ok: true };
 }
 
+/** The ref that keeps a run's saved scope tree reachable (spec: restore pin). */
+export const restoreRefName = (runId: string): string => `refs/argonyx/restore/${runId}`;
+
 /** The `Worktree` over a `Git`. `snapshot` is the engine's own snapshot function. */
 export function gitWorktree(
   snapshot: (worktreePath: string) => Promise<WorktreeSnapshot>,
@@ -68,6 +75,14 @@ export function gitWorktree(
     discardUncommitted: (path) => discardUncommitted(git, path),
     fingerprint: (path) => worktreeFingerprint(git, path),
     restore: (path, tree) => restoreWorktree(git, path, tree),
+    pin: async (path, runId, tree) => {
+      const out = await git.pinTree(path, restoreRefName(runId), tree);
+      return out.ok ? { ok: true } : { ok: false, error: out.error };
+    },
+    unpin: async (path, runId) => {
+      const out = await git.unpinRef(path, restoreRefName(runId));
+      return out.ok ? { ok: true } : { ok: false, error: out.error };
+    },
     unstage: async (path, file) => {
       const out = await git.unstage(path, file);
       return out.ok ? { ok: true } : { ok: false, error: out.error };

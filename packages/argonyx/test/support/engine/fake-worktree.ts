@@ -47,6 +47,8 @@ export interface FakeWorktree {
   makeUnreadable(path: string): void;
   /** Every path any commit made since the first touch included, sorted. */
   committedPaths(path: string): string[];
+  /** The restore pins held now, by run id, with the tree each one keeps reachable. */
+  pins(): ReadonlyMap<string, string>;
   /** Every path that differs from the last commit, sorted. */
   dirty(path: string): string[];
   /**
@@ -66,6 +68,7 @@ export function fakeWorktree(): FakeWorktree {
   const unreadable = new Set<string>();
   /** The content each fingerprint named, so `restore` can return to it. */
   const trees = new Map<string, Map<string, Buffer>>();
+  const pinned = new Map<string, string>();
   let reject: Parameters<FakeWorktree["onCommit"]>[0] = () => undefined;
 
   const stateOf = (path: string): State => {
@@ -118,6 +121,15 @@ export function fakeWorktree(): FakeWorktree {
         mkdirSync(dirname(join(path, p)), { recursive: true });
         writeFileSync(join(path, p), b);
       }
+      return { ok: true };
+    },
+    async pin(_path, runId, tree) {
+      if (!trees.has(tree)) return { ok: false, error: "unknown tree" };
+      pinned.set(runId, tree);
+      return { ok: true };
+    },
+    async unpin(_path, runId) {
+      pinned.delete(runId);
       return { ok: true };
     },
     async unstage() {
@@ -182,6 +194,7 @@ export function fakeWorktree(): FakeWorktree {
     commits: (path) => stateOf(path).commits.map((c) => c.message),
     committedPaths: (path) => [...new Set(stateOf(path).commits.flatMap((c) => c.paths))].sort(),
     dirty: (path) => changes(path).paths,
+    pins: () => pinned,
     makeUnreadable: (path) => void unreadable.add(path),
     onCommit(fn) {
       reject = fn;

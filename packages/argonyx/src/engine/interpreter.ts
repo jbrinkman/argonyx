@@ -401,11 +401,22 @@ async function runOnFailure(
   finishStep(r, o, outcomes.every((x) => x.ok) ? "completed" : "failed", { resultHash: hash });
 }
 
+/**
+ * Removes the run's restore pin. The run's outcome never depends on it: a refused removal is logged
+ * and the ref stays until a later call or the run's own cleanup removes it.
+ */
+async function unpinRestore(r: RunState): Promise<void> {
+  const { deps, ctx } = r;
+  const out = await deps.worktree.unpin(ctx.worktreePath, ctx.runId);
+  if (!out.ok) deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${out.error}`);
+}
+
 /** Turns the final flow into the run's end state and records `finished` (or leaves it paused). */
 async function conclude(r: RunState, flow: Flow): Promise<RunOutcome> {
   const { deps, ctx } = r;
   if (flow.k === "ok") {
     deps.store.appendRunEvent({ runId: ctx.runId, kind: "finished", outcome: "success" });
+    await unpinRestore(r);
     return { state: "success" };
   }
   const outcome = flow.outcome;
@@ -418,9 +429,11 @@ async function conclude(r: RunState, flow: Flow): Promise<RunOutcome> {
         outcome: "failed",
         reason: outcome.reason,
       });
+      await unpinRestore(r);
       return outcome;
     case "cancelled":
       deps.store.appendRunEvent({ runId: ctx.runId, kind: "finished", outcome: "cancelled" });
+      await unpinRestore(r);
       return outcome;
     default:
       return outcome;
@@ -463,6 +476,7 @@ export async function resumeRun(
       ...(resolution.actor !== undefined ? { actor: resolution.actor } : {}),
       ...(comments.length > 0 ? { detail: { comments } } : {}),
     });
+    await unpinRestore(r);
     return conclude(r, failFlow(r, "rejected", pausedStepId));
   }
 
@@ -484,6 +498,7 @@ export async function resumeRun(
   // before the step's first attempt, so the granted budget starts from a clean baseline.
   if (restoreTree !== undefined) {
     const restored = await deps.worktree.restore(ctx.worktreePath, restoreTree);
+    await unpinRestore(r);
     if (!restored.ok) {
       return conclude(r, failFlow(r, `restore_failed: ${restored.error}`, pausedStepId));
     }
