@@ -137,3 +137,12 @@ test("[engine-pin] a refused unpin does not change the run outcome", async () =>
   git.failOn("unpinRef", "fatal: refused");
   expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
 });
+
+test("[engine-pin] a throwing unpin does not change the run outcome", async () => {
+  const { h } = scopeRun(SCOPED);
+  await executeRun(h.deps, h.ctx);
+  h.deps.worktree.unpin = async () => {
+    throw new Error("git timed out");
+  };
+  expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+});

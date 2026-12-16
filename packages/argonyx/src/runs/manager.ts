@@ -764,9 +764,14 @@ export class RunManager {
    * there. A refused removal is logged: the cancellation never depends on it.
    */
   private async unpinRestore(repoPath: string, runId: string): Promise<void> {
-    const out = await this.git.unpinRef(repoPath, restoreRefName(runId));
-    if (!out.ok) {
-      this.deps.logger.warn({ run_id: runId }, `could not remove restore ref: ${out.error}`);
+    try {
+      const out = await this.git.unpinRef(repoPath, restoreRefName(runId));
+      if (!out.ok) {
+        this.deps.logger.warn({ run_id: runId }, `could not remove restore ref: ${out.error}`);
+      }
+    } catch (error) {
+      // A git timeout or spawn failure rejects; the cancellation must still finish.
+      this.deps.logger.warn({ run_id: runId }, `could not remove restore ref: ${errorText(error)}`);
     }
   }
 

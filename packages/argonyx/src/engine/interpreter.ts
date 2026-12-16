@@ -407,8 +407,15 @@ async function runOnFailure(
  */
 async function unpinRestore(r: RunState): Promise<void> {
   const { deps, ctx } = r;
-  const out = await deps.worktree.unpin(ctx.worktreePath, ctx.runId);
-  if (!out.ok) deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${out.error}`);
+  try {
+    const out = await deps.worktree.unpin(ctx.worktreePath, ctx.runId);
+    if (!out.ok) {
+      deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${out.error}`);
+    }
+  } catch (error) {
+    // A git timeout or spawn failure rejects; the finished run's outcome still stands.
+    deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${String(error)}`);
+  }
 }
 
 /** Turns the final flow into the run's end state and records `finished` (or leaves it paused). */

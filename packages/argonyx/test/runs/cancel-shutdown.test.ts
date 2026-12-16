@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { expect, test } from "vitest";
 import { COMMENT_HEADERS } from "../../src/actions/comment-shape.js";
+import { GitError } from "../../src/git/types.js";
 import { restoreRefName } from "../../src/plan/worktree.js";
 import { ignoresAbort, makeRig, PAUSING, waitFor } from "./rig.js";
 
@@ -138,6 +139,23 @@ test("[cancel-shutdown] a cancel that arrives while the pause is being projected
   await rig.manager.whenIdle();
   expect(rig.store.getRunState(r.runId)).toBe("cancelled");
   expect(pins.has(restoreRefName(r.runId))).toBe(false);
+});
+
+test("[cancel-shutdown] cancelling a paused run still finishes when removing the restore ref throws", async () => {
+  const rig = await makeRig({
+    workflow: PAUSING,
+    script: { worker: [{ ok: { status: "pass" } }] },
+  });
+  const r = await rig.manager.start(rig.project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await rig.manager.whenIdle();
+  rig.git.unpinRef = async () => {
+    throw new GitError("git timed out");
+  };
+  await rig.manager.cancel(r.runId, "no longer wanted");
+  expect(rig.store.getRunState(r.runId)).toBe("cancelled");
+  expect(await rig.markers()).toEqual(["trigger"]);
+  expect(rig.settled.at(-1)).toEqual({ runId: r.runId, outcome: "cancelled" });
 });
 
 // Temporary Windows-only skip: the aborted setup command is not always stopped there, so this fails
