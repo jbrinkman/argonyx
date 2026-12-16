@@ -158,10 +158,7 @@ test("[cancel-shutdown] cancelling a paused run still finishes when removing the
   expect(rig.settled.at(-1)).toEqual({ runId: r.runId, outcome: "cancelled" });
 });
 
-// Temporary Windows-only skip: the aborted setup command is not always stopped there, so this fails
-// intermittently on the Windows jobs. Tracked in https://github.com/jbrinkman/argonyx/issues/46,
-// which removes this skip. It still runs on macOS and Linux.
-test.skipIf(process.platform === "win32")(
+test(
   "[cancel-shutdown] shutdown during setup closes the run interrupted with reason shutdown, not cancelled",
   async () => {
     const rig = await makeRig({
