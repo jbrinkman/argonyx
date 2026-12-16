@@ -589,7 +589,7 @@ test("[run-end] an engine exception finishes the run failed with engine_error an
 steps:
   - id: explode
     actions:
-      - post_comment: { kind: explode }
+      - post_comment: { kind: text, marker: explode }
 `;
   const rig = await makeRig({ workflow: boom });
   const runId = await started(rig);
@@ -687,7 +687,7 @@ test("[run-end] when the engine error cannot be recorded, the run is abandoned: 
 steps:
   - id: explode
     actions:
-      - post_comment: { kind: explode }
+      - post_comment: { kind: text, marker: explode }
 `;
   const rig = await makeRig({ workflow: boom });
   const append = rig.store.appendRunEvent.bind(rig.store);
@@ -891,7 +891,7 @@ punch_outs:
 steps:
   - id: seed
     actions:
-      - post_comment: { kind: seed }
+      - post_comment: { kind: text }
   - id: gate
     punch_out: plan-failed
 `;

@@ -47,3 +47,16 @@ export const KNOWN_ACTIONS: ReadonlySet<string> = new Set([
   "create_issues",
   "update_issue",
 ]);
+
+/**
+ * The kinds a workflow may post. `original_issue` is written only by `update_issue` and `pause`
+ * only by the run manager, so a workflow cannot post either. `plan_summary` was renamed to
+ * `plan_questions` and is refused (see `RETIRED_COMMENT_KINDS` in definitions/validate.ts).
+ */
+export const WORKFLOW_COMMENT_KINDS = [
+  "plan_questions",
+  "follow_ups",
+  "intake_questions",
+  "failure",
+  "text",
+] as const;

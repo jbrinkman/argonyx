@@ -92,6 +92,93 @@ describe("validateDefinitions: retired comment kinds", () => {
   });
 });
 
+describe("validateDefinitions: unsupported comment kinds", () => {
+  const SUPPORTED = ["plan_questions", "follow_ups", "intake_questions", "failure", "text"];
+
+  // AC1: a removed or unknown kind is refused at validation, naming the kind.
+  it("[AC1] post_comment kind pull_request is exactly one unsupported_comment_kind error naming it", async () => {
+    const result = await validate({
+      agents: okAgents,
+      workflows: {
+        w: lines(
+          "name: w",
+          "steps:",
+          "  - id: ask",
+          "    actions:",
+          "      - post_comment:",
+          "          kind: pull_request",
+        ),
+      },
+    });
+    const found = result.errors.filter((e) => e.code === "unsupported_comment_kind");
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("pull_request");
+  });
+
+  // AC2: the same finding for on_failure actions.
+  it("[AC2] the same unsupported kind in on_failure is exactly one unsupported_comment_kind error naming it", async () => {
+    const result = await validate({
+      agents: okAgents,
+      workflows: {
+        w: lines(
+          "name: w",
+          "steps:",
+          "  - id: x",
+          "    actions: [explode]",
+          "on_failure:",
+          "  actions:",
+          "    - post_comment:",
+          "        kind: pull_request",
+        ),
+      },
+    });
+    const found = result.errors.filter((e) => e.code === "unsupported_comment_kind");
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("pull_request");
+  });
+
+  // AC3: a retired kind keeps only its own finding.
+  it("[AC3] plan_summary yields exactly one error, naming plan_questions, and no unsupported_comment_kind", async () => {
+    const result = await validate({
+      agents: okAgents,
+      workflows: {
+        w: lines(
+          "name: w",
+          "steps:",
+          "  - id: ask",
+          "    actions:",
+          "      - post_comment:",
+          "          kind: plan_summary",
+        ),
+      },
+    });
+    expect(result.errors.filter((e) => e.message.includes("plan_summary"))).toHaveLength(1);
+    expect(codes(result).filter((c) => c === "unsupported_comment_kind")).toHaveLength(0);
+    const retired = result.errors.find((e) => e.code === "retired_comment_kind");
+    expect(retired?.message).toContain("plan_questions");
+  });
+
+  // AC4: each supported kind is accepted.
+  it("[AC4] each of the 5 supported kinds produces no unsupported_comment_kind finding", async () => {
+    for (const kind of SUPPORTED) {
+      const result = await validate({
+        agents: okAgents,
+        workflows: {
+          w: lines(
+            "name: w",
+            "steps:",
+            "  - id: ask",
+            "    actions:",
+            "      - post_comment:",
+            `          kind: ${kind}`,
+          ),
+        },
+      });
+      expect(codes(result), kind).not.toContain("unsupported_comment_kind");
+    }
+  });
+});
+
 describe("validateDefinitions: a valid set", () => {
   it("has no errors", async () => {
     const result = await validate({
