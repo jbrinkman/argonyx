@@ -730,14 +730,13 @@ export class FakeGit implements Git {
     const fail = this.injected("diffNames", cwd);
     if (fail) throw new GitError(`git diff failed: ${fail}`);
     const c = this.must(cwd, "diff");
-    const from = this.resolve(c.repo, c.wt, base);
-    if (!from) throw new GitError(`git diff failed: bad revision '${base}'`);
-    const a = c.repo.commits.get(from)?.tree ?? new Map();
+    const a = this.diffBase(c.repo, c.wt, base);
+    if (!a) throw new GitError(`git diff failed: bad revision '${base}'`);
     let b: Tree;
     if (head !== undefined) {
-      const to = this.resolve(c.repo, c.wt, head);
+      const to = this.diffBase(c.repo, c.wt, head);
       if (!to) throw new GitError(`git diff failed: bad revision '${head}'`);
-      b = c.repo.commits.get(to)?.tree ?? new Map();
+      b = to;
     } else {
       // The working tree against `base`: the paths the index tracks (or marked intent-to-add).
       const disk = this.disk(c.repo, c.wt);
@@ -752,6 +751,13 @@ export class FakeGit implements Git {
       if (!x || !y || !x.equals(y)) names.add(p);
     }
     return [...names].sort();
+  }
+
+  /** The tree a `diff` base names: a commit (or ref to one), or a tree `writeTree` wrote. */
+  private diffBase(repo: FakeRepo, wt: Worktree, ref: string): Tree | undefined {
+    const sha = this.resolve(repo, wt, ref);
+    if (sha) return repo.commits.get(sha)?.tree ?? new Map();
+    return this.namedTrees.get(ref) ?? this.committedTree(repo, ref);
   }
 
   async untrackedFiles(cwd: string): Promise<string[]> {
