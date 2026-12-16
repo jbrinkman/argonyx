@@ -17,6 +17,8 @@ export interface PrBodyInput {
   /** The code host's closing reference, e.g. `Closes #26`. */
   closing: string;
   runId: string;
+  /** The architect's risk rating for the plan. Omit the key when no stored value exists. */
+  risk?: "low" | "medium" | "high";
 }
 
 const seconds = (ms: number): string => `${(ms / 1000).toFixed(1)}s`;
@@ -33,6 +35,7 @@ export function buildPrBody(input: PrBodyInput): string {
     "",
     plan.summary,
     "",
+    ...(input.risk === undefined ? [] : [`Risk: ${input.risk}`, ""]),
     "## Tasks",
     "",
     ...plan.tasks.map(

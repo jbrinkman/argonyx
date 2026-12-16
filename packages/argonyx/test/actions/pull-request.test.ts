@@ -280,6 +280,49 @@ steps:
     expect(body).toContain("build: implement the export (not completed)");
   });
 
+  /** Opens the PR for a run whose plan step stored `risk` (as the architect's result does) and returns the body. */
+  async function bodyWithStoredRisk(risk: unknown): Promise<string> {
+    const rig = await actionRig();
+    const stepId = recordStep(rig.store, rig.runId, "plan", "plan", {
+      status: "ok",
+      risk,
+      summary: "architect summary",
+      task_count: 2,
+      follow_up_count: 0,
+    });
+    rig.store.recordPlanRevision({
+      stepId,
+      revision: 1,
+      specText: "# spec",
+      planText: JSON.stringify(PLAN),
+    });
+    recordStep(rig.store, rig.runId, "build", "execute_plan", {
+      status: "ok",
+      completed: ["build", "validate"],
+      replans: 0,
+      revisions: 1,
+    });
+    seedTitle(rig);
+    await rig.run("open_pull_request", {});
+    return rig.host.opened[0]?.body ?? "";
+  }
+
+  test.each(["low", "medium", "high"])(
+    "the body states the risk %s stored on the plan step",
+    async (level) => {
+      const body = await bodyWithStoredRisk(level);
+      expect(body.split("\n")).toContain(`Risk: ${level}`);
+    },
+  );
+
+  test.each(["critical", "HIGH", "", 7, undefined])(
+    "a stored risk of %j gives no Risk line",
+    async (risk) => {
+      const body = await bodyWithStoredRisk(risk);
+      expect(body).not.toMatch(/Risk:/);
+    },
+  );
+
   test("with no gate results the Validation section says so", async () => {
     const rig = await actionRig();
     seedPlan(rig);
