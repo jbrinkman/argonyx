@@ -26,6 +26,11 @@ function validStoredTitle(value: unknown): string | undefined {
     : undefined;
 }
 
+/** The plan's risk rating, when the stored plan-step result holds exactly one of the three levels. */
+function validStoredRisk(value: unknown): "low" | "medium" | "high" | undefined {
+  return value === "low" || value === "medium" || value === "high" ? value : undefined;
+}
+
 /** Backoff before the second try, in ms; it doubles for each later try. Fixed, not a setting. */
 const DELIVERY_BACKOFF_BASE_MS = 2000;
 /** Upper bound on the backoff term, in ms. Fixed, not a setting. */
@@ -160,12 +165,15 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
       const title =
         validStoredTitle(titleResult?.title) ??
         prTitle("chore", redact(ctx.input.title), ctx.input.issueKey);
+      // The risk is the architect's rating stored on the plan step; an absent or unknown value is omitted.
+      const risk = validStoredRisk(storedResult(deps.store, ctx.runId, stepId)?.risk);
       const body = buildPrBody({
         plan: loaded.plan,
         completed: new Set(asStrings(executed?.completed)),
         gates: [...latest.values()],
         closing: env.codeHost.closingReference(env.issueKey),
         runId: ctx.runId,
+        ...(risk === undefined ? {} : { risk }),
       });
 
       const outcome = await withIntent(deps.store, ctx.runId, PR_KEY, "pr", {
