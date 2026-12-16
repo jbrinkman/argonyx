@@ -215,7 +215,7 @@ export async function makeRig(options: RigOptions = {}) {
         return {
           name,
           async run(ctx, _deps, args) {
-            if (args.kind === "explode") throw new Error("kaboom token=hunter2hunter2");
+            if (args.marker === "explode") throw new Error("kaboom token=hunter2hunter2");
             await postCommentIntent({
               store,
               runId: ctx.runId,

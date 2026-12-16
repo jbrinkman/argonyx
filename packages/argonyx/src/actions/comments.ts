@@ -1,3 +1,4 @@
+import { WORKFLOW_COMMENT_KINDS } from "../definitions/known-names.js";
 import { RETIRED_COMMENT_KINDS } from "../definitions/validate.js";
 import type { ActionOutcome, EngineAction } from "../engine/registries.js";
 import type { EngineDeps, RunContext } from "../engine/types.js";
@@ -10,18 +11,8 @@ import { asStrings, fromStep, planStepId, storedResult } from "./stored.js";
 import type { ActionEnv } from "./types.js";
 import { failure } from "./types.js";
 
-/**
- * The kinds a workflow may post. `original_issue` is written only by `update_issue` and `pause`
- * only by the run manager, so a workflow cannot post either. `plan_summary` was renamed to
- * `plan_questions` and is refused (see `RETIRED_COMMENT_KINDS`).
- */
-export const WORKFLOW_COMMENT_KINDS = [
-  "plan_questions",
-  "follow_ups",
-  "intake_questions",
-  "failure",
-  "text",
-] as const;
+/** The kinds a workflow may post; defined in known-names.ts, re-exported here. */
+export { WORKFLOW_COMMENT_KINDS };
 
 /** How a reader answers a punch-out comment. Shared by every punch-out this module posts. */
 const RESUME_ANSWERS =
