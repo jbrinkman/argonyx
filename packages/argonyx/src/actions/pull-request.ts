@@ -6,11 +6,25 @@ import type { CodeHost, PullRequest } from "../providers/types.js";
 import { withIntent } from "../runs/intents.js";
 import { PR_KEY } from "./keys.js";
 import { buildPrBody, type GateLine } from "./pr-body.js";
-import { asStrings, executeStepsOf, planStepId, storedResult } from "./stored.js";
+import { asStrings, executeStepsOf, fromStep, planStepId, storedResult } from "./stored.js";
 import type { ActionEnv } from "./types.js";
 import { ActionFailure, failure } from "./types.js";
 
 const MAX_TITLE = 72;
+
+/** A Conventional Commit header with a type from the project's list, an optional scope and `!`, and a non-blank subject. */
+const TITLE_HEADER =
+  /^(feat|fix|refactor|docs|test|perf|build|ci|chore)(\([^()\r\n]+\))?!?: \S(.*\S)?$/;
+
+/** The title the `from` step (default `pr-title`) stored, when it is a valid title of at most 72 characters. */
+function validStoredTitle(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const title = redact(value);
+  // NUL cannot be passed as a process argument, so such a title could never be delivered.
+  return title.length <= MAX_TITLE && !title.includes("\0") && TITLE_HEADER.test(title)
+    ? title
+    : undefined;
+}
 
 /** Backoff before the second try, in ms; it doubles for each later try. Fixed, not a setting. */
 const DELIVERY_BACKOFF_BASE_MS = 2000;
@@ -121,13 +135,11 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
   return {
     name: "open_pull_request",
     async run(ctx, deps, args) {
-      const stepId = planStepId(ctx, args);
+      // The body's plan is the `plan` argument, else the workflow's first plan step; `from` is the title step.
+      const stepId = planStepId(ctx, { from: args.plan });
       const loaded = stepId === undefined ? undefined : loadPlan(deps.store, ctx.runId, stepId);
       if (stepId === undefined || loaded === undefined) return failure("no_plan");
 
-      const planResult = storedResult(deps.store, ctx.runId, stepId);
-      const commitType =
-        typeof planResult?.commit_type === "string" ? planResult.commit_type : "chore";
       // Of the `execute_plan` steps for this plan, the latest one that ran has the result that counts.
       const executed = executeStepsOf(ctx, stepId)
         .map((id) => storedResult(deps.store, ctx.runId, id))
@@ -143,7 +155,11 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
         });
       }
 
-      const title = prTitle(commitType, redact(ctx.input.title), ctx.input.issueKey);
+      // The title is the validator's result (the `from` step, default `pr-title`), or the fallback.
+      const titleResult = storedResult(deps.store, ctx.runId, fromStep(args, "pr-title"));
+      const title =
+        validStoredTitle(titleResult?.title) ??
+        prTitle("chore", redact(ctx.input.title), ctx.input.issueKey);
       const body = buildPrBody({
         plan: loaded.plan,
         completed: new Set(asStrings(executed?.completed)),

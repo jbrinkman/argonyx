@@ -307,7 +307,7 @@ describe("post_comment (R2)", () => {
 steps:
   - id: deliver
     actions:
-      - open_pull_request: { from: plan }
+      - open_pull_request: { plan: plan }
 on_failure:
   actions:
     - post_comment: { kind: failure }

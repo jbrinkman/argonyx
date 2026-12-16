@@ -1,21 +1,22 @@
 import { expect, test } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { workflow } from "../support/engine/harness.js";
-import { actionRig, PLAN, seedGateRun, seedPlan } from "./rig.js";
+import { actionRig, PLAN, seedGateRun, seedPlan, seedTitle } from "./rig.js";
 
 const DELIVER = `name: deliver
 steps:
   - id: deliver
     actions:
       - commit_and_push: {}
-      - open_pull_request: { from: plan }
+      - open_pull_request: { from: pr-title, plan: plan }
       - set_marker: { marker: done }
       - clear_marker: { marker: running }
 `;
 
 test("[e2e-and-docs] a scripted run ends with a pushed branch, an opened PR, the done marker and a plan summary comment; a repeat changes nothing", async () => {
   const rig = await actionRig();
-  seedPlan(rig, { commitType: "feat" });
+  seedPlan(rig, { commitType: "docs" });
+  seedTitle(rig, { status: "pass", title: "feat: add export" });
   seedGateRun(rig, { name: "test", exitCode: 0, durationMs: 900 });
 
   const out = await executeRun(
@@ -42,7 +43,7 @@ test("[e2e-and-docs] a scripted run ends with a pushed branch, an opened PR, the
   };
   for (const [name, args] of [
     ["commit_and_push", {}],
-    ["open_pull_request", { from: "plan" }],
+    ["open_pull_request", { from: "pr-title", plan: "plan" }],
     ["set_marker", { marker: "done" }],
     ["clear_marker", { marker: "running" }],
   ] as const) {
@@ -107,7 +108,7 @@ steps:
     actions:
       - post_comment: { kind: text, text: hello }
       - commit_and_push: {}
-      - open_pull_request: { from: plan }
+      - open_pull_request: { from: pr-title, plan: plan }
       - set_marker: { marker: done }
 `,
         "deliver",

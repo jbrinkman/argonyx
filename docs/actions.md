@@ -34,7 +34,7 @@ Every comment ends with the line `argonyx-run: <runId>/<actionKey>` and passes t
 
 ## Actions
 
-Where an action reads a step it takes `from: <step id>`. For `plan_summary`, `open_pull_request`, `create_issues` and `follow_ups` the default is the workflow's first `plan` step. For `update_issue` and `intake_questions` it is the step named `intake`.
+Where an action reads a step it takes `from: <step id>`. For `plan_summary`, `create_issues` and `follow_ups` the default is the workflow's first `plan` step. `open_pull_request` takes `from` for the title step (default `pr-title`) and `plan` for the plan that builds the body (default the workflow's first `plan` step). For `update_issue` and `intake_questions` it is the step named `intake`.
 
 An action that returns `ok: false` fails its step with the reason; the run ends `failed` and the workflow's `on_failure` actions run. The reason, with details, is in the step result.
 
@@ -72,9 +72,9 @@ Argonyx stores no credentials. The push uses your own git credential setup; no t
 
 ### `open_pull_request`
 
-`{ from? }`. It looks for an existing PR for the branch and opens one only when there is none, against the default branch.
+`{ from?, plan? }`. `from` names the step that returns the title (default `pr-title`); `plan` names the plan step whose plan builds the body (default the workflow's first `plan` step). It looks for an existing PR for the branch and opens one only when there is none, against the default branch.
 
-- **Title:** `<commit_type>: <subject>`, a valid Conventional Commit, because PRs are squash-merged with the title as the commit message. `commit_type` is the accepted plan's (default `chore`). The subject is the issue title, trimmed, with the first letter lowercased unless the second character is also uppercase (`Add export` → `add export`, `API change` stays), no trailing period, cut at a word boundary so the title is at most 72 characters.
+- **Title:** written by the `pr-title` step (the `validator` agent, in PR title mode) from the issue text and the paths changed by the whole PR, and from nothing else. The step's `title` result is read from the `from` step (default `pr-title`). A title that is a Conventional Commit header (type `feat`, `fix`, `refactor`, `docs`, `test`, `perf`, `build`, `ci`, or `chore`, optional scope and `!`, non-blank subject) of at most 72 characters is used as is, because PRs are squash-merged with the title as the commit message. A missing or invalid title falls back to `chore: <subject>` (a non-string `title` never gets this far: the validator's result schema rejects it, the step retries, and it fails only when its attempts run out), where the subject is the issue title, trimmed, with the first letter lowercased unless the second character is also uppercase (`Add export` → `add export`, `API change` stays), no trailing period, cut at a word boundary so the title is at most 72 characters. The fallback does not fail the action. The plan's `commit_type` and the run's commit messages do not affect the title.
 - **Body:** built only from stored artifacts: `## Summary` (the plan summary), `## Tasks` (each task and whether `execute_plan` completed it), `## Acceptance` (each coverage entry and the tasks that deliver it), `## Validation` (the latest recorded result of each gate: name, pass or fail, duration), then the code host's closing reference on its own line and `argonyx-run: <runId>/pr`. The whole text is redacted. Agent chat never reaches it.
 
 The result detail is `{ url }`.

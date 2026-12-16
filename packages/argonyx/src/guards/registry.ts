@@ -10,6 +10,7 @@ import {
 } from "./gate-guards.js";
 import { noBinariesGuard } from "./no-binaries.js";
 import { pauseOnReplanGuard } from "./pause-on-replan.js";
+import { prChangesGuard } from "./pr-changes.js";
 import { schemaGuard } from "./schema.js";
 import { scopeGuard } from "./scope.js";
 
@@ -36,6 +37,8 @@ export function createGuardRegistry(options: GuardRegistryOptions): GuardRegistr
           return scopeGuard();
         case "no_binaries":
           return noBinariesGuard();
+        case "pr_changes":
+          return prChangesGuard(git);
         case "gates.after_each_task":
           return gateListGuard("after_each_task", git, exec);
         case "gates.final":

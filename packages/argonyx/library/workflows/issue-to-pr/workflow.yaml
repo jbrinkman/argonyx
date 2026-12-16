@@ -105,10 +105,18 @@ steps:
       - id: qa-needs-redesign
         if: ${{ steps.validate.result.status == 'replan' }}
         punch_out: qa-replan
+  - id: pr-title
+    agent: validator
+    guards:
+      pre:
+        - pr_changes
+      post:
+        - schema
   - id: deliver
     actions:
       - commit_and_push
-      - open_pull_request
+      - open_pull_request:
+          from: pr-title
       - create_issues:
           from: plan
       - post_comment:
