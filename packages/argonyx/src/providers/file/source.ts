@@ -1,6 +1,7 @@
 import { link, mkdir, readdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "../../logger.js";
+import { withAiPrefix } from "../comment-prefix.js";
 import { isProviderError, ProviderError } from "../errors.js";
 import type {
   Comment,
@@ -167,7 +168,12 @@ export class FileIssueSource implements IssueSource {
   }
 
   async postComment(key: string, body: string): Promise<Comment> {
-    const comment: FileComment = { id: "", createdAt: "", author: ACTOR, body: body.trim() };
+    const comment: FileComment = {
+      id: "",
+      createdAt: "",
+      author: ACTOR,
+      body: withAiPrefix(body).trim(),
+    };
     await this.mutate(key, (issue) => {
       const ids = issue.comments.map((c) => Number.parseInt(c.id, 10)).filter(Number.isFinite);
       comment.id = String(Math.max(0, ...ids) + 1);

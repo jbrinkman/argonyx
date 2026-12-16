@@ -235,7 +235,7 @@ describe("GithubIssueSource bodies and comments", () => {
       "-F",
       "body=@-",
     ]);
-    expect(calls[0]?.opts?.input).toBe(SECRET_BODY);
+    expect(calls[0]?.opts?.input).toBe(`[AI] ${SECRET_BODY}`);
   });
 
   it("findComment returns the first comment whose body contains the text", async () => {

@@ -268,7 +268,7 @@ test("[run-end] a pause posts one comment, sets needs-human, clears running, rel
   expect(comments).toHaveLength(1);
   // [AC6] The pause comment opens with the punch-out kind and the message, then the punch-out name in Details.
   const pause = comments[0] ?? "";
-  expect(pause.split("\n")[0]).toBe(COMMENT_HEADERS.punch_out);
+  expect(pause.split("\n")[0]).toBe(`[AI] ${COMMENT_HEADERS.punch_out}`);
   const at = pause.indexOf(`\n${DETAILS_HEADING}\n`);
   expect(pause.slice(0, at)).toContain("Approve the work?");
   expect(pause.slice(0, at)).not.toContain("approve");

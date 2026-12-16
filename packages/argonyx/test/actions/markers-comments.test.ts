@@ -45,9 +45,10 @@ describe("marker actions (R1)", () => {
   });
 });
 
-const PUNCH_OUT_HEADER = "Argonyx paused this issue and needs you to act.";
-const FAILURE_HEADER = "Argonyx run failed.";
-const NOTE_HEADER = "Information from Argonyx, nothing to do.";
+// The first line of every comment is the AI prefix followed by the kind header.
+const PUNCH_OUT_HEADER = "[AI] Argonyx paused this issue and needs you to act.";
+const FAILURE_HEADER = "[AI] Argonyx run failed.";
+const NOTE_HEADER = "[AI] Information from Argonyx, nothing to do.";
 /** The text before the Details heading, which holds plain words only. */
 const prose = (body: string) => body.split("\nDetails\n")[0] ?? "";
 

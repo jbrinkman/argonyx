@@ -199,12 +199,12 @@ test("[e2e-selfhost-readiness] a blocked plan in the built-in workflow posts the
   await t.settle("paused");
   expect(await t.rig.markers()).toContain("needs-human");
   const questions = (await t.rig.comments()).find((c) => c.includes("Questions:")) ?? "";
-  expect(questions.split("\n")[0]).toBe("Argonyx paused this issue and needs you to act.");
+  expect(questions.split("\n")[0]).toBe("[AI] Argonyx paused this issue and needs you to act.");
   expect(questions).toContain("Questions:\n1. Which columns belong in the CSV?");
   expect(t.ran()).toContain("ask-questions");
   // The pause comment opens with the punch-out kind and names the punch-out in its Details.
   const pause = (await t.rig.comments()).find((c) => c.includes("Punch-out: plan-needs-input"));
-  expect(pause?.split("\n")[0]).toBe("Argonyx paused this issue and needs you to act.");
+  expect(pause?.split("\n")[0]).toBe("[AI] Argonyx paused this issue and needs you to act.");
   expect(t.rig.scripted.callsFor("builder")).toHaveLength(0);
   expect(t.branches()).toHaveLength(0);
 });

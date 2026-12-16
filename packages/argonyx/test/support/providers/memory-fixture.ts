@@ -5,6 +5,7 @@
  * implementation and fail broken ones. The real implementations are the file provider (spec 06)
  * and the gh provider (spec 07).
  */
+import { withAiPrefix } from "../../../src/providers/comment-prefix.js";
 import { ProviderError, type ProviderErrorKind } from "../../../src/providers/errors.js";
 import type {
   CodeHost,
@@ -265,10 +266,12 @@ export class MemoryIssueSource implements IssueSource {
   async postComment(key: string, body: string): Promise<Comment> {
     this.guard();
     const issue = this.requireOrSilent(key);
-    if (!issue) return { id: "none", body, createdAt: this.clock.now() };
+    // Like every provider, the fixture adds the AI prefix to the first line of a posted comment.
+    const prefixed = withAiPrefix(body);
+    if (!issue) return { id: "none", body: prefixed, createdAt: this.clock.now() };
     if (this.flaws.has("postCommentNotStored"))
-      return { id: "ghost", body, createdAt: this.clock.now() };
-    return this.addComment(key, body, "argonyx");
+      return { id: "ghost", body: prefixed, createdAt: this.clock.now() };
+    return this.addComment(key, prefixed, "argonyx");
   }
 
   async findComment(key: string, containing: string): Promise<Comment | null> {

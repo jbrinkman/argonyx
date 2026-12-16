@@ -1,4 +1,5 @@
 import type { Logger } from "../../logger.js";
+import { withAiPrefix } from "../comment-prefix.js";
 import { ProviderError } from "../errors.js";
 import type { ExecFn } from "../registry.js";
 import type {
@@ -175,7 +176,7 @@ export class GithubIssueSource implements IssueSource {
     const stdout = await this.gh(
       "postComment",
       ["api", `repos/${this.slug}/issues/${key}/comments`, "-X", "POST", "-F", "body=@-"],
-      body,
+      withAiPrefix(body),
     );
     const comment = commentOfRest(parseJson("postComment", stdout));
     if (comment === undefined)
