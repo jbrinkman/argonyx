@@ -67,10 +67,12 @@ steps:
       on_exhausted: fail
   - id: build
     execute_plan: plan
+  - id: pr-title
+    agent: validator
   - id: deliver
     actions:
       - commit_and_push: {}
-      - open_pull_request: {}
+      - open_pull_request: { from: pr-title }
       - set_marker: { marker: done }
 on_failure:
   actions:
@@ -222,6 +224,7 @@ export function seedPlan(
   options: {
     plan?: Record<string, unknown>;
     commitType?: string;
+    commitMessage?: string;
     revision?: number;
     completed?: string[];
   } = {},
@@ -232,6 +235,7 @@ export function seedPlan(
     risk: "low",
     summary: "architect summary",
     ...(options.commitType ? { commit_type: options.commitType } : {}),
+    ...(options.commitMessage ? { commit_message: options.commitMessage } : {}),
     task_count: 2,
     follow_up_count: Array.isArray(plan.follow_ups) ? plan.follow_ups.length : 0,
   });
@@ -248,6 +252,14 @@ export function seedPlan(
     revisions: options.revision ?? 1,
   });
   return stepId;
+}
+
+/** The validator's result for the `pr-title` step, as the engine stores an agent result. */
+export function seedTitle(
+  rig: Pick<ActionRig, "store" | "runId">,
+  result: Record<string, unknown> = { status: "pass", title: "feat: add export" },
+): string {
+  return recordStep(rig.store, rig.runId, "pr-title", "agent", result);
 }
 
 export function seedGateRun(

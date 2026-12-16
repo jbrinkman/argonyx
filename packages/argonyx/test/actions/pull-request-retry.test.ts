@@ -48,7 +48,7 @@ describe("open_pull_request retry (pr-retry)", () => {
     const rig = await actionRig();
     seedPlan(rig, { commitType: "feat" });
     const opens = failingOpens(rig, [transient()]);
-    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+    const done = settle(rig.run("open_pull_request", {}));
 
     await vi.advanceTimersByTimeAsync(0);
     expect(opens.calls).toHaveLength(1);
@@ -68,7 +68,7 @@ describe("open_pull_request retry (pr-retry)", () => {
     const rig = await actionRig();
     seedPlan(rig);
     const opens = failingOpens(rig, [transient(), transient(), transient()]);
-    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+    const done = settle(rig.run("open_pull_request", {}));
 
     await vi.advanceTimersByTimeAsync(0);
     expect(opens.calls).toHaveLength(1);
@@ -105,7 +105,7 @@ describe("open_pull_request retry (pr-retry)", () => {
         retryAfterMs: 10_000,
       }),
     ]);
-    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+    const done = settle(rig.run("open_pull_request", {}));
 
     await vi.advanceTimersByTimeAsync(0);
     expect(opens.calls).toHaveLength(1);
@@ -124,7 +124,7 @@ describe("open_pull_request retry (pr-retry)", () => {
         retryAfterMs: 500,
       }),
     ]);
-    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+    const done = settle(rig.run("open_pull_request", {}));
 
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(1999);
@@ -141,7 +141,7 @@ describe("open_pull_request retry (pr-retry)", () => {
       rig,
       Array.from({ length: 8 }, () => transient()),
     );
-    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+    const done = settle(rig.run("open_pull_request", {}));
     const waits = [2000, 4000, 8000, 16_000, 32_000, 60_000, 60_000];
 
     await vi.advanceTimersByTimeAsync(0);
@@ -174,7 +174,7 @@ describe("open_pull_request retry (pr-retry)", () => {
     const opens = failingOpens(rig, [
       new ProviderError("unauthorized", "openPullRequest: gh is not authenticated (exit 4)"),
     ]);
-    const out = await settle(rig.run("open_pull_request", { from: "plan" }));
+    const out = await settle(rig.run("open_pull_request", {}));
 
     expect(opens.calls).toHaveLength(1);
     expect(out.ok).toBe(false);
@@ -195,7 +195,7 @@ describe("open_pull_request retry (pr-retry)", () => {
       if (calls === 1) throw transient();
       return pr;
     };
-    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+    const done = settle(rig.run("open_pull_request", {}));
     await vi.advanceTimersByTimeAsync(2000);
 
     expect(await done).toMatchObject({
@@ -212,7 +212,7 @@ describe("open_pull_request retry (pr-retry)", () => {
     failingOpens(rig, [
       new ProviderError("unauthorized", "openPullRequest: gh is not authenticated (exit 4)"),
     ]);
-    const out = await settle(rig.run("open_pull_request", { from: "plan" }));
+    const out = await settle(rig.run("open_pull_request", {}));
 
     expect(out.ok).toBe(false);
     if (out.ok) throw new Error("expected the run to fail");
@@ -226,7 +226,7 @@ describe("open_pull_request retry (pr-retry)", () => {
     const rig = await actionRig({ deliveryAttempts: 1 });
     seedPlan(rig);
     failingOpens(rig, [transient()]);
-    const out = await settle(rig.run("open_pull_request", { from: "plan" }));
+    const out = await settle(rig.run("open_pull_request", {}));
 
     if (out.ok) throw new Error("expected the run to fail");
     expect((out.error as ProviderError).message).not.toContain("was not opened");
@@ -242,7 +242,7 @@ describe("open_pull_request retry (pr-retry)", () => {
         retryAfterMs: wait,
       }),
     ]);
-    const done = settle(rig.run("open_pull_request", { from: "plan" }));
+    const done = settle(rig.run("open_pull_request", {}));
 
     await vi.advanceTimersByTimeAsync(wait - 1);
     expect(opens.calls).toHaveLength(1);
@@ -264,7 +264,7 @@ describe("open_pull_request retry (pr-retry)", () => {
 steps:
   - id: deliver
     actions:
-      - open_pull_request: { from: plan }
+      - open_pull_request: { from: pr-title }
 `,
           "deliver",
         ),

@@ -2,7 +2,9 @@ import { describe, expect, test } from "vitest";
 import { prTitle } from "../../src/actions/pull-request.js";
 import { validateCommitMessage } from "../../src/gates/commit-message.js";
 import { workflow } from "../support/engine/harness.js";
-import { actionRig, recordStep, seedGateRun, seedPlan } from "./rig.js";
+import { actionRig, recordStep, seedGateRun, seedPlan, seedTitle } from "./rig.js";
+
+const ALLOWED_TYPES = ["feat", "fix", "refactor", "docs", "test", "perf", "build", "ci", "chore"];
 
 describe("pull request title (D6)", () => {
   test.each([
@@ -43,25 +45,88 @@ describe("pull request title (D6)", () => {
   });
 });
 
-describe("open_pull_request (R4)", () => {
-  test("opens a PR against the default branch with the Conventional Commit title from the plan's commit_type", async () => {
+describe("open_pull_request title from the pr-title step (R4)", () => {
+  test("a valid title of at most 72 characters is the PR title unchanged", async () => {
     const rig = await actionRig();
     seedPlan(rig, { commitType: "feat" });
-    const out = await rig.run("open_pull_request", { from: "plan" });
+    seedTitle(rig, { status: "pass", title: "fix(report): stream the CSV export" });
+    const out = await rig.run("open_pull_request", {});
     expect(out).toMatchObject({ ok: true, detail: { url: "https://example.test/pr/1" } });
     expect(rig.host.opened).toHaveLength(1);
     expect(rig.host.opened[0]).toMatchObject({
       branch: "arg/1-add-export",
       base: "main",
-      title: "feat: add export",
+      title: "fix(report): stream the CSV export",
     });
   });
 
-  test("the commit type defaults to chore", async () => {
+  test("a title of exactly 72 characters is accepted", async () => {
     const rig = await actionRig();
     seedPlan(rig);
-    await rig.run("open_pull_request", { from: "plan" });
+    const title = `feat: ${"a".repeat(66)}`;
+    expect(title).toHaveLength(72);
+    seedTitle(rig, { status: "pass", title });
+    await rig.run("open_pull_request", {});
+    expect(rig.host.opened[0]?.title).toBe(title);
+  });
+
+  test.each([
+    ["a wrong type", { status: "pass", title: "release: add export" }],
+    ["a title over 72 characters", { status: "pass", title: `feat: ${"a".repeat(67)}` }],
+    ["an empty subject", { status: "pass", title: "feat: " }],
+    ["no colon after the type", { status: "pass", title: "feat add export" }],
+    ["a non-string title", { status: "pass", title: 42 }],
+    ["a title with no field", { status: "pass" }],
+  ])(
+    "%s yields the chore fallback from the issue subject and the action does not throw",
+    async (_label, result) => {
+      const rig = await actionRig();
+      seedPlan(rig, { commitType: "feat" });
+      seedTitle(rig, result);
+      const out = await rig.run("open_pull_request", {});
+      expect(out).toMatchObject({ ok: true, detail: { url: "https://example.test/pr/1" } });
+      expect(rig.host.opened[0]?.title).toBe("chore: add export");
+    },
+  );
+
+  test("a missing pr-title step yields the chore fallback from the issue subject", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, { commitType: "feat" });
+    const out = await rig.run("open_pull_request", {});
+    expect(out).toMatchObject({ ok: true });
     expect(rig.host.opened[0]?.title).toBe("chore: add export");
+  });
+
+  test("the title is read from the step named by from, defaulting to pr-title", async () => {
+    const rig = await actionRig();
+    seedPlan(rig);
+    recordStep(rig.store, rig.runId, "headline", "agent", {
+      status: "pass",
+      title: "docs: explain the export",
+    });
+    await rig.run("open_pull_request", { from: "headline" });
+    expect(rig.host.opened[0]?.title).toBe("docs: explain the export");
+  });
+
+  test("the title is independent of the plan's commit_type and of the commit messages", async () => {
+    const titles = new Set<string>();
+    for (const commitType of ALLOWED_TYPES) {
+      const rig = await actionRig();
+      seedPlan(rig, { commitType, commitMessage: `${commitType}: a commit message` });
+      seedTitle(rig, { status: "pass", title: "refactor: split the export writer" });
+      await rig.run("open_pull_request", {});
+      titles.add(rig.host.opened[0]?.title ?? "");
+    }
+    expect([...titles]).toEqual(["refactor: split the export writer"]);
+  });
+
+  test("the title is redacted before it is validated and sent", async () => {
+    const rig = await actionRig();
+    seedPlan(rig);
+    seedTitle(rig, { status: "pass", title: "fix: handle password=hunter2hunter2" });
+    await rig.run("open_pull_request", {});
+    expect(rig.host.opened[0]?.title).not.toContain("hunter2hunter2");
+    expect(rig.host.opened[0]?.title).toMatch(/^fix: /);
   });
 
   test("an existing PR for the branch is reused and no second PR is opened", async () => {
@@ -74,7 +139,7 @@ describe("open_pull_request (R4)", () => {
       body: "earlier",
     });
     rig.host.opened.length = 0;
-    const out = await rig.run("open_pull_request", { from: "plan" });
+    const out = await rig.run("open_pull_request", {});
     expect(out).toMatchObject({ ok: true, detail: { url: existing.url } });
     expect(rig.host.opened).toHaveLength(0);
   });
@@ -82,8 +147,9 @@ describe("open_pull_request (R4)", () => {
   test("a repeat opens nothing new and returns the same URL", async () => {
     const rig = await actionRig();
     seedPlan(rig);
-    const first = await rig.run("open_pull_request", { from: "plan" });
-    const second = await rig.run("open_pull_request", { from: "plan" });
+    seedTitle(rig);
+    const first = await rig.run("open_pull_request", {});
+    const second = await rig.run("open_pull_request", {});
     expect(second).toEqual(first);
     expect(rig.host.opened).toHaveLength(1);
     expect(rig.intents().filter((i) => i.action_key === "pr")).toHaveLength(1);
@@ -92,9 +158,10 @@ describe("open_pull_request (R4)", () => {
   test("the body has Summary, Tasks, Acceptance and Validation from stored artifacts and the closing reference on its own line", async () => {
     const rig = await actionRig();
     seedPlan(rig, { completed: ["build"] });
+    seedTitle(rig);
     seedGateRun(rig, { name: "lint", exitCode: 0, durationMs: 1200 });
     seedGateRun(rig, { name: "test", exitCode: 1, durationMs: 34_000 });
-    await rig.run("open_pull_request", { from: "plan" });
+    await rig.run("open_pull_request", {});
     const body = rig.host.opened[0]?.body ?? "";
     const lines = body.split("\n");
     expect(lines).toContain("## Summary");
@@ -108,13 +175,14 @@ describe("open_pull_request (R4)", () => {
     expect(lines).toContain("## Validation");
     expect(body).toContain("lint: pass (1.2s)");
     expect(body).toContain("test: fail (34.0s)");
-    expect(lines).toContain("Closes #" + rig.key);
+    expect(lines).toContain(`Closes #${rig.key}`);
     expect(lines.at(-1)).toBe(`argonyx-run: ${rig.runId}/pr`);
   });
 
   test("task statuses come from the execute_plan step that ran, not the first one declared", async () => {
     const rig = await actionRig();
     seedPlan(rig, { completed: ["build"] });
+    seedTitle(rig);
     const action = rig.registry.resolve("open_pull_request");
     if (!action) throw new Error("no open_pull_request action");
     // `fast` is declared first and was skipped (no recorded result); `build` ran.
@@ -138,13 +206,14 @@ steps:
         "build",
       ),
     };
-    await action.run(ctx, rig.deps, { from: "plan" });
+    await action.run(ctx, rig.deps, {});
     expect(rig.host.opened[0]?.body).toContain("build: implement the export (completed)");
   });
 
   test("when two execute_plan steps both ran, the statuses come from the later one", async () => {
     const rig = await actionRig();
     seedPlan(rig, { completed: ["build"] });
+    seedTitle(rig);
     // The second step ran after the first and finished the other task of the (revised) plan.
     recordStep(rig.store, rig.runId, "finish", "execute_plan", {
       status: "ok",
@@ -173,7 +242,7 @@ steps:
         "build",
       ),
     };
-    await action.run(ctx, rig.deps, { from: "plan" });
+    await action.run(ctx, rig.deps, {});
     const body = rig.host.opened[0]?.body ?? "";
     expect(body).toContain("validate: verify the export (completed)");
     expect(body).toContain("build: implement the export (not completed)");
@@ -182,22 +251,24 @@ steps:
   test("with no gate results the Validation section says so", async () => {
     const rig = await actionRig();
     seedPlan(rig);
-    await rig.run("open_pull_request", { from: "plan" });
+    seedTitle(rig);
+    await rig.run("open_pull_request", {});
     expect(rig.host.opened[0]?.body).toMatch(/## Validation\n+No gate results/);
   });
 
   test("the latest result of a gate is the one listed", async () => {
     const rig = await actionRig();
     seedPlan(rig);
+    seedTitle(rig);
     seedGateRun(rig, { name: "test", exitCode: 1, durationMs: 1000 });
     seedGateRun(rig, { name: "test", exitCode: 0, durationMs: 2000 });
-    await rig.run("open_pull_request", { from: "plan" });
+    await rig.run("open_pull_request", {});
     const body = rig.host.opened[0]?.body ?? "";
     expect(body).toContain("test: pass (2.0s)");
     expect(body).not.toContain("test: fail");
   });
 
-  test("the title and body are redacted", async () => {
+  test("the body is redacted", async () => {
     const rig = await actionRig();
     seedPlan(rig, {
       plan: {
@@ -215,23 +286,24 @@ steps:
         coverage: [{ requirement_id: "AC1", requirement: "r", tasks: ["build"] }],
       },
     });
-    await rig.run("open_pull_request", { from: "plan" });
+    seedTitle(rig);
+    await rig.run("open_pull_request", {});
     expect(rig.host.opened[0]?.body).not.toContain("hunter2hunter2");
   });
 
-  test("a secret in the issue title never reaches the PR title", async () => {
+  test("a secret in the issue title never reaches the PR title on the fallback path", async () => {
     const rig = await actionRig();
     seedPlan(rig);
     const action = rig.registry.resolve("open_pull_request");
     if (!action) throw new Error("no open_pull_request action");
     const ctx = { ...rig.ctx, input: { ...rig.ctx.input, title: "Fix password=hunter2hunter2" } };
-    await action.run(ctx, rig.deps, { from: "plan" });
+    await action.run(ctx, rig.deps, {});
     expect(rig.host.opened[0]?.title).not.toContain("hunter2hunter2");
   });
 
   test("a run with no accepted plan is an action failure", async () => {
     const rig = await actionRig();
-    expect(await rig.run("open_pull_request", { from: "plan" })).toMatchObject({
+    expect(await rig.run("open_pull_request", {})).toMatchObject({
       ok: false,
       detail: { reason: "no_plan" },
     });
