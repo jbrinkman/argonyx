@@ -47,7 +47,7 @@ steps:
         if: ${{ steps.plan.result.status == 'blocked' }}
         actions:
           - post_comment:
-              kind: plan_summary
+              kind: plan_questions
       - id: plan-questions
         if: ${{ steps.plan.result.status == 'blocked' }}
         punch_out: plan-needs-input

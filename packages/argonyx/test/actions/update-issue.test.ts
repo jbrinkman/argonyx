@@ -25,9 +25,12 @@ describe("update_issue (R5b)", () => {
     const issue = await rig.fx.source.getIssue(rig.key);
     expect(issue?.body.trim()).toBe(GOOD_ISSUE.trim());
     const [comment = ""] = await rig.comments();
-    expect(comment).toContain(
-      "Original issue text, preserved by Argonyx before standardizing the issue:",
-    );
+    // [AC1] the original-issue note says what happened and that the quoted text is the original.
+    expect(comment.split("\n")[0]).toBe("Information from Argonyx, nothing to do.");
+    expect(comment).toMatch(/did not follow the standard/);
+    expect(comment).toMatch(/rewrote it/);
+    expect(comment).toMatch(/issue body now holds the rewrite/);
+    expect(comment).toMatch(/text quoted below is the original/);
     expect(comment).toContain("Please add an export button.");
     expect(comment.trimEnd().split("\n").at(-1)).toBe(
       `argonyx-run: ${rig.runId}/comment:original_issue`,

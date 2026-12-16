@@ -198,9 +198,9 @@ test("[e2e-selfhost-readiness] a blocked plan in the built-in workflow posts the
   await t.rig.poll();
   await t.settle("paused");
   expect(await t.rig.markers()).toContain("needs-human");
-  expect((await t.rig.comments()).join("\n")).toContain(
-    "Questions:\n1. Which columns belong in the CSV?",
-  );
+  const questions = (await t.rig.comments()).find((c) => c.includes("Questions:")) ?? "";
+  expect(questions.split("\n")[0]).toBe("Argonyx paused this issue and needs you to act.");
+  expect(questions).toContain("Questions:\n1. Which columns belong in the CSV?");
   expect(t.ran()).toContain("ask-questions");
   expect((await t.rig.comments()).join("\n")).toContain("Paused at punch-out `plan-needs-input`");
   expect(t.rig.scripted.callsFor("builder")).toHaveLength(0);

@@ -19,7 +19,7 @@ test("[registry-and-wiring] the manager builds engine deps with the real action 
   expect(rig.settled.at(-1)?.outcome).toBe("success");
   expect(await rig.markers()).toContain("done");
   const comments = await rig.comments();
-  expect(comments.some((c) => c.startsWith("all done"))).toBe(true);
+  expect(comments.some((c) => c.includes("all done"))).toBe(true);
   // The workflow action and the manager share canonical keys: the issue was written once.
   expect(
     rig.store.exportRun(started.runId)?.intents.filter((i) => i.action_key === "marker:set:done"),
