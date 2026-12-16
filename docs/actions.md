@@ -34,7 +34,7 @@ Every comment ends with the line `argonyx-run: <runId>/<actionKey>` and passes t
 
 ## Actions
 
-Where an action reads a step it takes `from: <step id>`. For `plan_summary`, `create_issues` and `follow_ups` the default is the workflow's first `plan` step. `open_pull_request` takes `from` for the title step (default `pr-title`) and `plan` for the plan that builds the body (default the workflow's first `plan` step). For `update_issue` and `intake_questions` it is the step named `intake`.
+Where an action reads a step it takes `from: <step id>`. For `plan_questions`, `create_issues` and `follow_ups` the default is the workflow's first `plan` step. `open_pull_request` takes `from` for the title step (default `pr-title`) and `plan` for the plan that builds the body (default the workflow's first `plan` step). For `update_issue` and `intake_questions` it is the step named `intake`.
 
 An action that returns `ok: false` fails its step with the reason; the run ends `failed` and the workflow's `on_failure` actions run. The reason, with details, is in the step result.
 
@@ -48,13 +48,15 @@ An action that returns `ok: false` fails its step with the reason; the run ends 
 
 | Kind | Body | Key |
 |---|---|---|
-| `plan_summary` | The accepted plan's summary, tasks, open questions, follow-up count and revision. For a blocked plan: the architect's summary and numbered questions only. | `comment:plan_summary:<hash12>` |
+| `plan_questions` | The blocked-plan questions, a punch-out: the architect's summary and numbered questions, then how to resume (answer in a comment, then remove `needs-human`). An accepted plan posts nothing; the pull request body is its record. | `comment:plan_questions:<hash12>` |
 | `follow_ups` | The follow-up issues `create_issues` made. Does nothing when none were created. | `comment:follow_ups` |
 | `intake_questions` | The intake agent's summary and numbered questions, with the instruction to answer and remove `needs-human`. | `comment:intake_questions:<hash12>` |
-| `failure` | The failure reason, origin step and run id, and any limit notice. Only in `on_failure`. | `comment:failure` |
+| `failure` | A plain explanation of the failure and how to re-add the trigger label, then the reason, origin step and run id under Details, and any limit notice. Only in `on_failure`. | `comment:failure` |
 | `text` | The literal `text`. | `comment:text:<stepId>:<index>` |
 
-`<hash12>` is the first 12 hex characters of the sha-256 of the comment text, so a blocked-plan comment and the later accepted-plan comment are different intents, and a repeat of the same text is not posted twice.
+`<hash12>` is the first 12 hex characters of the sha-256 of the comment text, so a repeat of the same text is not posted twice.
+
+`plan_summary` was renamed to `plan_questions` with no alias. A workflow that still names `plan_summary` is refused at validation (`retired_comment_kind`) and, if it gets past validation, at run time (`unsupported_kind`), and the error names `plan_questions`.
 
 A `text` comment in a step inside a `loop` is keyed per iteration: the key is `comment:text:<loop iteration path>/<stepId>:<index>`, so each pass posts its own comment while a retry of the same pass posts nothing new.
 

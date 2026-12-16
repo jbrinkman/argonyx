@@ -38,6 +38,32 @@ When a run fails with `provider_unavailable` and an earlier run in its `previous
 
 Every external write goes through an intent row (`withIntent`) keyed by run and action key, so a crash never duplicates a marker or comment. Each comment ends with `argonyx-run: <runId>/<actionKey>`, which is how recovery finds it. A marker the manager toggles more than once in a run (`running` and `needs-human` across a pause and resume) carries an epoch suffix, the number of pauses and resumes so far, so an earlier `done` intent does not hide a later write.
 
+## Comments
+
+Every comment Argonyx posts on an issue has the same shape, and its first line says which of three kinds it is:
+
+1. The first line: the kind header.
+2. A plain explanation of why the comment was posted.
+3. The next step: what the reader must do, or that nothing is needed.
+4. A `Details` section with codes, step paths and identifiers (when there are any).
+5. The trailer line, last. A comment a run posts ends with `argonyx-run: <runId>/<actionKey>`. An admission notice, posted before any run exists, ends with `argonyx-admission: <reason>:<key>` (see [the watcher](watcher.md)). Recovery and the watcher find their own comments by these lines, so their format does not change.
+
+Text is built by code from typed fields and constants. No model writes it, and every section passes through the redaction filter.
+
+| Kind (first line) | Meaning | What the reader does |
+|---|---|---|
+| **Argonyx paused this issue and needs you to act.** (punch-out) | The run paused at a punch-out and set `needs-human`. The explanation says what it needs. | Do what the next step says, then remove `needs-human` to resume. |
+| **Argonyx run failed.** (failure) | The run ended `failed`. Argonyx stopped it and will not continue it. | Fix the problem the explanation names if it is still there, then re-add the trigger label to start a new run. |
+| **Information from Argonyx, nothing to do.** (note) | Argonyx is reporting something the reader could not see otherwise. | Nothing, unless the text itself asks for something. |
+
+The kinds, by comment:
+
+- **Punch-out.** The blocked-plan questions (`plan_questions`, from the `ask-questions` step of `issue-to-pr`): the architect's summary and numbered questions, then how to resume (answer in a comment on the issue, then remove `needs-human`). The intake questions (`intake_questions`) have the same shape. The pause comment itself: the punch-out's plain message as the next step, with `Punch-out: <name>` and `Step: <id>` under Details. The admission notices for a crash loop or a repeated failure also pause the issue.
+- **Failure.** The failure comment from `post_comment: { kind: failure }` and the manager's own failure comments: the worktree, marker, setup, definition and engine failures, and the workflow's `failure` comment. The explanation comes from a table of known reason codes (`FAILURE_REASONS` in `comment-shape.ts`). A reason code with no entry gets a generic explanation and the same retry step, so no failure comment is left without one. Details hold the run id, the reason code, the origin step, any error text, and any limit notice. Failure comments never say how to resume a punch-out; they say to re-add the trigger label. The bad-dependency and missing-workflow admission notices are failure notices too.
+- **Note.** The original-issue comment (the issue did not follow the standard structure, Argonyx rewrote it, the body now holds the rewrite, and the quoted text below is the original), the follow-up issues created from the plan (`follow_ups`), and a workflow `text` comment. An accepted plan posts no comment; the pull request body is its record.
+
+A `plan_summary` comment no longer exists. It was renamed to `plan_questions`, and a workflow that still names the old kind is refused. See [actions](actions.md).
+
 ## Caps
 
 A global cap and a per-project cap (user settings `concurrency.global` and `concurrency.per_project`; a project may lower its cap but never raise it above the global one). A paused run holds no slot. A cap wait is logged and recorded as a limit event, never posted on the issue. The `no_capacity` result names the cap, its running count and value, and the setting.
