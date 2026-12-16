@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { snapshotWorktree } from "../../src/gates/snapshot.js";
-import { gitWorktree } from "../../src/plan/worktree.js";
+import { gitWorktree, restoreRefName } from "../../src/plan/worktree.js";
 import { tempRepo, write } from "../support/fake-repo-fixture.js";
 
 // `Worktree.restore` is built on `Git`, so these run against FakeGit; the real `read-tree` is
@@ -99,4 +99,28 @@ test("[worktree] restore fails when a file the attempt hid with its own ignore r
 
   const out = await worktree.restore(dir, recorded.tree);
   expect(out).toEqual({ ok: false, error: expect.stringContaining("stray.log") });
+});
+
+test("[worktree] pin keeps a fingerprint under the run's restore ref; unpin removes it", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  expect(await worktree.pin(dir, "run-1", recorded.tree)).toEqual({ ok: true });
+  expect(git.repoAt(dir).pins.get(restoreRefName("run-1"))).toBe(recorded.tree);
+  expect(await worktree.unpin(dir, "run-1")).toEqual({ ok: true });
+  expect(git.repoAt(dir).pins.has(restoreRefName("run-1"))).toBe(false);
+});
+
+test("[worktree] a refused pin or unpin is returned as { ok: false, error }, not thrown", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  // A tree git does not have is refused by update-ref.
+  const refused = await worktree.pin(dir, "run-1", "1".repeat(40));
+  expect(refused.ok).toBe(false);
+  git.failOn("unpinRef", "fatal: cannot lock ref");
+  expect(await worktree.unpin(dir, "run-1")).toEqual({
+    ok: false,
+    error: expect.stringContaining("cannot lock ref"),
+  });
 });

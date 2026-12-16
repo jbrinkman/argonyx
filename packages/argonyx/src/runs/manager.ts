@@ -16,6 +16,7 @@ import type { ProcessRunner } from "../gates/process.js";
 import { runGates } from "../gates/runner.js";
 import type { Git } from "../git/types.js";
 import { renderFinalFindings } from "../plan/findings.js";
+import { restoreRefName } from "../plan/worktree.js";
 import type { Issue, Marker } from "../providers/types.js";
 import { buildEngineDeps, checkRunDefinitions } from "./engine-wiring.js";
 import { errorText } from "./errors.js";
@@ -773,11 +774,29 @@ export class RunManager {
         ...(cancellation?.actor !== undefined ? { actor: cancellation.actor } : {}),
       });
     }
+    await this.unpinRestore(active.project.repoPath, active.runId);
     active.releaseSlot();
     const epoch = this.phase(active.runId);
     await this.mark(active, "clear", "running", epoch);
     await this.mark(active, "clear", "needs-human", epoch);
     active.finish("cancelled");
+  }
+
+  /**
+   * Removes the run's restore ref (a scope pause pins its saved tree there). Refs are shared by every
+   * worktree of the repository, so the repository path works whether or not the worktree is still
+   * there. A refused removal is logged: the cancellation never depends on it.
+   */
+  private async unpinRestore(repoPath: string, runId: string): Promise<void> {
+    try {
+      const out = await this.git.unpinRef(repoPath, restoreRefName(runId));
+      if (!out.ok) {
+        this.deps.logger.warn({ run_id: runId }, `could not remove restore ref: ${out.error}`);
+      }
+    } catch (error) {
+      // A git timeout or spawn failure rejects; the cancellation must still finish.
+      this.deps.logger.warn({ run_id: runId }, `could not remove restore ref: ${errorText(error)}`);
+    }
   }
 
   /** A shutdown or lost run: clear `running` and discard the worktree and its unpushed branch. */
@@ -1149,6 +1168,7 @@ export class RunManager {
       ...(actor !== undefined ? { actor } : {}),
     });
     if (!project) return;
+    await this.unpinRestore(project.repoPath, runId);
     const stub = this.stubActive(project, run);
     const epoch = this.phase(runId);
     await this.mark(stub, "clear", "running", epoch);

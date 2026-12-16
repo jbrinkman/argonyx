@@ -879,3 +879,138 @@ describe("all errors are reported together (D11)", () => {
 });
 
 void RESULT_SCHEMA;
+
+describe("rule 6: list-form if and loop-body reads of a later step", () => {
+  const agents = { a: agentMd("a") };
+  const wf = (...l: string[]) => validate({ agents, workflows: { w: lines(...l) } });
+
+  // [engine-conditions] a list-form `if` is accepted when every item is a valid condition on an earlier step.
+  it("accepts a list-form if whose items all reference earlier steps", async () => {
+    const result = await wf(
+      "name: w",
+      "steps:",
+      "  - id: first",
+      "    agent: a",
+      "  - id: second",
+      "    agent: a",
+      "    if:",
+      "      - \"${{ steps.first.result.status == 'pass' }}\"",
+      "      - \"${{ steps.first.result.status != 'fail' }}\"",
+    );
+    expect(result.errors).toEqual([]);
+  });
+
+  // [engine-conditions] every item of a list-form `if` is checked, not only the first.
+  it("rejects a list-form if when a later item does not parse", async () => {
+    const result = await wf(
+      "name: w",
+      "steps:",
+      "  - id: first",
+      "    agent: a",
+      "  - id: second",
+      "    agent: a",
+      "    if:",
+      "      - \"${{ steps.first.result.status == 'pass' }}\"",
+      "      - steps.first.result.status == 'pass'",
+    );
+    expect(codes(result)).toContain("invalid_condition");
+  });
+
+  // [engine-conditions] every item of a list-form `if` is checked against the step it names.
+  it("rejects a list-form if whose item references a later step", async () => {
+    const result = await wf(
+      "name: w",
+      "steps:",
+      "  - id: first",
+      "    agent: a",
+      "  - id: second",
+      "    agent: a",
+      "    if:",
+      "      - \"${{ steps.first.result.status == 'pass' }}\"",
+      "      - \"${{ steps.third.result.status == 'pass' }}\"",
+      "  - id: third",
+      "    agent: a",
+    );
+    expect(codes(result)).toContain("condition_later_step");
+  });
+
+  // [engine-conditions] an empty list is not a condition list.
+  it("rejects an empty list-form if", async () => {
+    const result = await wf(
+      "name: w",
+      "steps:",
+      "  - id: first",
+      "    agent: a",
+      "  - id: second",
+      "    agent: a",
+      "    if: []",
+    );
+    expect(codes(result)).toContain("invalid_field");
+  });
+
+  // [engine-conditions] a loop body step may reference a later step of the same loop.
+  it("accepts a loop body step that reads a later step of the same loop", async () => {
+    const result = await wf(
+      "name: w",
+      "steps:",
+      "  - loop: qa",
+      "    max_iterations: 2",
+      "    until: \"${{ steps.review.result.status == 'pass' }}\"",
+      "    on_exhausted: fail",
+      "    steps:",
+      "      - id: fix",
+      "        agent: a",
+      "        if: \"${{ steps.review.result.status == 'fail' }}\"",
+      "      - id: review",
+      "        agent: a",
+    );
+    expect(result.errors).toEqual([]);
+  });
+
+  // [engine-conditions] a loop body step may not read a later step outside its loop.
+  it("rejects a loop body step that reads a later step after the loop", async () => {
+    const result = await wf(
+      "name: w",
+      "steps:",
+      "  - loop: qa",
+      "    max_iterations: 2",
+      "    until: \"${{ steps.review.result.status == 'pass' }}\"",
+      "    on_exhausted: fail",
+      "    steps:",
+      "      - id: fix",
+      "        agent: a",
+      "        if: \"${{ steps.after.result.status == 'fail' }}\"",
+      "      - id: review",
+      "        agent: a",
+      "  - id: after",
+      "    agent: a",
+    );
+    expect(codes(result)).toContain("condition_later_step");
+  });
+
+  // [engine-conditions] a loop body step may not read a later step inside another loop.
+  it("rejects a loop body step that reads a later step in another loop", async () => {
+    const result = await wf(
+      "name: w",
+      "steps:",
+      "  - loop: qa",
+      "    max_iterations: 2",
+      "    until: \"${{ steps.review.result.status == 'pass' }}\"",
+      "    on_exhausted: fail",
+      "    steps:",
+      "      - id: fix",
+      "        agent: a",
+      "        if: \"${{ steps.other.result.status == 'fail' }}\"",
+      "      - id: review",
+      "        agent: a",
+      "  - loop: second",
+      "    max_iterations: 2",
+      "    until: \"${{ steps.other.result.status == 'pass' }}\"",
+      "    on_exhausted: fail",
+      "    steps:",
+      "      - id: other",
+      "        agent: a",
+    );
+    expect(codes(result)).toContain("condition_later_step");
+  });
+});

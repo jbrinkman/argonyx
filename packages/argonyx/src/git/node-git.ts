@@ -196,6 +196,12 @@ export function nodeGit(): Git {
     async restoreTree(cwd, tree) {
       return outcome(await run(cwd, ["read-tree", "--reset", "-u", tree]));
     },
+    async pinTree(cwd, ref, tree) {
+      return outcome(await run(cwd, ["update-ref", ref, tree]));
+    },
+    async unpinRef(cwd, ref) {
+      return outcome(await run(cwd, ["update-ref", "-d", ref]));
+    },
     async readTree(cwd, ref, indexFile) {
       return outcome(await run(cwd, ["read-tree", ref], indexEnv(indexFile)));
     },

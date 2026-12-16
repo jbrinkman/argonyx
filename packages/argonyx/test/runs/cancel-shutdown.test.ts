@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { expect, test } from "vitest";
 import { COMMENT_HEADERS } from "../../src/actions/comment-shape.js";
+import { GitError } from "../../src/git/types.js";
+import { restoreRefName } from "../../src/plan/worktree.js";
 import { ignoresAbort, makeRig, PAUSING, waitFor } from "./rig.js";
 
 const HANG = { worker: [{ hang: true as const }] };
@@ -88,6 +90,72 @@ test("[cancel-shutdown] a cancel that arrives while the pause is being projected
   expect(await rig.markers()).toEqual(["trigger"]);
   expect(rig.scheduler.running()).toBe(0);
   expect(rig.settled).toEqual([{ runId: r.runId, outcome: "cancelled" }]);
+});
+
+test("[cancel-shutdown] cancelling a paused run removes its restore ref", async () => {
+  const rig = await makeRig({
+    workflow: PAUSING,
+    script: { worker: [{ ok: { status: "pass" } }] },
+  });
+  const r = await rig.manager.start(rig.project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await rig.manager.whenIdle();
+  expect(rig.store.getRunState(r.runId)).toBe("paused");
+  // The engine pins the saved scope tree at a scope pause; the pause itself is not scope-driven here.
+  const pins = rig.git.repoAt(rig.repo).pins;
+  pins.set(restoreRefName(r.runId), "tree-saved-at-pause");
+  await rig.manager.cancel(r.runId, "no longer wanted");
+  expect(rig.store.getRunState(r.runId)).toBe("cancelled");
+  expect(pins.has(restoreRefName(r.runId))).toBe(false);
+});
+
+test("[cancel-shutdown] a cancel that arrives while the pause is being projected removes the restore ref", async () => {
+  const rig = await makeRig({
+    workflow: PAUSING,
+    script: { worker: [{ ok: { status: "pass" } }] },
+  });
+  let reached = false;
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const source = Object.create(rig.project.issueSource);
+  source.postComment = async (key: string, body: string) => {
+    if (body.startsWith(COMMENT_HEADERS.punch_out)) {
+      reached = true;
+      await gate;
+    }
+    return rig.project.issueSource.postComment(key, body);
+  };
+  const project = { ...rig.project, issueSource: source };
+  const r = await rig.manager.start(project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await waitFor(() => reached, "the pause comment write");
+  const pins = rig.git.repoAt(rig.repo).pins;
+  pins.set(restoreRefName(r.runId), "tree-saved-at-pause");
+  const cancelling = rig.manager.cancel(r.runId, "operator asked");
+  release();
+  await cancelling;
+  await rig.manager.whenIdle();
+  expect(rig.store.getRunState(r.runId)).toBe("cancelled");
+  expect(pins.has(restoreRefName(r.runId))).toBe(false);
+});
+
+test("[cancel-shutdown] cancelling a paused run still finishes when removing the restore ref throws", async () => {
+  const rig = await makeRig({
+    workflow: PAUSING,
+    script: { worker: [{ ok: { status: "pass" } }] },
+  });
+  const r = await rig.manager.start(rig.project, await rig.admission());
+  if (!r.ok) throw new Error(r.reason);
+  await rig.manager.whenIdle();
+  rig.git.unpinRef = async () => {
+    throw new GitError("git timed out");
+  };
+  await rig.manager.cancel(r.runId, "no longer wanted");
+  expect(rig.store.getRunState(r.runId)).toBe("cancelled");
+  expect(await rig.markers()).toEqual(["trigger"]);
+  expect(rig.settled.at(-1)).toEqual({ runId: r.runId, outcome: "cancelled" });
 });
 
 // Temporary Windows-only skip: the aborted setup command is not always stopped there, so this fails

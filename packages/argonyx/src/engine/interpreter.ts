@@ -1,3 +1,4 @@
+import { conditionList } from "../definitions/conditions.js";
 import type { ActionRef, AgentStep, LoopStep, Step } from "../definitions/schemas.js";
 import { scopedToolPolicy } from "../guards/tool-policy.js";
 import { loadPlan, wrapUntrusted } from "../plan/handler.js";
@@ -104,7 +105,11 @@ async function runStep(
         kind: step.kind,
         ...(parent ? { parentStepId: parent } : {}),
       });
-      deps.store.appendStepEvent({ stepId, kind: "skipped", reason: step.if });
+      deps.store.appendStepEvent({
+        stepId,
+        kind: "skipped",
+        reason: conditionList(step.if).join(" && "),
+      });
       return OK;
     }
   }
@@ -258,6 +263,11 @@ async function runStep(
   }
 }
 
+/** The ids of every step inside a loop body, nested loops included. */
+function bodyStepIds(steps: Step[]): string[] {
+  return steps.flatMap((s) => (s.kind === "loop" ? [s.id, ...bodyStepIds(s.steps)] : [s.id]));
+}
+
 async function runLoop(
   r: RunState,
   step: LoopStep,
@@ -268,6 +278,11 @@ async function runLoop(
   const { deps, ctx } = r;
   const path = pathKey(segs);
   const scope = `run ${ctx.runId}, loop ${path} (${step.id})`;
+
+  // A new invocation of the loop starts with no results from its body: a body step that reads a
+  // later sibling is false on the first iteration, also when an outer loop runs this loop again.
+  // A resume continues the invocation it paused in, so it keeps them.
+  if (resume === undefined) for (const id of bodyStepIds(step.steps)) r.results.delete(id);
 
   let loopId = r.loopRows.get(path);
   if (resume === undefined || loopId === undefined) {
@@ -401,11 +416,29 @@ async function runOnFailure(
   finishStep(r, o, outcomes.every((x) => x.ok) ? "completed" : "failed", { resultHash: hash });
 }
 
+/**
+ * Removes the run's restore pin. The run's outcome never depends on it: a refused removal is logged
+ * and the ref stays until a later call or the run's own cleanup removes it.
+ */
+async function unpinRestore(r: RunState): Promise<void> {
+  const { deps, ctx } = r;
+  try {
+    const out = await deps.worktree.unpin(ctx.worktreePath, ctx.runId);
+    if (!out.ok) {
+      deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${out.error}`);
+    }
+  } catch (error) {
+    // A git timeout or spawn failure rejects; the finished run's outcome still stands.
+    deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${String(error)}`);
+  }
+}
+
 /** Turns the final flow into the run's end state and records `finished` (or leaves it paused). */
 async function conclude(r: RunState, flow: Flow): Promise<RunOutcome> {
   const { deps, ctx } = r;
   if (flow.k === "ok") {
     deps.store.appendRunEvent({ runId: ctx.runId, kind: "finished", outcome: "success" });
+    await unpinRestore(r);
     return { state: "success" };
   }
   const outcome = flow.outcome;
@@ -418,9 +451,11 @@ async function conclude(r: RunState, flow: Flow): Promise<RunOutcome> {
         outcome: "failed",
         reason: outcome.reason,
       });
+      await unpinRestore(r);
       return outcome;
     case "cancelled":
       deps.store.appendRunEvent({ runId: ctx.runId, kind: "finished", outcome: "cancelled" });
+      await unpinRestore(r);
       return outcome;
     default:
       return outcome;
@@ -463,6 +498,7 @@ export async function resumeRun(
       ...(resolution.actor !== undefined ? { actor: resolution.actor } : {}),
       ...(comments.length > 0 ? { detail: { comments } } : {}),
     });
+    await unpinRestore(r);
     return conclude(r, failFlow(r, "rejected", pausedStepId));
   }
 
@@ -484,6 +520,7 @@ export async function resumeRun(
   // before the step's first attempt, so the granted budget starts from a clean baseline.
   if (restoreTree !== undefined) {
     const restored = await deps.worktree.restore(ctx.worktreePath, restoreTree);
+    await unpinRestore(r);
     if (!restored.ok) {
       return conclude(r, failFlow(r, `restore_failed: ${restored.error}`, pausedStepId));
     }
