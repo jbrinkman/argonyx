@@ -18,6 +18,7 @@ export const KNOWN_GUARDS: ReadonlySet<string> = new Set([
   "schema",
   "scope",
   "no_binaries",
+  "pr_changes",
   "issue_body",
   "gates.after_each_task",
   "gates.final",
