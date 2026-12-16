@@ -28,7 +28,7 @@ test("[AC2] [AC4] an admission notice opens with its kind, the explanation and n
   const key = await badIssue(rig);
   await rig.poll();
   const lines = (await rig.comments(key))[0]?.split("\n") ?? [];
-  expect(lines[0]).toBe(COMMENT_HEADERS.failure);
+  expect(lines[0]).toBe(`[AI] ${COMMENT_HEADERS.failure}`);
   const at = lines.indexOf(DETAILS_HEADING);
   expect(at).toBeGreaterThan(0);
   const prose = lines.slice(0, at).join("\n");
@@ -37,6 +37,16 @@ test("[AC2] [AC4] an admission notice opens with its kind, the explanation and n
   expect(prose).not.toContain("bad_dependency");
   expect(lines.slice(at + 1).join("\n")).not.toBe("");
   expect(lines.at(-1)).toMatch(/^argonyx-admission: bad_dependency:/);
+});
+
+test("[AC2] the first line of an admission notice is [AI] followed by its kind header, and the notice is still found by its trailer", async () => {
+  const rig = await makeWatchRig();
+  const key = await badIssue(rig);
+  await rig.poll();
+  const [notice = ""] = await rig.comments(key);
+  expect(notice.split("\n")[0]).toBe("[AI] Argonyx run failed.");
+  expect(notice.trimEnd().split("\n").at(-1)).toMatch(/^argonyx-admission: bad_dependency:/);
+  expect(await rig.comments(key)).toHaveLength(1);
 });
 
 test("repeated polls of the same failing issue add no second comment intent", async () => {

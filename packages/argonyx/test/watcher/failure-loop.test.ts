@@ -84,7 +84,7 @@ test("[AC2] [AC7] the held-issue notice is a punch-out: its first line says so, 
   clockAfterFinish(rig, previous, 60 * MINUTE);
   await rig.poll();
   const lines = (await rig.comments())[0]?.split("\n") ?? [];
-  expect(lines[0]).toBe(COMMENT_HEADERS.punch_out);
+  expect(lines[0]).toBe(`[AI] ${COMMENT_HEADERS.punch_out}`);
   const at = lines.indexOf(DETAILS_HEADING);
   expect(at).toBeGreaterThan(0);
   const prose = lines.slice(0, at).join("\n");

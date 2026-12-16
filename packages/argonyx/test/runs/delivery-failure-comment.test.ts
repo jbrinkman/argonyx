@@ -87,7 +87,7 @@ test("[AC1] a failed step with an origin posts a plain failure comment, with the
   const at = comment.indexOf("\nDetails\n");
   expect(at).toBeGreaterThan(0);
   const text = comment.slice(0, at);
-  expect(comment.split("\n")[0]).toBe("Argonyx run failed.");
+  expect(comment.split("\n")[0]).toBe("[AI] Argonyx run failed.");
   expect(text).not.toContain(started.runId);
   expect(text).not.toContain("action_failed");
   expect(text).not.toContain("deliver");

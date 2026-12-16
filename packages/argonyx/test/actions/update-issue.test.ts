@@ -26,7 +26,7 @@ describe("update_issue (R5b)", () => {
     expect(issue?.body.trim()).toBe(GOOD_ISSUE.trim());
     const [comment = ""] = await rig.comments();
     // [AC1] the original-issue note says what happened and that the quoted text is the original.
-    expect(comment.split("\n")[0]).toBe("Information from Argonyx, nothing to do.");
+    expect(comment.split("\n")[0]).toBe("[AI] Information from Argonyx, nothing to do.");
     expect(comment).toMatch(/did not follow the standard/);
     expect(comment).toMatch(/rewrote it/);
     expect(comment).toMatch(/issue body now holds the rewrite/);

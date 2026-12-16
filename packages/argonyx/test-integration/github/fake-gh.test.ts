@@ -104,7 +104,16 @@ describe("github provider against the fake gh", () => {
     const key = String((await source.createIssue({ title: "T", body: "b" })).key);
     for (let i = 0; i < 7; i++) await source.postComment(key, `c${i}`);
     const issue = await source.getIssue(key);
-    expect(issue?.comments.map((c) => c.body)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5", "c6"]);
+    // Every comment Argonyx posts opens with "[AI] ".
+    expect(issue?.comments.map((c) => c.body)).toEqual([
+      "[AI] c0",
+      "[AI] c1",
+      "[AI] c2",
+      "[AI] c3",
+      "[AI] c4",
+      "[AI] c5",
+      "[AI] c6",
+    ]);
     expect(await fake.readState()).toBeDefined();
   });
 

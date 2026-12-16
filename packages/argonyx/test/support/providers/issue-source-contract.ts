@@ -215,11 +215,12 @@ export function issueSourceCases(): ContractCase[] {
     const source = fx.source;
     const key = await fx.human.createIssue({ title: "S", body: "b" });
     const comment = await source.postComment(key, "hello there");
-    expect(comment.body).toBe("hello there");
+    // Every provider adds the AI prefix to the first line of a comment it posts.
+    expect(comment.body).toBe("[AI] hello there");
     expect(comment.id.length).toBeGreaterThan(0);
     const issue = await source.getIssue(key);
     expect(issue?.comments.map((c) => c.id)).toContain(comment.id);
-    expect(issue?.comments.find((c) => c.id === comment.id)?.body).toBe("hello there");
+    expect(issue?.comments.find((c) => c.id === comment.id)?.body).toBe("[AI] hello there");
   });
 
   add("findComment finds by substring and returns the first match", async (fx) => {
@@ -228,7 +229,7 @@ export function issueSourceCases(): ContractCase[] {
     await source.postComment(key, "alpha marker-xyz one");
     await source.postComment(key, "beta marker-xyz two");
     const found = await source.findComment(key, "marker-xyz");
-    expect(found?.body).toBe("alpha marker-xyz one");
+    expect(found?.body).toBe("[AI] alpha marker-xyz one");
   });
 
   add("findComment returns null when absent", async (fx) => {
