@@ -82,8 +82,10 @@ export interface Git {
   statusPaths(cwd: string): Promise<string[]>;
   /** The blob hash of each path's current content, in order. */
   hashFiles(cwd: string, paths: readonly string[]): Promise<string[]>;
-  /** Paths that differ between `base` and `head` (or the working tree when `head` is omitted). */
+  /** Paths that differ between `base` and `head` (or the working tree when `head` is omitted). A rename reports both names. */
   diffNames(cwd: string, base: string, head?: string): Promise<string[]>;
+  /** Paths whose index entry differs from `tree`, which can hold a change the working tree no longer shows. A rename reports both names. */
+  diffIndexNames(cwd: string, tree: string): Promise<string[]>;
   /** Untracked, not ignored files. */
   untrackedFiles(cwd: string): Promise<string[]>;
   /** `add -N -- .` so new files show in a diff. */

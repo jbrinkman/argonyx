@@ -168,6 +168,46 @@ export function gitContract(
       expect((await git.isAncestor(root, head, base)).exitCode).toBe(1);
     });
 
+    test("diffNames accepts a tree written by writeTree as its base", async () => {
+      const { git, root } = await repo();
+      const index = join(tmp(), "index");
+      expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+      const written = await git.writeTree(root, index);
+      expect(written.ok).toBe(true);
+      const tree = written.ok ? written.tree : "";
+      expect(await git.diffNames(root, tree)).toEqual([]);
+      put(root, "a.txt", "changed\n");
+      put(root, "new.txt", "n\n");
+      expect((await git.intentToAdd(root)).ok).toBe(true);
+      expect(await git.diffNames(root, tree)).toEqual(["a.txt", "new.txt"]);
+    });
+
+    test("diffNames reports both names of a staged rename", async () => {
+      const { git, root } = await repo();
+      const index = join(tmp(), "index");
+      expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+      const written = await git.writeTree(root, index);
+      const tree = written.ok ? written.tree : "";
+      rmSync(join(root, "a.txt"));
+      put(root, "renamed.txt", "a\n");
+      expect((await git.addAll(root)).ok).toBe(true);
+      expect(await git.diffNames(root, tree)).toEqual(["a.txt", "renamed.txt"]);
+    });
+
+    test("diffIndexNames reports a staged path that the working tree no longer differs on", async () => {
+      const { git, root } = await repo();
+      const index = join(tmp(), "index");
+      expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+      const written = await git.writeTree(root, index);
+      const tree = written.ok ? written.tree : "";
+      expect(await git.diffIndexNames(root, tree)).toEqual([]);
+      put(root, "staged.txt", "s\n");
+      expect((await git.addAll(root)).ok).toBe(true);
+      rmSync(join(root, "staged.txt"));
+      expect(await git.diffNames(root, tree)).toEqual([]);
+      expect(await git.diffIndexNames(root, tree)).toEqual(["staged.txt"]);
+    });
+
     test("a file committed after the base still counts as changed since the base", async () => {
       const { git, root, base } = await repo();
       put(root, "added.txt", "x\n");

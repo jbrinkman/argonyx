@@ -15,7 +15,7 @@
  *     `pushBranch`.
  *  4. Worktrees: `worktreeAdd` checks the start commit's files out into the directory,
  *     `worktreeRemove` (with `failTimes` injection for retries) and `worktreePrune`.
- *  5. Working-tree changes with ignore rules: `statusPaths`, `diffNames`, `untrackedFiles`,
+ *  5. Working-tree changes with ignore rules: `statusPaths`, `diffNames`, `diffIndexNames`, `untrackedFiles`,
  *     `hashFiles` read the worktree directory, honouring `.gitignore`, `info/exclude` and
  *     `FakeRepo.ignore`.
  *  6. Index and commit: `addAll`, `intentToAdd`, `unstage`, `commit` with an injected hook
@@ -730,14 +730,13 @@ export class FakeGit implements Git {
     const fail = this.injected("diffNames", cwd);
     if (fail) throw new GitError(`git diff failed: ${fail}`);
     const c = this.must(cwd, "diff");
-    const from = this.resolve(c.repo, c.wt, base);
-    if (!from) throw new GitError(`git diff failed: bad revision '${base}'`);
-    const a = c.repo.commits.get(from)?.tree ?? new Map();
+    const a = this.diffBase(c.repo, c.wt, base);
+    if (!a) throw new GitError(`git diff failed: bad revision '${base}'`);
     let b: Tree;
     if (head !== undefined) {
-      const to = this.resolve(c.repo, c.wt, head);
+      const to = this.diffBase(c.repo, c.wt, head);
       if (!to) throw new GitError(`git diff failed: bad revision '${head}'`);
-      b = c.repo.commits.get(to)?.tree ?? new Map();
+      b = to;
     } else {
       // The working tree against `base`: the paths the index tracks (or marked intent-to-add).
       const disk = this.disk(c.repo, c.wt);
@@ -745,6 +744,30 @@ export class FakeGit implements Git {
       b = new Map();
       for (const [p, content] of disk) if (index.has(p) || c.wt.intent.has(p)) b.set(p, content);
     }
+    const names = new Set<string>();
+    for (const p of new Set([...a.keys(), ...b.keys()])) {
+      const x = a.get(p);
+      const y = b.get(p);
+      if (!x || !y || !x.equals(y)) names.add(p);
+    }
+    return [...names].sort();
+  }
+
+  /** The tree a `diff` base names: a commit (or ref to one), or a tree `writeTree` wrote. */
+  private diffBase(repo: FakeRepo, wt: Worktree, ref: string): Tree | undefined {
+    const sha = this.resolve(repo, wt, ref);
+    if (sha) return repo.commits.get(sha)?.tree ?? new Map();
+    return this.namedTrees.get(ref) ?? this.committedTree(repo, ref);
+  }
+
+  async diffIndexNames(cwd: string, tree: string): Promise<string[]> {
+    this.record("diffIndexNames", cwd, tree);
+    const fail = this.injected("diffIndexNames", cwd);
+    if (fail) throw new GitError(`git diff failed: ${fail}`);
+    const c = this.must(cwd, "diff");
+    const a = this.diffBase(c.repo, c.wt, tree);
+    if (!a) throw new GitError(`git diff failed: bad revision '${tree}'`);
+    const b = this.indexTree(c.repo, c.wt);
     const names = new Set<string>();
     for (const p of new Set([...a.keys(), ...b.keys()])) {
       const x = a.get(p);

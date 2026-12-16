@@ -1,6 +1,7 @@
+import { posix } from "node:path";
 import type { WorktreeSnapshot } from "../gates/snapshot.js";
 import { diffSnapshots } from "../gates/snapshot.js";
-import type { Git } from "../git/types.js";
+import { type Git, GitError } from "../git/types.js";
 import {
   changeSummary,
   type DiscardResult,
@@ -48,6 +49,8 @@ async function restoreWorktree(
   worktreePath: string,
   tree: string,
 ): Promise<DiscardResult> {
+  const refusal = await ignoreRefusal(git, worktreePath, tree);
+  if (refusal) return { ok: false, error: refusal };
   const read = await git.restoreTree(worktreePath, tree);
   if (!read.ok) return { ok: false, error: `git read-tree failed: ${read.error}` };
   const clean = await git.clean(worktreePath);
@@ -59,6 +62,41 @@ async function restoreWorktree(
     return { ok: false, error: `restore left untracked files: ${left.join(", ")}` };
   }
   return { ok: true };
+}
+
+/**
+ * Refuses a restore when the attempt changed an ignore rule and also staged or changed other paths.
+ * Reading the saved tree back would then remove the files the saved ignore rule hid (they are not
+ * in the tree), so the run is failed and a new one started instead. A changed `.gitignore` alone is
+ * safe: the read-back keeps every hidden file. Nothing is changed when this refuses.
+ */
+async function ignoreRefusal(
+  git: Git,
+  worktreePath: string,
+  tree: string,
+): Promise<string | undefined> {
+  try {
+    // `read-tree --reset` acts on the index, so a change staged and then undone on disk counts too.
+    const tracked = [
+      ...new Set([
+        ...(await git.diffNames(worktreePath, tree)),
+        ...(await git.diffIndexNames(worktreePath, tree)),
+      ]),
+    ];
+    const untracked = await git.untrackedFiles(worktreePath);
+    const ignoreChanged = [...tracked, ...untracked].some(
+      (p) => posix.basename(p) === ".gitignore",
+    );
+    // Only the root `.gitignore` is the changed rule itself: a nested one may be a file it hid.
+    const otherPaths = tracked.some((p) => p !== ".gitignore");
+    if (ignoreChanged && otherPaths) {
+      return "restore refused: the attempt changed ignore rules and staged other paths, so ignored files could be lost";
+    }
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof GitError)) throw error;
+    return `git diff failed: ${error.message}`;
+  }
 }
 
 /** The ref that keeps a run's saved scope tree reachable (spec: restore pin). */

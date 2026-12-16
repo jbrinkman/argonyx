@@ -170,7 +170,14 @@ export function nodeGit(): Git {
     },
     async diffNames(cwd, base, head) {
       const refs = head === undefined ? [base] : [base, head];
-      return splitNul(text(await must(cwd, ["diff", "--name-only", "-z", ...refs])));
+      return splitNul(
+        text(await must(cwd, ["diff", "--name-only", "--no-renames", "-z", ...refs])),
+      );
+    },
+    async diffIndexNames(cwd, tree) {
+      return splitNul(
+        text(await must(cwd, ["diff", "--cached", "--name-only", "--no-renames", "-z", tree])),
+      );
     },
     async untrackedFiles(cwd) {
       return splitNul(text(await must(cwd, ["ls-files", "--others", "--exclude-standard", "-z"])));
