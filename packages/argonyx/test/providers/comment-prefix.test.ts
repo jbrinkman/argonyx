@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { AI_PREFIX, withAiPrefix } from "../../src/providers/comment-prefix.js";
 import { FileIssueSource } from "../../src/providers/file/source.js";
@@ -80,7 +81,7 @@ async function ghPoster(): Promise<Poster> {
 /** The file provider over a temporary directory. */
 async function filePoster(): Promise<Poster> {
   const root = await makeTempDir();
-  const dir = `${root}/issues`;
+  const dir = join(root, "issues");
   const source = new FileIssueSource({ dir, logger: fakeLogger().logger });
   const { key } = await source.createIssue({ title: "Comment prefix", body: "b" });
   return {
