@@ -15,6 +15,7 @@ import type { EngineDeps, RunOutcome as EngineOutcome, RunContext } from "../eng
 import type { ProcessRunner } from "../gates/process.js";
 import { runGates } from "../gates/runner.js";
 import type { Git } from "../git/types.js";
+import { renderFinalFindings } from "../plan/findings.js";
 import type { Issue, Marker } from "../providers/types.js";
 import { buildEngineDeps, checkRunDefinitions } from "./engine-wiring.js";
 import { errorText } from "./errors.js";
@@ -129,6 +130,20 @@ interface ActiveRun {
   finish(outcome: SettledOutcome): void;
   /** Drops the tracking of a run that never started: frees the slot and `done`, tells no listener. */
   abandon(): void;
+}
+
+/** The punch-out that planning reaches when its rounds run out. */
+const PLAN_FAILED = "plan-failed";
+
+/** The step path a `paused` run event resumes from, read from its stored detail. */
+function resumePathOf(detail: string | null): string | undefined {
+  if (detail === null) return undefined;
+  try {
+    const parsed = JSON.parse(detail) as { resume?: { path?: unknown } };
+    return typeof parsed.resume?.path === "string" ? parsed.resume.path : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function capacityLimit(slot: {
@@ -650,6 +665,14 @@ export class RunManager {
     active.finish("failed");
   }
 
+  /** The findings of the final rejected planning round, for the plan-failed pause comment. */
+  private planFindings(runId: string): string[] {
+    const events = this.store.exportRun(runId)?.events ?? [];
+    const pause = [...events].reverse().find((e) => e.kind === "paused");
+    const path = resumePathOf(pause?.detail ?? null) ?? "";
+    return [renderFinalFindings(this.store, runId, path).text];
+  }
+
   private async handleOutcome(active: ActiveRun, outcome: EngineOutcome): Promise<void> {
     const { store } = this;
     active.releaseSlot();
@@ -666,6 +689,7 @@ export class RunManager {
               `Punch-out: ${outcome.punchOut}`,
               `Step: ${outcome.stepId}`,
               ...(outcome.notices ?? []),
+              ...(outcome.punchOut === PLAN_FAILED ? this.planFindings(active.runId) : []),
             ],
           });
           await this.safely("pause comment", () =>
