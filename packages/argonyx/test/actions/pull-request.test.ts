@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { prTitle } from "../../src/actions/pull-request.js";
 import { validateCommitMessage } from "../../src/gates/commit-message.js";
 import { workflow } from "../support/engine/harness.js";
-import { actionRig, recordStep, seedGateRun, seedPlan, seedTitle } from "./rig.js";
+import { actionRig, PLAN, recordStep, seedGateRun, seedPlan, seedTitle } from "./rig.js";
 
 const ALLOWED_TYPES = ["feat", "fix", "refactor", "docs", "test", "perf", "build", "ci", "chore"];
 
@@ -106,6 +106,36 @@ describe("open_pull_request title from the pr-title step (R4)", () => {
     });
     await rig.run("open_pull_request", { from: "headline" });
     expect(rig.host.opened[0]?.title).toBe("docs: explain the export");
+  });
+
+  test("the body's plan is the `plan` argument, else the workflow's first plan step, never the highest revision of another plan step (review)", async () => {
+    const rig = await actionRig();
+    seedPlan(rig, { plan: { ...PLAN, summary: "First plan summary." } });
+    const second = recordStep(rig.store, rig.runId, "plan-2", "plan", { status: "ok" });
+    rig.store.recordPlanRevision({
+      stepId: second,
+      revision: 5,
+      specText: "# spec 2",
+      planText: JSON.stringify({ ...PLAN, summary: "Second plan summary." }),
+    });
+    seedTitle(rig);
+    await rig.run("open_pull_request", {});
+    expect(rig.host.opened[0]?.body).toContain("First plan summary.");
+    expect(rig.host.opened[0]?.body).not.toContain("Second plan summary.");
+
+    const other = await actionRig();
+    seedPlan(other, { plan: { ...PLAN, summary: "First plan summary." } });
+    const second2 = recordStep(other.store, other.runId, "plan-2", "plan", { status: "ok" });
+    other.store.recordPlanRevision({
+      stepId: second2,
+      revision: 1,
+      specText: "# spec 2",
+      planText: JSON.stringify({ ...PLAN, summary: "Second plan summary." }),
+    });
+    seedTitle(other);
+    await other.run("open_pull_request", { plan: "plan-2" });
+    expect(other.host.opened[0]?.body).toContain("Second plan summary.");
+    expect(other.host.opened[0]?.body).not.toContain("First plan summary.");
   });
 
   test("the title is independent of the plan's commit_type and of the commit messages", async () => {

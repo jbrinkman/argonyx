@@ -8,7 +8,7 @@ steps:
   - id: deliver
     actions:
       - commit_and_push: {}
-      - open_pull_request: { from: pr-title }
+      - open_pull_request: { from: pr-title, plan: plan }
       - set_marker: { marker: done }
       - clear_marker: { marker: running }
 `;
@@ -43,7 +43,7 @@ test("[e2e-and-docs] a scripted run ends with a pushed branch, an opened PR, the
   };
   for (const [name, args] of [
     ["commit_and_push", {}],
-    ["open_pull_request", { from: "pr-title" }],
+    ["open_pull_request", { from: "pr-title", plan: "plan" }],
     ["set_marker", { marker: "done" }],
     ["clear_marker", { marker: "running" }],
   ] as const) {
@@ -108,7 +108,7 @@ steps:
     actions:
       - post_comment: { kind: text, text: hello }
       - commit_and_push: {}
-      - open_pull_request: { from: pr-title }
+      - open_pull_request: { from: pr-title, plan: plan }
       - set_marker: { marker: done }
 `,
         "deliver",

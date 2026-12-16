@@ -264,7 +264,7 @@ describe("open_pull_request retry (pr-retry)", () => {
 steps:
   - id: deliver
     actions:
-      - open_pull_request: { from: pr-title }
+      - open_pull_request: { from: pr-title, plan: plan }
 `,
           "deliver",
         ),

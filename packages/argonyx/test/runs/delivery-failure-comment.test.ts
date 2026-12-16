@@ -9,7 +9,7 @@ const WORKFLOW = `name: flow
 steps:
   - id: deliver
     actions:
-      - open_pull_request: { from: plan }
+      - open_pull_request: { plan: plan }
 `;
 
 /** A code host whose pull request creation always fails with `error`. */

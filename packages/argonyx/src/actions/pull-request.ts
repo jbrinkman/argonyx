@@ -1,5 +1,4 @@
 import { redact } from "../db/redact.js";
-import type { Store } from "../db/store.js";
 import type { EngineAction } from "../engine/registries.js";
 import { loadPlan } from "../plan/handler.js";
 import { isProviderError, isRetryable, ProviderError } from "../providers/errors.js";
@@ -7,7 +6,7 @@ import type { CodeHost, PullRequest } from "../providers/types.js";
 import { withIntent } from "../runs/intents.js";
 import { PR_KEY } from "./keys.js";
 import { buildPrBody, type GateLine } from "./pr-body.js";
-import { asStrings, executeStepsOf, fromStep, storedResult } from "./stored.js";
+import { asStrings, executeStepsOf, fromStep, planStepId, storedResult } from "./stored.js";
 import type { ActionEnv } from "./types.js";
 import { ActionFailure, failure } from "./types.js";
 
@@ -16,20 +15,6 @@ const MAX_TITLE = 72;
 /** A Conventional Commit header with a type from the project's list, an optional scope and `!`, and a non-blank subject. */
 const TITLE_HEADER =
   /^(feat|fix|refactor|docs|test|perf|build|ci|chore)(\([^()\r\n]+\))?!?: \S(.*\S)?$/;
-
-/**
- * The step key of the run's accepted plan: the step that holds the highest plan revision. A run has
- * one plan step, so the title step (`from`) never decides which plan the body reads.
- */
-function acceptedPlanStepKey(store: Store, runId: string): string | undefined {
-  const exported = store.exportRun(runId);
-  if (!exported) return undefined;
-  const latest = exported.plan_revisions.reduce<{ step_id: string; revision: number } | undefined>(
-    (best, row) => (best === undefined || row.revision > best.revision ? row : best),
-    undefined,
-  );
-  return exported.steps.find((s) => s.step_id === latest?.step_id)?.step_key;
-}
 
 /** The title the `from` step (default `pr-title`) stored, when it is a valid title of at most 72 characters. */
 function validStoredTitle(value: unknown): string | undefined {
@@ -147,7 +132,8 @@ export function openPullRequestAction(env: ActionEnv): EngineAction {
   return {
     name: "open_pull_request",
     async run(ctx, deps, args) {
-      const stepId = acceptedPlanStepKey(deps.store, ctx.runId);
+      // The body's plan is the `plan` argument, else the workflow's first plan step; `from` is the title step.
+      const stepId = planStepId(ctx, { from: args.plan });
       const loaded = stepId === undefined ? undefined : loadPlan(deps.store, ctx.runId, stepId);
       if (stepId === undefined || loaded === undefined) return failure("no_plan");
 
