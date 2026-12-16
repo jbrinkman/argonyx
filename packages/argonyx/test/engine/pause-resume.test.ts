@@ -382,7 +382,8 @@ steps:
   expect(fresh.input.body).toBe("Please add an export button.");
   expect(fresh.input.comments).toEqual(["Answer one.", "Answer two."]);
   const task = h.scripted.callsFor("builder")[0]?.task ?? "";
-  expect(task).toContain("Answer one.");
+  expect(task).toContain("Please add an export button.");
+  expect(task).not.toContain("STANDARDIZED BODY");
   expect(task).toContain("Answer one.");
   expect(task).toContain("Answer two.");
 });
