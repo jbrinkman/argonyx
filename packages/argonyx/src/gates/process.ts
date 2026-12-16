@@ -31,10 +31,32 @@ export interface ProcessResult {
   spawnError?: string;
 }
 
-function killTree(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
+/** Longest wait for one Windows taskkill to exit before the caller moves on. */
+export const TASKKILL_WAIT_MS = 5000;
+
+/**
+ * Kills the process tree. On Windows it resolves when taskkill exits or errors, or after
+ * TASKKILL_WAIT_MS, so the caller can wait for descendants to be gone. POSIX is synchronous.
+ */
+function killTree(pid: number, signal: "SIGTERM" | "SIGKILL"): Promise<void> | undefined {
   if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" }).on("error", () => {});
-    return;
+    return new Promise<void>((resolve) => {
+      const bound = setTimeout(resolve, TASKKILL_WAIT_MS);
+      const settle = () => {
+        clearTimeout(bound);
+        resolve();
+      };
+      try {
+        const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        killer.on("error", settle);
+        killer.on("exit", settle);
+      } catch {
+        settle();
+      }
+    });
   }
   try {
     process.kill(-pid, signal);
@@ -43,6 +65,7 @@ function killTree(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
       process.kill(pid, signal);
     } catch {}
   }
+  return undefined;
 }
 
 /** Runs one command. Code that runs project commands takes this so unit tests can script it. */
@@ -83,13 +106,16 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
     let timedOut = false;
     let aborted = false;
     let escalate: NodeJS.Timeout | undefined;
+    const pendingKills: Promise<void>[] = [];
+    const track = (kill: Promise<void> | undefined): void => {
+      if (kill !== undefined) pendingKills.push(kill);
+    };
     const stop = (): void => {
       if (child.pid === undefined) return;
-      killTree(child.pid, "SIGTERM");
-      escalate = setTimeout(
-        () => child.pid !== undefined && killTree(child.pid, "SIGKILL"),
-        spec.killGraceMs ?? KILL_GRACE_MS,
-      );
+      track(killTree(child.pid, "SIGTERM"));
+      escalate = setTimeout(() => {
+        if (child.pid !== undefined) track(killTree(child.pid, "SIGKILL"));
+      }, spec.killGraceMs ?? KILL_GRACE_MS);
     };
     const timer = setTimeout(() => {
       timedOut = true;
@@ -116,20 +142,23 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
       // Once the gate is being finalized nothing may outlive it, so a pending SIGKILL escalation
       // must not be dropped: descendants that ignored SIGTERM get SIGKILL now.
       if ((timedOut || aborted || drained) && child.pid !== undefined) {
-        killTree(child.pid, "SIGKILL");
+        track(killTree(child.pid, "SIGKILL"));
       }
       clearTimeout(timer);
       if (drain) clearTimeout(drain);
       if (escalate) clearTimeout(escalate);
       spec.signal?.removeEventListener("abort", onAbort);
-      resolve({
-        exitCode,
-        timedOut,
-        aborted,
-        output: Buffer.concat(chunks).toString("utf8"),
-        durationMs: Date.now() - started,
-        ...(spawnError !== undefined ? { spawnError } : {}),
-      });
+      // On Windows the kills are awaited so descendants are gone before the caller cleans up.
+      void Promise.all(pendingKills).then(() =>
+        resolve({
+          exitCode,
+          timedOut,
+          aborted,
+          output: Buffer.concat(chunks).toString("utf8"),
+          durationMs: Date.now() - started,
+          ...(spawnError !== undefined ? { spawnError } : {}),
+        }),
+      );
     };
     child.on("error", (error) => finish(error.message));
     // The exit code comes from `exit`. `close` also waits for every stdio pipe to end, which a
