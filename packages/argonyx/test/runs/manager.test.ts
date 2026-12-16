@@ -5,8 +5,9 @@ import { expect, test, vi } from "vitest";
 import { COMMENT_HEADERS, DETAILS_HEADING } from "../../src/actions/comment-shape.js";
 import { sha256 } from "../../src/db/hash.js";
 import { executeRun } from "../../src/engine/interpreter.js";
+import { isEngineComment } from "../../src/runs/projection.js";
 import { agentMd } from "../definitions/fixtures.js";
-import { FLOW, makeRig, PAUSING, waitFor } from "./rig.js";
+import { FLOW, makeRig, PAUSING, type Rig, waitFor } from "./rig.js";
 
 // The shared factory reads Pi's standard configuration files, so no test may reach the real one.
 const SHARED = vi.hoisted(() => ({ sentinel: "shared-model-runtime" }));
@@ -878,4 +879,180 @@ test("[run-end] a workflow rule warning is logged when a paused run resumes and 
   expect(result.ok).toBe(true);
   await rig.manager.whenIdle();
   expect(rig.warnings.some((w) => w.startsWith("run_input_as_named_input"))).toBe(true);
+});
+
+// ---- plan-failed pause comment ---------------------------------------------------------------
+
+const PAUSE_PATH = "1";
+
+const PLAN_FAILED_FLOW = `name: flow
+punch_outs:
+  plan-failed: { message: "The architect could not produce a plan that passed the plan rules and review." }
+steps:
+  - id: seed
+    actions:
+      - post_comment: { kind: seed }
+  - id: gate
+    punch_out: plan-failed
+`;
+
+/** A planning rejection as the plan handler stores it: findings text, labelled items, and a spec. */
+interface SeededRejection {
+  findings: string;
+  items?: Array<{ source: "reviewer" | "rule" | "schema"; text: string }>;
+  spec?: string;
+  plan?: string;
+}
+
+/**
+ * Runs a workflow whose first step seeds the planning rounds into the store, as a rejected plan
+ * step would, and then pauses at `plan-failed`. The rounds are recorded in order; the last one is
+ * the final round.
+ */
+async function planFailedRig(rounds: Array<{ round: number; rejection: SeededRejection }>) {
+  const rig = await makeRig({
+    workflow: PLAN_FAILED_FLOW,
+    actions: {
+      // Overrides the built-in `post_comment` action, which the workflow names only to run the seed.
+      post_comment: async (ctx, deps) => {
+        const stepId = deps.store.startStep({
+          runId: ctx.runId,
+          // The path of the punch-out step below (its index in the workflow): the pause resumes there.
+          path: PAUSE_PATH,
+          stepKey: "plan",
+          kind: "plan",
+        });
+        for (const { round, rejection } of rounds) {
+          const hash = deps.store.putPayload(JSON.stringify(rejection), "plan_rejection");
+          deps.store.appendStepEvent({
+            stepId,
+            kind: "retry",
+            outcome: "rejected",
+            resultHash: hash,
+            reason: `round-${round}`,
+          });
+        }
+        return { ok: true };
+      },
+    },
+  });
+  const runId = await started(rig);
+  await rig.manager.whenIdle();
+  return { rig, runId };
+}
+
+const planFailedComment = async (rig: Rig) => (await rig.comments())[0] ?? "";
+
+test("[plan-failed] the pause comment lists the findings of the final rejected round", async () => {
+  const { rig, runId } = await planFailedRig([
+    { round: 1, rejection: { findings: "first round" } },
+    {
+      round: 3,
+      rejection: {
+        findings: "final round",
+        items: [
+          { source: "schema", text: "schema: task id must match pattern" },
+          { source: "reviewer", text: "The issue never says which API is meant." },
+          { source: "rule", text: "deferred_none rule failed" },
+        ],
+      },
+    },
+  ]);
+  expect(state(rig, runId)).toBe("paused");
+  const comment = await planFailedComment(rig);
+  expect(comment).toContain("Findings from planning round 3");
+  expect(comment).toContain("The issue never says which API is meant.");
+  expect(comment).toContain("deferred_none rule failed");
+  expect(comment).toContain("schema: task id must match pattern");
+  expect(comment).not.toContain("first round");
+});
+
+test("[plan-failed] reviewer findings come before rule and schema findings, each labelled with its source", async () => {
+  const { rig } = await planFailedRig([
+    {
+      round: 2,
+      rejection: {
+        findings: "x",
+        items: [
+          { source: "schema", text: "SCHEMA-ITEM" },
+          { source: "rule", text: "RULE-ITEM" },
+          { source: "reviewer", text: "REVIEWER-ITEM" },
+        ],
+      },
+    },
+  ]);
+  const comment = await planFailedComment(rig);
+  const at = (s: string) => comment.indexOf(s);
+  expect(at("Reviewer:")).toBeGreaterThan(-1);
+  expect(at("Reviewer:")).toBeLessThan(at("Plan rule:"));
+  expect(at("Plan rule:")).toBeLessThan(at("Schema:"));
+  expect(at("REVIEWER-ITEM")).toBeLessThan(at("RULE-ITEM"));
+  expect(at("RULE-ITEM")).toBeLessThan(at("SCHEMA-ITEM"));
+  expect(at("Reviewer:")).toBeLessThan(at("REVIEWER-ITEM"));
+});
+
+test("[plan-failed] plan text is never in the comment, and long findings are cut at the cap with a marker", async () => {
+  const { rig } = await planFailedRig([
+    {
+      round: 3,
+      rejection: {
+        findings: "x",
+        items: [{ source: "reviewer", text: "R".repeat(7000) }],
+        spec: `PLAN-TEXT-MARK ${"s".repeat(20_000)}`,
+        plan: "PLAN-TEXT-MARK plan body",
+      },
+    },
+  ]);
+  const comment = await planFailedComment(rig);
+  expect(comment).not.toContain("PLAN-TEXT-MARK");
+  expect(comment).toContain("[truncated: findings longer than 6000 characters]");
+  expect(comment.length).toBeLessThan(8000);
+});
+
+test("[plan-failed] a secret-shaped string in a finding is redacted in the posted comment", async () => {
+  const secret = "sk-test1234567890abcdefgh";
+  const { rig } = await planFailedRig([
+    {
+      round: 3,
+      rejection: {
+        findings: `leaked ${secret}`,
+        items: [{ source: "rule", text: `rule mentions ${secret}` }],
+      },
+    },
+  ]);
+  const comment = await planFailedComment(rig);
+  expect(comment).toContain("rule mentions");
+  expect(comment).not.toContain(secret);
+});
+
+test("[plan-failed] with no rejection recorded, the comment says so, names the run id, and the run is paused, not failed", async () => {
+  const { rig, runId } = await planFailedRig([]);
+  expect(state(rig, runId)).toBe("paused");
+  expect(rig.settled).toEqual([{ runId, outcome: "paused" }]);
+  const comment = await planFailedComment(rig);
+  expect(comment).toContain("No findings were recorded for the final planning round");
+  expect(comment).toContain(runId);
+  expect(comment).toContain("Punch-out: plan-failed");
+});
+
+test("[plan-failed] the last line is the argonyx-run line, and recovery finds the comment by it", async () => {
+  const { rig, runId } = await planFailedRig([
+    { round: 1, rejection: { findings: "x", items: [{ source: "rule", text: "RULE-ITEM" }] } },
+  ]);
+  const comment = await planFailedComment(rig);
+  const lines = comment.trimEnd().split("\n");
+  const last = lines.at(-1) ?? "";
+  expect(last).toMatch(/^argonyx-run: \S+$/);
+  expect(last).toMatch(new RegExp(`^argonyx-run: ${runId}/comment:pause:plan-failed:\\S+$`));
+  expect(isEngineComment(comment)).toBe(true);
+  expect(await rig.fx.source.findComment(rig.key, last)).not.toBeNull();
+});
+
+test("[plan-failed] other punch-outs get no findings block", async () => {
+  const rig = await makeRig({ workflow: PAUSING, script: { worker: [OK] } });
+  await started(rig);
+  await rig.manager.whenIdle();
+  const comment = (await rig.comments())[0] ?? "";
+  expect(comment).not.toContain("planning round");
+  expect(comment).not.toContain("No findings were recorded");
 });

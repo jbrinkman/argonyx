@@ -7,6 +7,7 @@ import type { CommitResult, EngineDeps } from "../../src/engine/types.js";
 import { commitAccepted } from "../../src/gates/commit.js";
 import { snapshotWorktree } from "../../src/gates/snapshot.js";
 import { createGuardRegistry } from "../../src/guards/registry.js";
+import { latestRejection } from "../../src/plan/handler.js";
 import { loadPlan, planChecks, planGuards, planHandlers } from "../../src/plan/index.js";
 import { gitWorktree } from "../../src/plan/worktree.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
@@ -403,4 +404,56 @@ test("[plan-handler] a plan naming another spec file is rejected, and an accepte
   expect(calls[1]?.task).toContain("spec_file:");
   expect(calls[1]?.task).toContain(".argonyx/spec/issue-arg-1-other.md");
   expect(readdirSync(join(repo.dir, ".argonyx", "spec"))).toEqual([h.ctx.specFileName]);
+});
+
+interface StoredRejection {
+  findings: string;
+  items?: Array<{ source: string; text: string }>;
+}
+
+/** The `plan_rejection` payloads of a run, in round order, read from the rejected retry events. */
+function storedRejections(store: Parameters<typeof exported>[0], runId: string): StoredRejection[] {
+  const exp = exported(store, runId);
+  return exp.steps
+    .flatMap((s) => s.events)
+    .filter((e) => e.kind === "retry" && e.outcome === "rejected" && e.result_hash !== null)
+    .map((e) => JSON.parse(exp.payloads?.[e.result_hash ?? ""] ?? "{}") as StoredRejection);
+}
+
+test("[plan-handler] a reviewer-rejected round stores a reviewer item with the reviewer text", async () => {
+  const { h } = rig({
+    workflow: WF("[plan-reviewer]", 2),
+    architect: [asOk(OK), asOk(OK)],
+    reviewer: [
+      asOk({ status: "fail", artifact: "REVIEW: scope is too wide" }),
+      asOk({ status: "pass" }),
+    ],
+  });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const [rejection] = storedRejections(h.store, h.runId);
+  expect(rejection?.items).toEqual([
+    { source: "reviewer", text: expect.stringContaining("REVIEW: scope is too wide") },
+  ]);
+  expect(rejection?.items?.[0]?.text).toBe(rejection?.findings);
+});
+
+test("[plan-handler] schema and plan-rule rejections store schema and rule items", async () => {
+  const invalid = { status: "ok", risk: "low", summary: "no plan here" };
+  const { h } = rig({ workflow: WF("[]", 3), architect: [asOk(BAD), asOk(invalid), asOk(OK)] });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const [byRule, bySchema] = storedRejections(h.store, h.runId);
+  expect(byRule?.items?.map((i) => i.source)).toEqual(["rule"]);
+  expect(byRule?.items?.[0]?.text).toContain("deferred_none");
+  expect(bySchema?.items?.length).toBeGreaterThan(0);
+  expect(bySchema?.items?.every((i) => i.source === "schema")).toBe(true);
+});
+
+test("[plan-handler] the latest rejection is returned with its round number and findings unchanged", async () => {
+  const { h } = rig({ workflow: WF("[]", 3), architect: [asOk(BAD), asOk(BAD), asOk(OK)] });
+  expect((await executeRun(h.deps, h.ctx)).state).toBe("success");
+  const path = exported(h.store, h.runId).steps.find((s) => s.kind === "plan")?.path ?? "";
+  const latest = latestRejection(h.store, h.runId, path);
+  expect(latest?.round).toBe(2);
+  expect(latest?.rejection.findings).toBe(storedRejections(h.store, h.runId)[1]?.findings);
+  expect(latestRejection(h.store, h.runId, `${path}/missing`)).toBeUndefined();
 });
