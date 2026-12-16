@@ -228,6 +228,8 @@ export interface Rejection {
 }
 
 const RAW_LIMIT = 4000;
+/** Opens the architect's raw output that is appended to the findings it receives (never shown to humans). */
+export const RAW_OUTPUT_NOTE = "\n\nYour previous output was not a valid plan (shown truncated):\n";
 
 /** Records a rejected round on the plan step's row, so a resume can restore it. */
 function recordRejection(
@@ -397,7 +399,7 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
     if (previous === undefined) {
       const raw = JSON.stringify(result);
       const shown = raw.length > RAW_LIMIT ? `${raw.slice(0, RAW_LIMIT)}... (truncated)` : raw;
-      findings = `${findings}\n\nYour previous output was not a valid plan (shown truncated):\n${shown}`;
+      findings = `${findings}${RAW_OUTPUT_NOTE}${shown}`;
     }
     recordRejection(deps, view, round, {
       findings,

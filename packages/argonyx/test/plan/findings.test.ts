@@ -118,3 +118,21 @@ test("[findings AC6] a legacy payload without items still renders its findings t
   expect(out.round).toBe(2);
   expect(out.text).toContain("Legacy finding text here.");
 });
+
+test("[findings AC3] a legacy payload without items does not render the architect's raw output that was appended to its findings", () => {
+  const raw = JSON.stringify({ status: "ok", artifact: "SPEC-TEXT-FROM-ARCHITECT", plan: "bad" });
+  const store = fakeStore([
+    {
+      round: 2,
+      rejection: {
+        findings: `schema: plan must be an object\n\nYour previous output was not a valid plan (shown truncated):\n${raw}`,
+      },
+    },
+  ]);
+  const out = renderFinalFindings(store, RUN, PATH);
+  expect(out.status).toBe("found");
+  if (out.status !== "found") return;
+  expect(out.text).toContain("schema: plan must be an object");
+  expect(out.text).not.toContain("SPEC-TEXT-FROM-ARCHITECT");
+  expect(out.text).not.toContain("previous output was not a valid plan");
+});

@@ -1,6 +1,11 @@
 import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
-import { latestRejection, type RejectionItem, type RejectionSource } from "./handler.js";
+import {
+  latestRejection,
+  RAW_OUTPUT_NOTE,
+  type RejectionItem,
+  type RejectionSource,
+} from "./handler.js";
 
 /** Largest findings body, in characters, that a punch-out comment carries. */
 export const FINDINGS_CAP = 6000;
@@ -24,6 +29,12 @@ function noneText(runId: string): string {
   return `No findings were recorded for the final planning round of run ${runId}. Look the run up by its id to see its planning record.`;
 }
 
+/** Payloads recorded before `items` carry the architect's raw output (spec text) after the findings. */
+function withoutRawOutput(findings: string): string {
+  const at = findings.indexOf(RAW_OUTPUT_NOTE);
+  return at === -1 ? findings : findings.slice(0, at);
+}
+
 /**
  * Builds the findings block for a plan-failed punch-out from the final rejected round.
  * Reads only stored results (never the spec or plan), redacts, orders and labels them,
@@ -43,7 +54,7 @@ export function renderFinalFindings(store: Store, runId: string, path: string): 
   const items: RejectionItem[] =
     rejection.items !== undefined && rejection.items.length > 0
       ? rejection.items
-      : [{ source: "rule", text: rejection.findings }];
+      : [{ source: "rule", text: withoutRawOutput(rejection.findings) }];
 
   const sections: string[] = [];
   for (const source of ORDER) {
