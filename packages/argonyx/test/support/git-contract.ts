@@ -331,6 +331,22 @@ export function gitContract(
       expect(await git.unpinRef(root, "refs/argonyx/restore/never-pinned")).toEqual({ ok: true });
     });
 
+    test("unpinning removes the ref: the tree is no longer kept once unreferenced objects are pruned", async () => {
+      const { git, root } = await repo();
+      // A private index, so the real index cannot keep the tree reachable.
+      const index = join(tmp(), "index");
+      expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+      put(root, "unique.txt", "only in this tree\n");
+      expect((await git.addAll(root, index)).ok).toBe(true);
+      const written = await git.writeTree(root, index);
+      expect(written.ok).toBe(true);
+      const tree = written.ok ? written.tree : "";
+      expect(await git.pinTree(root, PIN, tree)).toEqual({ ok: true });
+      expect(await git.unpinRef(root, PIN)).toEqual({ ok: true });
+      objects.dropUnreachable(git, root);
+      expect((await git.restoreTree(root, tree)).ok).toBe(false);
+    });
+
     test("pinning an unknown tree is refused as a value, not thrown", async () => {
       const { git, root } = await repo();
       const out = await git.pinTree(root, PIN, "1".repeat(40));
