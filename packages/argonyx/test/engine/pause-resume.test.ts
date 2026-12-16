@@ -379,19 +379,20 @@ steps:
   };
   const out = await resumeRun(h.deps, fresh, { kind: "approved", comments: ["Answer two."] });
   expect(out).toEqual({ state: "success" });
-  expect(fresh.input.body).toBe("STANDARDIZED BODY");
+  expect(fresh.input.body).toBe("Please add an export button.");
   expect(fresh.input.comments).toEqual(["Answer one.", "Answer two."]);
   const task = h.scripted.callsFor("builder")[0]?.task ?? "";
-  expect(task).toContain("STANDARDIZED BODY");
+  expect(task).toContain("Answer one.");
   expect(task).toContain("Answer one.");
   expect(task).toContain("Answer two.");
 });
 
-test("[pause-resume] resume restores the original issue text from the stored issue_body_updated record, not from the tracker", async () => {
+test("[pause-resume] resume restores the original issue text from the stored issue_body_updated record, and does not replay the stored body", async () => {
   const ORIGINAL = "Please add an export button that keeps the audit column.";
   const STANDARDIZED = "# Standardized\n\nThe rewritten issue body.";
   const h = harness({ workflow: SIMPLE, script: { planner: [ok], builder: [ok] } });
   await executeRun(h.deps, h.ctx);
+  const fetched = h.ctx.input.body;
   expect(h.ctx.input.original).toBeUndefined();
   h.store.appendRunEvent({
     runId: h.runId,
@@ -403,6 +404,7 @@ test("[pause-resume] resume restores the original issue text from the stored iss
     },
   });
   await resumeRun(h.deps, h.ctx, { kind: "approved" });
-  expect(h.ctx.input.body).toBe(STANDARDIZED);
+  expect(h.ctx.input.body).toBe(fetched);
+  expect(h.ctx.input.body).not.toBe(STANDARDIZED);
   expect(h.ctx.input.original).toBe(ORIGINAL);
 });
