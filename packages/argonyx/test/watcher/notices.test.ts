@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { COMMENT_HEADERS, DETAILS_HEADING } from "../../src/actions/comment-shape.js";
 import { ProviderError } from "../../src/providers/errors.js";
 import { makeWatchRig, type WatchRig } from "./rig.js";
 
@@ -20,6 +21,22 @@ test("every external write of an admission notice goes through an intent, record
     { kind: "post_comment", state: "done" },
     { kind: "set_marker", state: "done" },
   ]);
+});
+
+test("[AC2] [AC4] an admission notice opens with its kind, the explanation and next step come before Details, and the trailer is last", async () => {
+  const rig = await makeWatchRig();
+  const key = await badIssue(rig);
+  await rig.poll();
+  const lines = (await rig.comments(key))[0]?.split("\n") ?? [];
+  expect(lines[0]).toBe(COMMENT_HEADERS.failure);
+  const at = lines.indexOf(DETAILS_HEADING);
+  expect(at).toBeGreaterThan(0);
+  const prose = lines.slice(0, at).join("\n");
+  expect(prose).toContain("its Dependencies line is not valid");
+  expect(prose).toContain("re-apply the trigger");
+  expect(prose).not.toContain("bad_dependency");
+  expect(lines.slice(at + 1).join("\n")).not.toBe("");
+  expect(lines.at(-1)).toMatch(/^argonyx-admission: bad_dependency:/);
 });
 
 test("repeated polls of the same failing issue add no second comment intent", async () => {

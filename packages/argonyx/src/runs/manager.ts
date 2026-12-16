@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagents";
+import { composeComment, failureComment } from "../actions/comment-shape.js";
 import { createActionRegistry } from "../actions/registry.js";
 import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config/profiles.js";
 import { sha256 } from "../db/hash.js";
@@ -309,10 +310,7 @@ export class RunManager {
       const made = await createWorktree(plan, { git: this.git });
       if (!made.ok) {
         const detail = `${made.reason}: ${made.detail}`;
-        await this.endFailed(active, "worktree_failed", {
-          body: `The run could not create its worktree (${detail}).`,
-          detail,
-        });
+        await this.endFailed(active, "worktree_failed", { detail });
         return { ok: false, reason: "worktree_failed", detail };
       }
 
@@ -323,11 +321,7 @@ export class RunManager {
         }
       } catch (error) {
         const detail = errorText(error);
-        await this.endFailed(active, "provider_unavailable", {
-          body: `The run could not update the issue's markers (${detail}).`,
-          detail,
-          discard: true,
-        });
+        await this.endFailed(active, "provider_unavailable", { detail, discard: true });
         return { ok: false, reason: "provider_unavailable", detail };
       }
 
@@ -344,10 +338,7 @@ export class RunManager {
         ...(workflow ? [] : [`workflow "${admission.workflowName}" was not found in any layer`]),
       ];
       if (errors.length > 0 || !workflow) {
-        await this.endFailed(active, "definitions_invalid", {
-          body: `The run did not start: the definitions are invalid.\n\n${errors.map((e) => `- ${e}`).join("\n")}`,
-          detail: errors.join("\n"),
-        });
+        await this.endFailed(active, "definitions_invalid", { detail: errors.join("; ") });
         return { ok: false, reason: "definitions_invalid", detail: errors.join("; ") };
       }
 
@@ -535,8 +526,8 @@ export class RunManager {
           ? `modified tracked or non-ignored files: ${(failed.changedPaths ?? []).join(", ")}`
           : `exited with code ${failed.exitCode ?? "unknown"}`;
     await this.endFailed(active, "setup_failed", {
-      body: `The run stopped before any agent ran: setup command \`${failed.name}\` ${why}.\n\nOutput tail:\n\n\`\`\`\n${failed.output}\n\`\`\``,
       detail: `${failed.name}: ${why}`,
+      notices: ["Output tail:", "```", failed.output, "```"],
       originStepId: stepId,
     });
     return "ended";
@@ -666,7 +657,17 @@ export class RunManager {
       switch (outcome.state) {
         case "paused": {
           const epoch = this.phase(active.runId);
-          const notices = outcome.notices?.length ? `\n\n${outcome.notices.join("\n\n")}` : "";
+          const body = composeComment({
+            kind: "punch_out",
+            explanation:
+              "The run has paused at a step that needs you, and it will not continue until you act.",
+            next: outcome.message,
+            details: [
+              `Punch-out: ${outcome.punchOut}`,
+              `Step: ${outcome.stepId}`,
+              ...(outcome.notices ?? []),
+            ],
+          });
           await this.safely("pause comment", () =>
             postCommentIntent({
               store,
@@ -674,7 +675,7 @@ export class RunManager {
               source: active.project.issueSource,
               issueKey: active.issueRef,
               actionKey: commentKey("pause", outcome.punchOut, outcome.stepId),
-              body: `Paused at punch-out \`${outcome.punchOut}\`: ${outcome.message}${notices}`,
+              body,
             }),
           );
           await this.mark(active, "set", "needs-human", epoch);
@@ -766,7 +767,12 @@ export class RunManager {
   private async endFailed(
     active: ActiveRun,
     reason: string,
-    opts: { body: string; detail?: string; originStepId?: string; discard?: boolean },
+    opts: {
+      detail?: string;
+      notices?: readonly string[];
+      originStepId?: string;
+      discard?: boolean;
+    },
   ): Promise<void> {
     this.store.appendRunEvent({
       runId: active.runId,
@@ -776,18 +782,26 @@ export class RunManager {
       ...(opts.detail !== undefined ? { detail: { message: opts.detail } } : {}),
     });
     active.releaseSlot();
-    await this.failedPath(active, { reason, body: opts.body });
+    const origin = opts.originStepId
+      ? originLabel(this.store, active.runId, opts.originStepId)
+      : undefined;
+    await this.failedPath(active, {
+      reason,
+      ...(origin ? { origin } : {}),
+      ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
+      ...(opts.notices?.length ? { notices: opts.notices } : {}),
+    });
     if (opts.discard) await this.removeTree(active, {});
     active.finish("failed");
   }
 
+  /** Projects a failed run: the failed marker and the failure comment, built by the shared shape. */
   private async failedPath(
     active: ActiveRun,
     opts: {
       reason: string;
       origin?: string;
       notices?: readonly string[];
-      body?: string;
       detail?: string;
     },
   ): Promise<void> {
@@ -797,14 +811,15 @@ export class RunManager {
     await this.mark(active, "clear", "needs-human", epoch);
     // The workflow's `on_failure` actions use the same keys, so these are skipped when they ran.
     await this.mark(active, "set", "failed", 0);
-    const lines = [
-      `Run ${active.runId} failed: ${opts.reason}.`,
-      ...(opts.origin ? [`Origin step: ${opts.origin}`] : []),
-      ...(opts.detail ? [`Error: ${opts.detail}`] : []),
-      ...(opts.notices?.length ? ["", ...opts.notices] : []),
-    ];
     // One provider outage fails each re-admitted run the same way: only the first posts the comment.
     if (opts.reason === "provider_unavailable" && this.outageCommentPosted(active.runId)) return;
+    const body = failureComment({
+      runId: active.runId,
+      reason: opts.reason,
+      ...(opts.origin ? { origin: opts.origin } : {}),
+      ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
+      ...(opts.notices?.length ? { notices: opts.notices } : {}),
+    });
     await this.safely("failure comment", () =>
       postCommentIntent({
         store,
@@ -812,7 +827,7 @@ export class RunManager {
         source: active.project.issueSource,
         issueKey: active.issueRef,
         actionKey: commentKey("failure"),
-        body: opts.body ?? lines.join("\n"),
+        body,
       }),
     );
   }

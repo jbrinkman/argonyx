@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { COMMENT_HEADERS, DETAILS_HEADING } from "../../src/actions/comment-shape.js";
 import { sha256 } from "../../src/db/hash.js";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { agentMd } from "../definitions/fixtures.js";
@@ -265,8 +266,14 @@ test("[run-end] a pause posts one comment, sets needs-human, clears running, rel
   expect(await rig.markers()).toEqual(["needs-human", "trigger"]);
   const comments = await rig.comments();
   expect(comments).toHaveLength(1);
-  expect(comments[0]).toContain("Paused at punch-out `approve`: Approve the work?");
-  expect(comments[0]).toMatch(/argonyx-run: .+\/comment:pause:approve:/);
+  // [AC6] The pause comment opens with the punch-out kind and the message, then the punch-out name in Details.
+  const pause = comments[0] ?? "";
+  expect(pause.split("\n")[0]).toBe(COMMENT_HEADERS.punch_out);
+  const at = pause.indexOf(`\n${DETAILS_HEADING}\n`);
+  expect(pause.slice(0, at)).toContain("Approve the work?");
+  expect(pause.slice(0, at)).not.toContain("approve");
+  expect(pause.slice(at)).toContain("Punch-out: approve");
+  expect(pause.trimEnd().split("\n").at(-1)).toMatch(/^argonyx-run: .+\/comment:pause:approve:/);
   expect(rig.scheduler.running()).toBe(0);
   expect(rig.store.findActiveRun("p1", rig.key)?.run_id).toBe(runId);
   expect(rig.settled).toEqual([{ runId, outcome: "paused" }]);

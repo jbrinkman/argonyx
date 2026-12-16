@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { COMMENT_HEADERS, DETAILS_HEADING } from "../../src/actions/comment-shape.js";
 import { openStore } from "../../src/db/open.js";
 import type { RunOutcome } from "../../src/db/types.js";
 import { pollProject } from "../../src/watcher/poll.js";
@@ -73,6 +74,23 @@ test("AC2: after 3 consecutive unconfirmed failures the issue is held with one n
   expect(comments[0]).toContain(`argonyx-admission: failure_loop:${previous}`);
   expect(comments[0]).toContain("max_consecutive_unconfirmed_failures");
   expect(rig.store.providerEvents("p1", { kind: "admission_failed" })).toHaveLength(1);
+});
+
+test("[AC2] [AC7] the held-issue notice is a punch-out: its first line says so, the next step comes before Details, and the trailer is last", async () => {
+  const rig = await makeWatchRig();
+  let previous: string | undefined;
+  for (let i = 0; i < 3; i++) previous = seedRun(rig, "failed", previous);
+  if (!previous) throw new Error("seed failed");
+  clockAfterFinish(rig, previous, 60 * MINUTE);
+  await rig.poll();
+  const lines = (await rig.comments())[0]?.split("\n") ?? [];
+  expect(lines[0]).toBe(COMMENT_HEADERS.punch_out);
+  const at = lines.indexOf(DETAILS_HEADING);
+  expect(at).toBeGreaterThan(0);
+  const prose = lines.slice(0, at).join("\n");
+  expect(prose).toContain("Remove needs-human, or re-apply the trigger, when the cause is fixed");
+  expect(prose).not.toContain("failure_loop");
+  expect(lines.at(-1)).toBe(`argonyx-admission: failure_loop:${previous}`);
 });
 
 test("AC4: removing needs-human after a confirmed hold starts a run with a fresh count", async () => {

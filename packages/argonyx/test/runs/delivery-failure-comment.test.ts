@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { openPullRequestAction } from "../../src/actions/pull-request.js";
+import { failure } from "../../src/actions/types.js";
 import { ProviderError } from "../../src/providers/errors.js";
 import type { CodeHost } from "../../src/providers/types.js";
 import { seedPlan } from "../actions/rig.js";
@@ -63,4 +64,37 @@ test("AC3: a run whose pull request delivery fails after the push posts a failur
   const comment = (await rig.comments()).join("\n");
   expect(comment).toContain("HTTP 502");
   expect(comment).toContain(`The branch ${branch} is pushed`);
+});
+
+test("[AC1] a failed step with an origin posts a plain failure comment, with the reason and the step path in Details only", async () => {
+  // The action returns a failed outcome, so the run ends action_failed with the step as its origin.
+  const rig = await makeRig({
+    workflow: WORKFLOW,
+    actions: {
+      async open_pull_request() {
+        return failure("no_head");
+      },
+    },
+  });
+
+  const started = await rig.manager.start(rig.project, await rig.admission());
+  if (!started.ok) throw new Error(`start failed: ${started.reason}`);
+  await rig.manager.whenIdle();
+
+  const comments = (await rig.comments()).filter((c) => c.includes("/comment:failure"));
+  expect(comments).toHaveLength(1);
+  const comment = comments[0] ?? "";
+  const at = comment.indexOf("\nDetails\n");
+  expect(at).toBeGreaterThan(0);
+  const text = comment.slice(0, at);
+  expect(comment.split("\n")[0]).toBe("Argonyx run failed.");
+  expect(text).not.toContain(started.runId);
+  expect(text).not.toContain("action_failed");
+  expect(text).not.toContain("deliver");
+  expect(text).toContain("re-add the trigger label");
+  expect(comment.slice(at)).toMatch(/Origin step: .+ \(deliver\)/);
+  expect(comment.slice(at)).toContain("action_failed:open_pull_request");
+  expect(comment.trimEnd().split("\n").at(-1)).toBe(
+    `argonyx-run: ${started.runId}/comment:failure`,
+  );
 });
