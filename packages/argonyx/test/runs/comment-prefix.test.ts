@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { postCommentIntent } from "../../src/runs/projection.js";
+import { postCommentIntent, runLine } from "../../src/runs/projection.js";
 import { makeRig, PAUSING } from "./rig.js";
 
 /** Expected first lines, written from the spec: "[AI] " followed by the kind header. */
@@ -83,32 +83,31 @@ async function realRunId(rig: Rig): Promise<string> {
   return run.run_id;
 }
 
-test("[CN1] a run comment is found by its argonyx-run line after the prefix, so a retry posts nothing new", async () => {
+test("[CN1] a run comment is found by its argonyx-run line after the prefix, so recovering a pending intent posts nothing new", async () => {
   const rig = await makeRig();
   const runId = await realRunId(rig);
-  const actionKey = "comment:failure";
-  const body = `Argonyx run failed.\n\nexplained\n\nDetails\nkey ${SECRET}`;
-  await postCommentIntent({
-    store: rig.store,
-    runId,
-    source: rig.fx.source,
-    issueKey: rig.key,
-    actionKey,
-    body,
-  });
-  const found = await rig.fx.source.findComment(rig.key, `argonyx-run: ${runId}/${actionKey}`);
-  expect(found).not.toBeNull();
+  const actionKey = "comment:text:recover";
+  const line = runLine(runId, actionKey);
+  // The comment reached the provider, then the process died before the intent was marked done.
+  const posted = await rig.fx.source.postComment(
+    rig.key,
+    `Argonyx run failed.\n\nexplained\n\n${line}`,
+  );
+  rig.store.beginIntent({ runId, actionKey, kind: "comment" });
+  const found = await rig.fx.source.findComment(rig.key, line);
+  expect(found?.id).toBe(posted.id);
   expect(firstLine(found?.body)).toBe(FAILURE);
-  const second = await postCommentIntent({
+  const retried = await postCommentIntent({
     store: rig.store,
     runId,
     source: rig.fx.source,
     issueKey: rig.key,
     actionKey,
-    body,
+    body: "Argonyx run failed.\n\nexplained",
   });
-  expect(second.status).toBe("skipped");
-  expect((await rig.comments()).filter((c) => c.includes(runId))).toHaveLength(1);
+  // Skipped by the probe (the intent was pending, not done), which found the comment by its line.
+  expect(retried).toMatchObject({ status: "skipped", effectRef: posted.id });
+  expect((await rig.comments()).filter((c) => c.includes(line))).toHaveLength(1);
 });
 
 // [CN3] Secrets stay redacted in the stored, prefixed comment.
@@ -123,7 +122,9 @@ test("[CN3] a secret in a run comment is redacted and the stored comment still o
     actionKey: "comment:text:redact",
     body: `Argonyx run failed.\n\nerror token=${SECRET}`,
   });
-  const [body = ""] = (await rig.comments()).filter((c) => c.includes(runId));
+  const trailer = runLine(runId, "comment:text:redact");
+  const body = (await rig.comments()).find((c) => c.includes(trailer));
+  expect(body).toBeDefined();
   expect(firstLine(body)).toBe(FAILURE);
   expect(body).not.toContain(SECRET);
 });
