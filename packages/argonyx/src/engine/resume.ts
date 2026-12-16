@@ -85,8 +85,10 @@ export function rebuildFromStore(r: RunState): Rebuilt {
     if (key !== undefined && spec !== undefined) r.artifacts.set(key, spec);
   }
 
-  // Replay the human-visible input in event order: a patched body, then each approval's comments.
-  // A comment already in the context (same-process resume) is not added twice.
+  // Replay the human-visible input in event order: the original issue text, then each approval's
+  // comments. The body is not replayed: a resumed run keeps the body its caller fetched at resume,
+  // so an edit made during the pause is used. A comment already in the context (same-process
+  // resume) is not added twice.
   const seen = new Map<string, number>();
   for (const c of r.ctx.input.comments) seen.set(c, (seen.get(c) ?? 0) + 1);
   for (const event of exported.events) {
@@ -95,8 +97,6 @@ export function rebuildFromStore(r: RunState): Rebuilt {
         body_hash?: string;
         original_hash?: string;
       };
-      const body = detail.body_hash === undefined ? undefined : store.getPayload(detail.body_hash);
-      if (body !== undefined) r.ctx.input.body = body;
       const original =
         detail.original_hash === undefined ? undefined : store.getPayload(detail.original_hash);
       if (original !== undefined) r.ctx.input.original = original;
