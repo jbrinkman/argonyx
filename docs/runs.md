@@ -70,7 +70,9 @@ A global cap and a per-project cap (user settings `concurrency.global` and `conc
 
 ## Resume versus new run
 
-- **Resume**: a human approves a punch-out. The same run and worktree continue (with the definitions this watcher loaded at start). The human's comments after the pause are passed to the engine. A rejection ends the run `failed` with reason `rejected`.
+- **Resume**: a human approves a punch-out. The same run and worktree continue (with the definitions this watcher loaded at start). A rejection ends the run `failed` with reason `rejected`.
+  - **Body**: the resumed run uses the issue body fetched at resume, so an edit made during the pause is used. It does not use the standardized body stored before the pause. That body is the one the run wrote to the issue unless someone has edited it since. Intake does not run again.
+  - **Comments**: the resumed run uses the issue comments fetched at resume that the run started with (those from before the pause, filtered as at start), plus the human's approval comments: the comments the issue author posted after the pause, which are passed to the engine as answers.
 - **New run**: the trigger is re-added after a failure or rejection, or the watcher re-admits an interrupted run. It plans from scratch in a fresh worktree (`-r<seq>`) with fresh budgets and carries `previous_run_id`.
 
 ## Cancel, shutdown, sweep, prune
