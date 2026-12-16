@@ -96,6 +96,10 @@ export interface Git {
   clean(cwd: string): Promise<GitOutcome>;
   /** `read-tree --reset -u <tree>`: the index and the tracked files become `tree`. Untracked files are left to `clean`. A tree git does not have is refused. */
   restoreTree(cwd: string, tree: string): Promise<GitOutcome>;
+  /** `update-ref <ref> <tree>`: keeps `tree` reachable under `ref`. A tree git does not have is refused. */
+  pinTree(cwd: string, ref: string, tree: string): Promise<GitOutcome>;
+  /** `update-ref -d <ref>`. Deleting a ref that is already gone is accepted. */
+  unpinRef(cwd: string, ref: string): Promise<GitOutcome>;
   /** `read-tree <ref>`, into `indexFile` when given. */
   readTree(cwd: string, ref: string, indexFile?: string): Promise<GitOutcome>;
   /** `add -A -- .`, into `indexFile` when given. */

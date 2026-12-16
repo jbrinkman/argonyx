@@ -92,6 +92,8 @@ export interface CreateRepoOptions {
 export class FakeRepo {
   readonly commits = new Map<string, Commit>();
   readonly refs = new Map<string, string>();
+  /** Refs that keep a tree (not a commit) reachable: `pinTree` writes them, `unpinRef` removes them. */
+  readonly pins = new Map<string, string>();
   readonly symbolic = new Map<string, string>();
   readonly remotes = new Map<string, Remote>();
   readonly worktrees = new Map<string, Worktree>();
@@ -248,6 +250,8 @@ const OUTCOME_METHODS = new Set([
   "clean",
   "readTree",
   "restoreTree",
+  "pinTree",
+  "unpinRef",
   "addAll",
   "writeTree",
   "unstage",
@@ -846,12 +850,52 @@ export class FakeGit implements Git {
     return { ok: true };
   }
 
+  /**
+   * Drops the written trees no pinned ref keeps, as `git gc` does to unreachable objects. Trees a
+   * commit holds stay, as they stay reachable through the commit.
+   */
+  discardUnpinnedTrees(): void {
+    const pinned = new Set<string>();
+    for (const repo of this.repos.values()) for (const id of repo.pins.values()) pinned.add(id);
+    for (const id of [...this.namedTrees.keys()]) {
+      if (!pinned.has(id)) this.namedTrees.delete(id);
+    }
+  }
+
   /** The tree of a commit in `repo`, when `id` names one by its tree id. */
   private committedTree(repo: FakeRepo, id: string): Tree | undefined {
     for (const commit of repo.commits.values()) {
       if (this.treeId(commit.tree) === id) return commit.tree;
     }
     return undefined;
+  }
+
+  async pinTree(cwd: string, ref: string, tree: string): Promise<GitOutcome> {
+    this.record("pinTree", cwd, ref, tree);
+    const fail = this.injected("pinTree", cwd);
+    if (fail) return { ok: false, error: fail };
+    const c = this.ctx(cwd);
+    if (!c) return { ok: false, error: "fatal: not a git repository" };
+    // Like `update-ref`: a tree git does not have cannot be pinned.
+    const known = this.namedTrees.has(tree) || this.committedTree(c.repo, tree) !== undefined;
+    if (!known) {
+      return {
+        ok: false,
+        error: `fatal: trying to write ref '${ref}' with nonexistent object ${tree}`,
+      };
+    }
+    c.repo.pins.set(ref, tree);
+    return { ok: true };
+  }
+
+  async unpinRef(cwd: string, ref: string): Promise<GitOutcome> {
+    this.record("unpinRef", cwd, ref);
+    const fail = this.injected("unpinRef", cwd);
+    if (fail) return { ok: false, error: fail };
+    const c = this.ctx(cwd);
+    if (!c) return { ok: false, error: "fatal: not a git repository" };
+    c.repo.pins.delete(ref);
+    return { ok: true };
   }
 
   async readTree(cwd: string, ref: string, indexFile?: string): Promise<GitOutcome> {
