@@ -40,9 +40,9 @@ Every external write goes through an intent row (`withIntent`) keyed by run and 
 
 ## Comments
 
-Every comment Argonyx posts on an issue has the same shape, and its first line says which of three kinds it is:
+Every comment Argonyx posts on an issue has the same shape, and its first line says which of three kinds it is. Every comment's first line starts with `[AI] `, so a reader can see that the logged-in user did not write it. The prefix is always on and is not configurable.
 
-1. The first line: the kind header.
+1. The first line: `[AI] ` followed by the kind header.
 2. A plain explanation of why the comment was posted.
 3. The next step: what the reader must do, or that nothing is needed.
 4. A `Details` section with codes, step paths and identifiers (when there are any).
@@ -52,9 +52,9 @@ Text is built by code from typed fields and constants. No model writes it, and e
 
 | Kind (first line) | Meaning | What the reader does |
 |---|---|---|
-| **Argonyx paused this issue and needs you to act.** (punch-out) | The run paused at a punch-out and set `needs-human`. The explanation says what it needs. | Do what the next step says, then remove `needs-human` to resume. |
-| **Argonyx run failed.** (failure) | The run ended `failed`. Argonyx stopped it and will not continue it. | Fix the problem the explanation names if it is still there, then re-add the trigger label to start a new run. |
-| **Information from Argonyx, nothing to do.** (note) | Argonyx is reporting something the reader could not see otherwise. | Nothing, unless the text itself asks for something. |
+| `[AI] ` **Argonyx paused this issue and needs you to act.** (punch-out) | The run paused at a punch-out and set `needs-human`. The explanation says what it needs. | Do what the next step says, then remove `needs-human` to resume. |
+| `[AI] ` **Argonyx run failed.** (failure) | The run ended `failed`. Argonyx stopped it and will not continue it. | Fix the problem the explanation names if it is still there, then re-add the trigger label to start a new run. |
+| `[AI] ` **Information from Argonyx, nothing to do.** (note) | Argonyx is reporting something the reader could not see otherwise. | Nothing, unless the text itself asks for something. |
 
 The kinds, by comment:
 
