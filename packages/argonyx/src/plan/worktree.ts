@@ -76,12 +76,19 @@ async function ignoreRefusal(
   tree: string,
 ): Promise<string | undefined> {
   try {
-    const tracked = await git.diffNames(worktreePath, tree);
+    // `read-tree --reset` acts on the index, so a change staged and then undone on disk counts too.
+    const tracked = [
+      ...new Set([
+        ...(await git.diffNames(worktreePath, tree)),
+        ...(await git.diffIndexNames(worktreePath, tree)),
+      ]),
+    ];
     const untracked = await git.untrackedFiles(worktreePath);
     const ignoreChanged = [...tracked, ...untracked].some(
       (p) => posix.basename(p) === ".gitignore",
     );
-    const otherPaths = tracked.some((p) => posix.basename(p) !== ".gitignore");
+    // Only the root `.gitignore` is the changed rule itself: a nested one may be a file it hid.
+    const otherPaths = tracked.some((p) => p !== ".gitignore");
     if (ignoreChanged && otherPaths) {
       return "restore refused: the attempt changed ignore rules and staged other paths, so ignored files could be lost";
     }

@@ -116,6 +116,35 @@ test("[worktree] restore refuses when a failed attempt dropped an ignore rule an
   expect(readFileSync(join(dir, "cache", "build.bin"), "utf8")).toBe("keep me\n");
 });
 
+test("[worktree] restore refuses when the dropped ignore rule was staged and the .gitignore put back on disk only", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  write(dir, "cache/build.bin", "keep me\n");
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  write(dir, ".gitignore", "\n");
+  expect((await git.addAll(dir)).ok).toBe(true);
+  write(dir, ".gitignore", "cache/\n");
+  const out = await worktree.restore(dir, recorded.tree);
+  expect(out).toEqual({ ok: false, error: expect.stringMatching(/ignore/) });
+  expect(git.callsTo("restoreTree")).toEqual([]);
+  expect(readFileSync(join(dir, "cache", "build.bin"), "utf8")).toBe("keep me\n");
+});
+
+test("[worktree] restore refuses when a hidden nested .gitignore was staged beside the root one", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  write(dir, "cache/.gitignore", "x\n");
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  write(dir, ".gitignore", "\n");
+  expect((await git.addAll(dir)).ok).toBe(true);
+  const out = await worktree.restore(dir, recorded.tree);
+  expect(out).toEqual({ ok: false, error: expect.stringMatching(/ignore/) });
+  expect(git.callsTo("restoreTree")).toEqual([]);
+  expect(readFileSync(join(dir, "cache", ".gitignore"), "utf8")).toBe("x\n");
+});
+
 test("[worktree] a failed diff during the restore check is returned as { ok: false, error }, not thrown", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
   const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);

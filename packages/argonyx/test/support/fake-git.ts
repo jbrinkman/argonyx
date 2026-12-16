@@ -15,7 +15,7 @@
  *     `pushBranch`.
  *  4. Worktrees: `worktreeAdd` checks the start commit's files out into the directory,
  *     `worktreeRemove` (with `failTimes` injection for retries) and `worktreePrune`.
- *  5. Working-tree changes with ignore rules: `statusPaths`, `diffNames`, `untrackedFiles`,
+ *  5. Working-tree changes with ignore rules: `statusPaths`, `diffNames`, `diffIndexNames`, `untrackedFiles`,
  *     `hashFiles` read the worktree directory, honouring `.gitignore`, `info/exclude` and
  *     `FakeRepo.ignore`.
  *  6. Index and commit: `addAll`, `intentToAdd`, `unstage`, `commit` with an injected hook
@@ -758,6 +758,23 @@ export class FakeGit implements Git {
     const sha = this.resolve(repo, wt, ref);
     if (sha) return repo.commits.get(sha)?.tree ?? new Map();
     return this.namedTrees.get(ref) ?? this.committedTree(repo, ref);
+  }
+
+  async diffIndexNames(cwd: string, tree: string): Promise<string[]> {
+    this.record("diffIndexNames", cwd, tree);
+    const fail = this.injected("diffIndexNames", cwd);
+    if (fail) throw new GitError(`git diff failed: ${fail}`);
+    const c = this.must(cwd, "diff");
+    const a = this.diffBase(c.repo, c.wt, tree);
+    if (!a) throw new GitError(`git diff failed: bad revision '${tree}'`);
+    const b = this.indexTree(c.repo, c.wt);
+    const names = new Set<string>();
+    for (const p of new Set([...a.keys(), ...b.keys()])) {
+      const x = a.get(p);
+      const y = b.get(p);
+      if (!x || !y || !x.equals(y)) names.add(p);
+    }
+    return [...names].sort();
   }
 
   async untrackedFiles(cwd: string): Promise<string[]> {
