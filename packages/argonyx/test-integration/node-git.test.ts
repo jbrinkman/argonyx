@@ -7,16 +7,26 @@ import { nodeGit } from "../src/git/node-git.js";
 import { gitContract } from "../test/support/git-contract.js";
 
 // The same contract the unit suite runs on FakeGit, here on the real implementation.
-gitContract("nodeGit", () => nodeGit(), {
-  attachOrigin: (_git, root) => {
-    const bare = join(tmp(), "origin.git");
-    raw(root, "init", "-q", "--bare", "-b", "main", bare);
-    raw(root, "remote", "add", "origin", bare);
+gitContract(
+  "nodeGit",
+  () => nodeGit(),
+  {
+    attachOrigin: (_git, root) => {
+      const bare = join(tmp(), "origin.git");
+      raw(root, "init", "-q", "--bare", "-b", "main", bare);
+      raw(root, "remote", "add", "origin", bare);
+    },
+    breakOrigin: (_git, root) => {
+      rmSync(raw(root, "remote", "get-url", "origin"), { recursive: true, force: true });
+    },
   },
-  breakOrigin: (_git, root) => {
-    rmSync(raw(root, "remote", "get-url", "origin"), { recursive: true, force: true });
+  {
+    // What `git gc` does to objects past its expiry, applied now.
+    dropUnreachable: (_git, root) => {
+      raw(root, "prune", "--expire=now");
+    },
   },
-});
+);
 
 const dirs: string[] = [];
 afterEach(() => {

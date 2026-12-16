@@ -25,11 +25,27 @@ export interface RemoteFixture {
 }
 
 /**
+ * How a contract run drops objects nothing references, as `git gc` does once they age past its
+ * expiry. `nodeGit` runs real git; `FakeGit` discards the trees no pinned ref keeps.
+ */
+export interface ObjectFixture {
+  dropUnreachable(git: Git, root: string): void;
+}
+
+/** The ref a contract case pins a saved tree under. */
+const PIN = "refs/argonyx/restore/contract-run";
+
+/**
  * The behavior every `Git` must show, written against the interface only. The unit suite runs it
  * on `FakeGit` (so the fake cannot drift from what the application relies on) and the integration
  * suite runs the same cases on `nodeGit` against a real temporary repository.
  */
-export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixture): void {
+export function gitContract(
+  name: string,
+  makeGit: () => Git,
+  remote: RemoteFixture,
+  objects: ObjectFixture,
+): void {
   const dirs: string[] = [];
   afterEach(() => {
     while (dirs.length) rmSync(dirs.pop() as string, { recursive: true, force: true });
@@ -273,6 +289,53 @@ export function gitContract(name: string, makeGit: () => Git, remote: RemoteFixt
       expect(existsSync(join(root, "new.txt"))).toBe(true);
       expect((await git.clean(root)).ok).toBe(true);
       expect(existsSync(join(root, "new.txt"))).toBe(false);
+    });
+
+    test("a pinned tree stays restorable after unreferenced objects are pruned; an unpinned one does not", async () => {
+      const { git, root } = await repo();
+      const index = join(tmp(), "index");
+      const saveTree = async (file: string, content: string): Promise<string> => {
+        expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+        put(root, file, content);
+        expect((await git.addAll(root, index)).ok).toBe(true);
+        const written = await git.writeTree(root, index);
+        expect(written.ok).toBe(true);
+        return written.ok ? written.tree : "";
+      };
+      const kept = await saveTree("pre.txt", "pre\n");
+      expect(await git.pinTree(root, PIN, kept)).toEqual({ ok: true });
+      const dropped = await saveTree("other.txt", "other\n");
+      expect(dropped).not.toBe(kept);
+      objects.dropUnreachable(git, root);
+      // The worktree moves on before the restore.
+      rmSync(join(root, "pre.txt"));
+      put(root, "a.txt", "later\n");
+      expect((await git.restoreTree(root, kept)).ok).toBe(true);
+      expect((await git.clean(root)).ok).toBe(true);
+      expect(checkedOut(join(root, "pre.txt"))).toBe("pre\n");
+      expect(checkedOut(join(root, "a.txt"))).toBe("a\n");
+      // Without a pin the drop takes the tree, so the restore is refused as a value.
+      expect((await git.restoreTree(root, dropped)).ok).toBe(false);
+    });
+
+    test("unpinning is accepted, also for a ref that is already gone", async () => {
+      const { git, root } = await repo();
+      const index = join(tmp(), "index");
+      expect((await git.readTree(root, "HEAD", index)).ok).toBe(true);
+      const written = await git.writeTree(root, index);
+      expect(written.ok).toBe(true);
+      const tree = written.ok ? written.tree : "";
+      expect(await git.pinTree(root, PIN, tree)).toEqual({ ok: true });
+      expect(await git.unpinRef(root, PIN)).toEqual({ ok: true });
+      expect(await git.unpinRef(root, PIN)).toEqual({ ok: true });
+      expect(await git.unpinRef(root, "refs/argonyx/restore/never-pinned")).toEqual({ ok: true });
+    });
+
+    test("pinning an unknown tree is refused as a value, not thrown", async () => {
+      const { git, root } = await repo();
+      const out = await git.pinTree(root, PIN, "1".repeat(40));
+      expect(out.ok).toBe(false);
+      expect(await git.unpinRef(root, PIN)).toEqual({ ok: true });
     });
 
     test("a private index gives a tree that changes with the content and leaves the real index alone", async () => {
