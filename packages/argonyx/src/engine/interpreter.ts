@@ -263,6 +263,11 @@ async function runStep(
   }
 }
 
+/** The ids of every step inside a loop body, nested loops included. */
+function bodyStepIds(steps: Step[]): string[] {
+  return steps.flatMap((s) => (s.kind === "loop" ? [s.id, ...bodyStepIds(s.steps)] : [s.id]));
+}
+
 async function runLoop(
   r: RunState,
   step: LoopStep,
@@ -273,6 +278,11 @@ async function runLoop(
   const { deps, ctx } = r;
   const path = pathKey(segs);
   const scope = `run ${ctx.runId}, loop ${path} (${step.id})`;
+
+  // A new invocation of the loop starts with no results from its body: a body step that reads a
+  // later sibling is false on the first iteration, also when an outer loop runs this loop again.
+  // A resume continues the invocation it paused in, so it keeps them.
+  if (resume === undefined) for (const id of bodyStepIds(step.steps)) r.results.delete(id);
 
   let loopId = r.loopRows.get(path);
   if (resume === undefined || loopId === undefined) {

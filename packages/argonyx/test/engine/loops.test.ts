@@ -243,3 +243,38 @@ steps:
   expect(h.scripted.callsFor("fixer")).toHaveLength(2);
   expect(h.scripted.callsFor("checker")).toHaveLength(3);
 });
+
+// [engine-conditions] the "false on the first iteration" rule holds for every invocation of a loop.
+test("[loops] an inner loop that starts again in a later outer iteration does not read the later step's result from its earlier invocation", async () => {
+  const h = harness({
+    workflow: `name: t
+steps:
+  - loop: outer
+    max_iterations: 2
+    until: "\${{ steps.last.result.status == 'done' }}"
+    on_exhausted: fail
+    steps:
+      - loop: inner
+        max_iterations: 2
+        until: "\${{ steps.review.result.status == 'pass' }}"
+        on_exhausted: fail
+        steps:
+          - id: note
+            agent: noter
+            if: "\${{ steps.review.result.status == 'pass' }}"
+          - id: review
+            agent: checker
+      - id: last
+        agent: closer
+`,
+    script: {
+      noter: [{ ok: {} }],
+      checker: replies("pass", "pass"),
+      closer: replies("more", "done"),
+    },
+  });
+  expect(await executeRun(h.deps, h.ctx)).toEqual({ state: "success" });
+  expect(h.scripted.callsFor("checker")).toHaveLength(2);
+  // Each invocation of the inner loop starts with no result for `review`, so `note` never runs.
+  expect(h.scripted.callsFor("noter")).toHaveLength(0);
+});
