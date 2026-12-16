@@ -88,6 +88,11 @@ steps:
         guards:
           post:
             - schema
+      - id: qa-stalled
+        if:
+          - ${{ steps.validate.result.status == 'fail' }}
+          - ${{ steps.fix.result.no_change == true }}
+        punch_out: qa-replan
       - id: fix
         if: ${{ steps.validate.result.status == 'fail' }}
         agent: builder
@@ -141,6 +146,6 @@ punch_outs:
   build-failed:
     message: A task could not be completed within its attempt and replan limits. Review the failure, then remove the needs-human label to grant one more budget.
   qa-replan:
-    message: The validator says the design itself is wrong and fixing the code cannot satisfy the criteria. Read its findings in the run record, then edit the issue or add a comment with the direction to take, and remove the needs-human label to run final validation again.
+    message: The plan or spec needs to change before final validation can pass. The validator found the design wrong, or the findings concern plan or spec text and the fixing builder changed nothing, or the fixing builder needs files outside the plan's scopes. Read the findings in the run record, then edit the issue or add a comment with the change to make, and remove the needs-human label to run final validation again.
   qa-failed:
     message: Final validation still failed after three rounds. Review the findings, then remove the needs-human label to grant a fresh budget of three more rounds.
