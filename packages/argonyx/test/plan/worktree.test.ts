@@ -88,6 +88,50 @@ test("[worktree] restore keeps a file the saved tree's ignore rule hides, even w
   expect(existsSync(join(dir, "cache", "build.bin"))).toBe(true);
 });
 
+test("[worktree] restore refuses when a failed attempt dropped an ignore rule and staged the hidden file with addAll", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  write(dir, "cache/build.bin", "keep me\n");
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  write(dir, ".gitignore", "\n");
+  expect((await git.addAll(dir)).ok).toBe(true);
+  const out = await worktree.restore(dir, recorded.tree);
+  expect(out).toEqual({ ok: false, error: expect.stringMatching(/ignore/) });
+  expect(git.callsTo("restoreTree")).toEqual([]);
+  expect(readFileSync(join(dir, "cache", "build.bin"), "utf8")).toBe("keep me\n");
+});
+
+test("[worktree] restore refuses when a failed attempt dropped an ignore rule and marked the hidden file intent-to-add", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  write(dir, "cache/build.bin", "keep me\n");
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  write(dir, ".gitignore", "\n");
+  expect((await git.intentToAdd(dir)).ok).toBe(true);
+  const out = await worktree.restore(dir, recorded.tree);
+  expect(out).toEqual({ ok: false, error: expect.stringMatching(/ignore/) });
+  expect(git.callsTo("restoreTree")).toEqual([]);
+  expect(readFileSync(join(dir, "cache", "build.bin"), "utf8")).toBe("keep me\n");
+});
+
+test("[worktree] a failed diff during the restore check is returned as { ok: false, error }, not thrown", async () => {
+  const { dir, git } = tempRepo({ "a.txt": "one\n" });
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const recorded = await worktree.fingerprint(dir);
+  if (!recorded.ok) throw new Error("the fingerprint should be readable");
+  write(dir, "a.txt", "two\n");
+  git.failOn("diffNames", "fatal: unable to read tree");
+  const out = await worktree.restore(dir, recorded.tree);
+  expect(out).toEqual({
+    ok: false,
+    error: expect.stringContaining("unable to read tree"),
+  });
+  expect(git.callsTo("restoreTree")).toEqual([]);
+  expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("two\n");
+});
+
 test("[worktree] restore fails when a file the attempt hid with its own ignore rule is left behind", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
   const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
