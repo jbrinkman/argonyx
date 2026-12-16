@@ -767,7 +767,10 @@ export class RunManager {
     try {
       const out = await this.git.unpinRef(repoPath, restoreRefName(runId));
       if (!out.ok) {
-        this.deps.logger.warn({ run_id: runId }, `could not remove restore ref: ${out.error}`);
+        this.deps.logger.warn(
+          { run_id: runId },
+          `could not remove restore ref: ${redact(out.error)}`,
+        );
       }
     } catch (error) {
       // A git timeout or spawn failure rejects; the cancellation must still finish.

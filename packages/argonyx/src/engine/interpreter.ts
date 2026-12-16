@@ -1,3 +1,4 @@
+import { redact } from "../db/redact.js";
 import type { ActionRef, AgentStep, LoopStep, Step } from "../definitions/schemas.js";
 import { scopedToolPolicy } from "../guards/tool-policy.js";
 import { loadPlan, wrapUntrusted } from "../plan/handler.js";
@@ -410,11 +411,14 @@ async function unpinRestore(r: RunState): Promise<void> {
   try {
     const out = await deps.worktree.unpin(ctx.worktreePath, ctx.runId);
     if (!out.ok) {
-      deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${out.error}`);
+      deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${redact(out.error)}`);
     }
   } catch (error) {
     // A git timeout or spawn failure rejects; the finished run's outcome still stands.
-    deps.logger.warn({ runId: ctx.runId }, `could not remove restore ref: ${String(error)}`);
+    deps.logger.warn(
+      { runId: ctx.runId },
+      `could not remove restore ref: ${redact(String(error))}`,
+    );
   }
 }
 

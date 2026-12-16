@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
+import { addSecretValue, resetSharedRedactor } from "../../src/db/redact.js";
 import type { GuardRegistry } from "../../src/engine/guards.js";
 import { executeRun, resumeRun } from "../../src/engine/interpreter.js";
 import { snapshotWorktree } from "../../src/gates/snapshot.js";
@@ -145,4 +146,27 @@ test("[engine-pin] a throwing unpin does not change the run outcome", async () =
     throw new Error("git timed out");
   };
   expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+});
+
+test("[engine-pin] a secret in a refused or thrown unpin is redacted in the warning", async () => {
+  const secret = "synthetic-secret-value-123";
+  addSecretValue(secret);
+  try {
+    for (const unpin of [
+      async () => ({ ok: false as const, error: `fatal: ${secret}` }),
+      async (): Promise<never> => {
+        throw new Error(`timed out ${secret}`);
+      },
+    ]) {
+      const { h } = scopeRun(SCOPED);
+      await executeRun(h.deps, h.ctx);
+      h.deps.worktree.unpin = unpin;
+      expect(await resumeRun(h.deps, h.ctx, { kind: "approved" })).toEqual({ state: "success" });
+      const logged = h.warnings.filter((w) => w.includes("restore ref"));
+      expect(logged.length).toBeGreaterThan(0);
+      expect(logged.join("\n")).not.toContain(secret);
+    }
+  } finally {
+    resetSharedRedactor();
+  }
 });
