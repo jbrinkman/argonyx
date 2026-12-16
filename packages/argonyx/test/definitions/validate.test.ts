@@ -48,6 +48,50 @@ function codes(result: { errors: Array<{ code: string }> }): string[] {
 const lines = (...l: string[]) => `${l.join("\n")}\n`;
 const okAgents = { a: agentMd("a"), planner: agentMd("planner"), qa: agentMd("qa") };
 
+describe("validateDefinitions: retired comment kinds", () => {
+  // [AC3 spec] a workflow naming the retired plan_summary kind fails validation and names its replacement.
+  it("[AC3] a post_comment naming plan_summary is an error whose message names plan_questions", async () => {
+    const result = await validate({
+      agents: okAgents,
+      workflows: {
+        w: lines(
+          "name: w",
+          "steps:",
+          "  - id: ask",
+          "    actions:",
+          "      - post_comment:",
+          "          kind: plan_summary",
+          "          from: plan",
+        ),
+      },
+    });
+    const found = result.errors.filter((e) => e.message.includes("plan_summary"));
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("plan_questions");
+  });
+
+  it("[AC3] the same retired kind in on_failure is also an error naming plan_questions", async () => {
+    const result = await validate({
+      agents: okAgents,
+      workflows: {
+        w: lines(
+          "name: w",
+          "steps:",
+          "  - id: x",
+          "    actions: [explode]",
+          "on_failure:",
+          "  actions:",
+          "    - post_comment:",
+          "        kind: plan_summary",
+        ),
+      },
+    });
+    const found = result.errors.filter((e) => e.message.includes("plan_summary"));
+    expect(found).toHaveLength(1);
+    expect(found[0]?.message).toContain("plan_questions");
+  });
+});
+
 describe("validateDefinitions: a valid set", () => {
   it("has no errors", async () => {
     const result = await validate({

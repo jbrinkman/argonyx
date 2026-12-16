@@ -1,7 +1,7 @@
 import { type Condition, parseCondition } from "./conditions.js";
 import { CHECK_STATUS_VALUES, KNOWN_GUARD_PREFIXES } from "./known-names.js";
 import type { AgentDef, DefinitionSet, LoadReport, WorkflowDef } from "./resolve.js";
-import type { GuardRef, Issue, Policy, Step } from "./schemas.js";
+import type { ActionRef, GuardRef, Issue, Policy, Step } from "./schemas.js";
 
 export interface ValidationContext {
   knownTools: Set<string>;
@@ -26,6 +26,11 @@ export interface ValidationResult {
   errors: Issue[];
   warnings: Issue[];
 }
+
+/** Comment kinds a workflow may no longer name, with the kind that replaces each. */
+export const RETIRED_COMMENT_KINDS: ReadonlyMap<string, string> = new Map([
+  ["plan_summary", "plan_questions"],
+]);
 
 const NAME_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
 
@@ -286,6 +291,23 @@ function checkCondition(text: string, locator: string, w: Walk, markStatus: bool
   if (markStatus) w.needsStatus.set(agent.name, `its result is used in the until of "${locator}"`);
 }
 
+/**
+ * A post_comment naming a renamed kind (`RETIRED_KINDS` in actions/comments.ts) fails validation,
+ * with the new name, so an operator copy of a workflow is told what to change.
+ */
+function checkRetiredKind(action: ActionRef, locator: string, out: Collector): void {
+  if (action.name !== "post_comment") return;
+  const kind = action.args?.kind;
+  if (typeof kind !== "string") return;
+  const renamed = RETIRED_COMMENT_KINDS.get(kind);
+  if (renamed === undefined) return;
+  out.error(
+    "retired_comment_kind",
+    `post_comment kind "${kind}" was renamed to "${renamed}"; change the step to kind: ${renamed}`,
+    locator,
+  );
+}
+
 function checkPolicy(name: string, policy: Policy, at: string, w: Walk): void {
   checkGuards(policy.guards?.post, `${at}.guards.post`, w);
   if (policy.review) {
@@ -387,6 +409,7 @@ function walkSteps(steps: Step[], base: string, w: Walk): void {
         for (const action of step.actions) {
           if (!w.context.knownActions.has(action.name))
             w.out.error("unknown_action", `unknown action "${action.name}"`, `${at}.actions`);
+          checkRetiredKind(action, `${at}.actions`, w.out);
         }
         break;
       }
@@ -429,6 +452,7 @@ function validateWorkflow(
   for (const action of workflow.onFailure?.actions ?? []) {
     if (!context.knownActions.has(action.name))
       out.error("unknown_action", `unknown action "${action.name}"`, `${base}#on_failure.actions`);
+    checkRetiredKind(action, `${base}#on_failure.actions`, out);
   }
   for (const [name, policy] of Object.entries(workflow.policies ?? {})) {
     checkPolicy(name, policy, `${base}#policies.${name}`, w);

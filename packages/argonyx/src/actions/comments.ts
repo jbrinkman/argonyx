@@ -1,7 +1,9 @@
+import { RETIRED_COMMENT_KINDS } from "../definitions/validate.js";
 import type { ActionOutcome, EngineAction } from "../engine/registries.js";
 import type { EngineDeps, RunContext } from "../engine/types.js";
 import { loadPlan } from "../plan/handler.js";
 import { commentKey, originLabel, postCommentIntent } from "../runs/projection.js";
+import { composeComment, failureComment } from "./comment-shape.js";
 import { bodyTitle } from "./create-issues.js";
 import { contentCommentKey, followUpKey, hash12 } from "./keys.js";
 import { asStrings, fromStep, planStepId, storedResult } from "./stored.js";
@@ -10,21 +12,30 @@ import { failure } from "./types.js";
 
 /**
  * The kinds a workflow may post. `original_issue` is written only by `update_issue` and `pause`
- * only by the run manager, so a workflow cannot post either.
+ * only by the run manager, so a workflow cannot post either. `plan_summary` was renamed to
+ * `plan_questions` and is refused (see `RETIRED_COMMENT_KINDS`).
  */
 export const WORKFLOW_COMMENT_KINDS = [
-  "plan_summary",
+  "plan_questions",
   "follow_ups",
   "intake_questions",
   "failure",
   "text",
 ] as const;
 
-export const INTAKE_INTRO =
-  "The issue is missing information needed to standardize it. Answer each question in a comment (or add the details to the issue), then remove the needs-human label.";
+/** How a reader answers a punch-out comment. Shared by every punch-out this module posts. */
+const RESUME_ANSWERS =
+  "Answer each question in a comment on this issue (or add the details to the issue), then remove the needs-human label to resume the run.";
 
-export const ORIGINAL_ISSUE_INTRO =
-  "Original issue text, preserved by Argonyx before standardizing the issue:";
+/** The original-issue note: what happened, what is in the issue body, and what the quote is. */
+export const ORIGINAL_ISSUE_INTRO = composeComment({
+  kind: "note",
+  explanation: [
+    "The issue did not follow the standard issue structure, so Argonyx rewrote it.",
+    "The issue body now holds the rewrite. The text quoted below is the original issue, as it was written before the rewrite.",
+  ].join("\n"),
+  next: "No action is needed.",
+});
 
 export const numbered = (items: readonly string[]): string =>
   items.map((q, i) => `${i + 1}. ${q}`).join("\n");
@@ -42,33 +53,28 @@ export function fenced(text: string): string {
 type Built = { key: string; body: string } | ActionOutcome;
 const isBuilt = (b: Built): b is { key: string; body: string } => "key" in b;
 
-function planSummary(ctx: RunContext, deps: EngineDeps, args: Record<string, unknown>): Built {
+/** The questions of a blocked plan: a punch-out. An accepted plan has no comment at all. */
+function planQuestions(ctx: RunContext, deps: EngineDeps, args: Record<string, unknown>): Built {
   const stepId = planStepId(ctx, args);
   if (stepId === undefined) return failure("no_plan_step");
   const result = storedResult(deps.store, ctx.runId, stepId);
   if (result === undefined) return failure("no_plan", { step: stepId });
+  if (result.status !== "blocked") return failure("no_questions", { step: stepId });
   const questions = asStrings(result.questions);
-  let body: string;
-  if (result.status === "blocked") {
-    body = [String(result.summary ?? ""), "", "Questions:", numbered(questions)].join("\n");
-  } else {
-    const loaded = loadPlan(deps.store, ctx.runId, stepId);
-    if (!loaded) return failure("no_plan", { step: stepId });
-    const { plan, revision } = loaded;
-    // The revision's own questions, so a replan's summary never shows the original plan's.
-    const open = loaded.questions ?? questions;
-    body = [
-      plan.summary,
+  const body = composeComment({
+    kind: "punch_out",
+    explanation: [
+      "The planning agent could not plan this issue yet, so the run is paused. Its summary and its questions are below.",
       "",
-      "Tasks:",
-      ...plan.tasks.map((t) => `- ${t.id} (${t.agent}): ${t.description}`),
-      ...(open.length > 0 ? ["", "Open questions:", numbered(open)] : []),
+      String(result.summary ?? ""),
       "",
-      `Follow-ups: ${plan.follow_ups?.length ?? 0}`,
-      `Plan revision: ${revision}`,
-    ].join("\n");
-  }
-  return { key: contentCommentKey("plan_summary", body), body };
+      "Questions:",
+      numbered(questions),
+    ].join("\n"),
+    next: RESUME_ANSWERS,
+    details: [`Plan step: ${stepId}`],
+  });
+  return { key: contentCommentKey("plan_questions", body), body };
 }
 
 function followUpsComment(
@@ -89,21 +95,36 @@ function followUpsComment(
     if (done?.effect_ref) lines.push(`- #${done.effect_ref}: ${bodyTitle(f.body) ?? f.title}`);
   }
   if (lines.length === 0) return "none";
-  return {
-    key: commentKey("follow_ups"),
-    body: ["Follow-up issues created (not admitted; add the trigger to start one):", ...lines].join(
-      "\n",
-    ),
-  };
+  const body = composeComment({
+    kind: "note",
+    explanation:
+      "Argonyx created these follow-up issues from the plan. They are not admitted: add the trigger label to any of them to start a run.",
+    next: "No action is needed to keep them.",
+    details: lines,
+  });
+  return { key: commentKey("follow_ups"), body };
 }
 
+/** The questions of a blocked intake: a punch-out. */
 function intakeQuestions(ctx: RunContext, deps: EngineDeps, args: Record<string, unknown>): Built {
   const stepId = fromStep(args, "intake");
   const result = storedResult(deps.store, ctx.runId, stepId);
   const questions = asStrings(result?.questions);
   if (result === undefined || questions.length === 0)
     return failure("no_questions", { step: stepId });
-  const body = [INTAKE_INTRO, "", String(result.summary ?? ""), "", numbered(questions)].join("\n");
+  const body = composeComment({
+    kind: "punch_out",
+    explanation: [
+      "The issue is missing information needed to standardize it, so the run is paused. Its summary and its questions are below.",
+      "",
+      String(result.summary ?? ""),
+      "",
+      "Questions:",
+      numbered(questions),
+    ].join("\n"),
+    next: RESUME_ANSWERS,
+    details: [`Intake step: ${stepId}`],
+  });
   return { key: contentCommentKey("intake_questions", body), body };
 }
 
@@ -112,6 +133,14 @@ export function postCommentAction(env: ActionEnv): EngineAction {
     name: "post_comment",
     async run(ctx, deps, args, info) {
       const kind = args.kind;
+      if (typeof kind === "string" && RETIRED_COMMENT_KINDS.has(kind)) {
+        const renamed = RETIRED_COMMENT_KINDS.get(kind) ?? "";
+        return failure("unsupported_kind", {
+          kind,
+          renamed_to: renamed,
+          hint: `${kind} was renamed to ${renamed}; the step must use kind: ${renamed}`,
+        });
+      }
       if (
         typeof kind !== "string" ||
         !(WORKFLOW_COMMENT_KINDS as readonly string[]).includes(kind)
@@ -120,8 +149,8 @@ export function postCommentAction(env: ActionEnv): EngineAction {
       }
       let built: Built;
       switch (kind) {
-        case "plan_summary":
-          built = planSummary(ctx, deps, args);
+        case "plan_questions":
+          built = planQuestions(ctx, deps, args);
           break;
         case "follow_ups": {
           const b = followUpsComment(ctx, deps, args);
@@ -135,17 +164,18 @@ export function postCommentAction(env: ActionEnv): EngineAction {
         case "failure": {
           const f = info?.failure;
           if (f === undefined) return failure("no_failure_info");
+          const origin =
+            f.originStepId === undefined
+              ? undefined
+              : (originLabel(deps.store, ctx.runId, f.originStepId) ?? f.originStepId);
           built = {
             key: commentKey("failure"),
-            body: [
-              `Run ${ctx.runId} failed: ${f.reason}.`,
-              ...(f.originStepId
-                ? [
-                    `Origin step: ${originLabel(deps.store, ctx.runId, f.originStepId) ?? f.originStepId}`,
-                  ]
-                : []),
-              ...(f.notices.length > 0 ? ["", ...f.notices] : []),
-            ].join("\n"),
+            body: failureComment({
+              runId: ctx.runId,
+              reason: f.reason,
+              ...(origin === undefined ? {} : { origin }),
+              notices: f.notices,
+            }),
           };
           break;
         }
@@ -156,7 +186,14 @@ export function postCommentAction(env: ActionEnv): EngineAction {
             info?.stepId !== undefined && info.index !== undefined
               ? `${info.loopPath !== undefined ? `${info.loopPath}/` : ""}${info.stepId}:${info.index}`
               : hash12(text);
-          built = { key: commentKey("text", where), body: text };
+          built = {
+            key: commentKey("text", where),
+            body: composeComment({
+              kind: "note",
+              explanation: text,
+              next: "Nothing is needed from you unless the text above asks for something.",
+            }),
+          };
         }
       }
       if (!isBuilt(built)) return built;

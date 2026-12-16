@@ -22,6 +22,29 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
     }
   });
 
+  // [AC3] the built-in ask-questions step posts the renamed plan_questions kind.
+  it("[AC3] the ask-questions step of the built-in issue-to-pr posts plan_questions", async () => {
+    const { set } = await loadLibrary();
+    const workflow = set.workflows.get("issue-to-pr");
+    const found: Array<{ name: string; args: Record<string, unknown> | undefined }> = [];
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) {
+        value.forEach(visit);
+        return;
+      }
+      if (value === null || typeof value !== "object") return;
+      const step = value as { id?: unknown; kind?: unknown; actions?: unknown };
+      if (step.id === "ask-questions" && step.kind === "actions") {
+        found.push(...((step.actions as typeof found) ?? []));
+      }
+      for (const child of Object.values(value)) visit(child);
+    };
+    visit(workflow);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.name).toBe("post_comment");
+    expect(found[0]?.args?.kind).toBe("plan_questions");
+  });
+
   it("[library-files] the five agents have the tiers, tool lists and plannable flags the spec gives", async () => {
     const { set } = await loadLibrary();
     const shape = (name: string) => {

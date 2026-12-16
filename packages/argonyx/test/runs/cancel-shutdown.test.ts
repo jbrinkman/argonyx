@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { expect, test } from "vitest";
+import { COMMENT_HEADERS } from "../../src/actions/comment-shape.js";
 import { ignoresAbort, makeRig, PAUSING, waitFor } from "./rig.js";
 
 const HANG = { worker: [{ hang: true as const }] };
@@ -69,7 +70,7 @@ test("[cancel-shutdown] a cancel that arrives while the pause is being projected
   // The pause comment write blocks until the test lets it go.
   const source = Object.create(rig.project.issueSource);
   source.postComment = async (key: string, body: string) => {
-    if (body.startsWith("Paused at")) {
+    if (body.startsWith(COMMENT_HEADERS.punch_out)) {
       reached = true;
       await gate;
     }

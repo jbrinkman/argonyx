@@ -1,3 +1,4 @@
+import { type CommentKind, composeComment } from "../actions/comment-shape.js";
 import { PROJECT_SETTINGS_FILE } from "../config/project-settings.js";
 import { sha256 } from "../db/hash.js";
 import { redact } from "../db/redact.js";
@@ -15,6 +16,14 @@ const NOTICE_TITLE: Record<NoticeReason, string> = {
     "Argonyx stopped retrying this issue: its runs were interrupted too many times in a row.",
   failure_loop:
     "Argonyx stopped retrying this issue: its runs failed and Argonyx could not confirm the failed marker.",
+};
+
+/** Bad dependencies and a missing workflow set `failed`; the two loops hold the issue for a human. */
+const NOTICE_KIND: Record<NoticeReason, CommentKind> = {
+  bad_dependency: "failure",
+  missing_workflow: "failure",
+  crash_loop: "punch_out",
+  failure_loop: "punch_out",
 };
 
 const NEXT_STEP: Record<NoticeReason, string> = {
@@ -59,10 +68,13 @@ export async function admissionNotice(input: NoticeInput): Promise<void> {
       return found === null ? { done: false } : { done: true, effectRef: found.id };
     },
     async perform() {
-      const posted = await source.postComment(
-        issue.key,
-        `${NOTICE_TITLE[reason]}\n\n${detail}\n\n${NEXT_STEP[reason]}\n\n${line}`,
-      );
+      const body = composeComment({
+        kind: NOTICE_KIND[reason],
+        explanation: NOTICE_TITLE[reason],
+        next: NEXT_STEP[reason],
+        details: [detail],
+      });
+      const posted = await source.postComment(issue.key, `${body}\n\n${line}`);
       return { effectRef: posted.id };
     },
   });
