@@ -34,7 +34,7 @@ Every comment ends with the line `argonyx-run: <runId>/<actionKey>` and passes t
 
 ## Actions
 
-Where an action reads a step it takes `from: <step id>`. For `plan_summary`, `open_pull_request`, `create_issues` and `follow_ups` the default is the workflow's first `plan` step. For `update_issue` and `intake_questions` it is the step named `intake`.
+Where an action reads a step it takes `from: <step id>`. For `plan_summary`, `create_issues` and `follow_ups` the default is the workflow's first `plan` step. `open_pull_request` takes `from` for the title step (default `pr-title`) and `plan` for the plan that builds the body (default the workflow's first `plan` step). For `update_issue` and `intake_questions` it is the step named `intake`.
 
 An action that returns `ok: false` fails its step with the reason; the run ends `failed` and the workflow's `on_failure` actions run. The reason, with details, is in the step result.
 
