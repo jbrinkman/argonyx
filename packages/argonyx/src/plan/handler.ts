@@ -210,8 +210,19 @@ function roundsUsed(store: Store, runId: string, path: string): { used: number; 
   return { used, grants };
 }
 
-interface Rejection {
+/** Who a rejection finding is for: the reviewer (author-facing), a plan rule, or the schema. */
+export type RejectionSource = "reviewer" | "rule" | "schema";
+
+export interface RejectionItem {
+  source: RejectionSource;
+  text: string;
+}
+
+export interface Rejection {
+  /** The findings text the architect receives on its next round. Unchanged by `items`. */
   findings: string;
+  /** The same findings, each labelled with its source. Absent in payloads recorded before this field. */
+  items?: RejectionItem[];
   spec?: string;
   plan?: string;
 }
@@ -236,7 +247,11 @@ function recordRejection(
 }
 
 /** The latest rejected round of this plan step in any earlier entry (a resume re-enters it). */
-function lastRejection(store: Store, runId: string, path: string): Rejection | undefined {
+export function latestRejection(
+  store: Store,
+  runId: string,
+  path: string,
+): { round: number; rejection: Rejection } | undefined {
   let best: { round: number; hash: string } | undefined;
   for (const row of store.exportRun(runId)?.steps ?? []) {
     if (row.path !== path || row.kind !== "plan") continue;
@@ -248,8 +263,11 @@ function lastRejection(store: Store, runId: string, path: string): Rejection | u
       }
     }
   }
-  const text = best === undefined ? undefined : store.getPayload(best.hash);
-  return text === undefined ? undefined : (JSON.parse(text) as Rejection);
+  if (best === undefined) return undefined;
+  const text = store.getPayload(best.hash);
+  return text === undefined
+    ? undefined
+    : { round: best.round, rejection: JSON.parse(text) as Rejection };
 }
 
 function findingsOfReviewer(name: string, result: Record<string, unknown>): string {
@@ -278,7 +296,7 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
   let previous: PlanRoundArgs["previous"];
   let findings: string | undefined;
   if (used > 0) {
-    const last = lastRejection(deps.store, ctx.runId, view.path);
+    const last = latestRejection(deps.store, ctx.runId, view.path)?.rejection;
     if (last) {
       findings = last.findings;
       if (last.spec !== undefined && last.plan !== undefined) {
@@ -315,6 +333,7 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
     }
 
     let rejection: string | undefined;
+    let rejectionItems: RejectionItem[] = [];
     const ruleFindings = runPlanRules({
       envelope: result,
       catalog,
@@ -328,7 +347,15 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
     const valid = envelope.status === "ok" && ruleFindings.every((f) => !f.startsWith("schema:"));
     // `previous` always matches the round the findings are about: a schema-invalid round has none.
     previous = valid ? { spec: envelope.artifact, plan: JSON.stringify(envelope.plan) } : undefined;
-    if (ruleFindings.length > 0) rejection = ruleFindings.join("\n");
+    if (ruleFindings.length > 0) {
+      rejection = ruleFindings.join("\n");
+      rejectionItems = ruleFindings.map(
+        (text): RejectionItem => ({
+          source: text.startsWith("schema:") ? "schema" : "rule",
+          text,
+        }),
+      );
+    }
 
     if (rejection === undefined && envelope.status === "ok") {
       const planText = JSON.stringify(envelope.plan);
@@ -346,7 +373,9 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
         if (reviewed.k === "cancelled") return { kind: "cancelled" };
         if (reviewed.k === "failed") return { kind: "failed", reason: reviewed.reason };
         if (reviewed.result.status !== "pass") {
-          rejections.push(findingsOfReviewer(reviewer, reviewed.result));
+          const text = findingsOfReviewer(reviewer, reviewed.result);
+          rejections.push(text);
+          rejectionItems.push({ source: "reviewer", text });
         }
       }
       if (rejections.length > 0) rejection = rejections.join("\n\n");
@@ -359,9 +388,12 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
         return { kind: "failed", reason: `spec_cleanup_failed:${accepted.cleanupFailed}` };
       }
       rejection = `The commit of the spec file was rejected:\n${accepted.feedback}`;
+      rejectionItems = [{ source: "rule", text: rejection }];
     }
 
     findings = rejection ?? "the plan was rejected";
+    const items: RejectionItem[] =
+      rejectionItems.length > 0 ? rejectionItems : [{ source: "rule", text: findings }];
     if (previous === undefined) {
       const raw = JSON.stringify(result);
       const shown = raw.length > RAW_LIMIT ? `${raw.slice(0, RAW_LIMIT)}... (truncated)` : raw;
@@ -369,6 +401,7 @@ export const planHandler: StepHandler = async (deps, ctx, rawStep, view): Promis
     }
     recordRejection(deps, view, round, {
       findings,
+      items,
       ...(previous ? { spec: previous.spec, plan: previous.plan } : {}),
     });
   }
