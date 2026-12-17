@@ -42,13 +42,14 @@ An ordered set of buildable `epic:stage-3` specs in `.argonyx/spec/`, built by A
 
 ### Frontier
 
-Open tickets are the files in `tickets/` with `Status: open` for this effort: eval-framework-adopt-or-build, eval-data-model, rubric-case-and-check-format, eval-runner, eval-judge-design, prompt-structure-audit, iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents.
+Open tickets are the files in `tickets/` with `Status: open` for this effort: rubric-case-and-check-format, eval-runner, eval-judge-design, prompt-structure-audit, iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents.
 
 ### Not yet specified (Stage 3)
 
 - Per-agent eval and prompt-rework specs for each built-in agent and skill (rubric, cases, load-bearing mapping, at least two documented iterations each).
 - When evals run (on definition change, nightly, on demand) and what a stale or failing eval status does. The MVP blocks nothing.
 - The cost and time budget for eval runs.
+- The eval host agent: its minimal prompt, its small eval, and the skill definition's declared-tools field (from eval-data-model).
 - The final spec breakdown and ordering for `epic:stage-3`.
 
 ## Decisions so far
@@ -67,6 +68,8 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: ev
 - [Issue mirroring convention and Projects board layout](tickets/issue-mirroring-and-projects-layout.md): mirroring is `gh`-specific repo process. `issue-<alias>-<n>-<slug>` specs come from an issue; `vibe-<alias>-<nn>-<slug>` specs come from any other process, with the issue created afterward. A spec points to its issue, never the reverse (vibe issues are the one exception). Issues follow the Kairon-derived problem-space structure, with binding client constraints allowed, and a strict `Dependencies:` line that admission honors with per-issue backoff. Epics are `epic:<name>` labels, one board per epic with label auto-add; no sub-issues.
 - [MVP scope and spec breakdown](tickets/mvp-scope-and-spec-breakdown.md): the MVP is sixteen `vibe-arg-<nn>` specs in dependency order (scaffolding, subagents runner, observability store, definitions, provider interfaces, file provider, `gh` provider, settings and registry, engine core, guards and gates, plan step, execute plan, run lifecycle, watcher and admission, delivery actions, built-in library). Self-hosting starts after the last one; the first fifteen are built by hand. Node floor 24 (pin 26). Spikes sit in the first task of the spec that needs them, each with a written fallback. The built-in library is four agents and one workflow with no evals. Each spec names the stage criteria it advances; the MVP leaves evals, adversarial review, tested bypass, and the trended end-to-end number to the held Stage 3 and 4 work.
 - [Adopt or build: existing eval frameworks versus our own](tickets/eval-framework-adopt-or-build.md): research recommends building a thin eval runner on `runAgent` that writes to our SQLite store and borrowing ideas from Promptfoo and vitest-evals; no candidate stores results in our DB or supplies the audit, ablation or iteration verification. Inputs, not a decision.
+
+- [Eval data model in the database](tickets/eval-data-model.md): separate `eval_calls` and `eval_tool_calls` (same cost columns, plus role and tier) with a UNION view for per-step cost; one eval run per definition keyed by `(kind, name, status_hash)`, `project_id` only for project-layer definitions; one case result per case and repeat, `errored` never scored 0, only complete `full` runs give a status or iteration evidence; status is a view that falls back to `never_evaluated` on any hash change; variants and iteration registration rows; skills are evaluated on a built-in tool-less eval host that receives only the skill's declared tools.
 
 ## Not yet specified
 

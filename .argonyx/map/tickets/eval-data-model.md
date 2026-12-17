@@ -1,10 +1,24 @@
 # Eval data model in the database
 
 Type: grilling
-Status: open
-Claimed by: none
+Status: closed
+Claimed by: jbrinkman (claude session)
 Blocked by: none
 
 ## Question
 
 What tables record evals, and how do they relate to the existing run, step and LLM-call tables? Cover: eval run, case result, check result (with its criterion), judge call, iteration, and a prompt-variant record (for ablation and candidate prompts). Key results by definition identity and status_hash with content_hash recorded; record agent and judge tier and model, token counts and cost with the existing cost flags (billed, notional, estimated) so eval calls meet the same per-step model and cost rule as production calls (Stage 4 5.3 and 5.4). Decide whether eval calls share the production LLM-call table or have their own, what makes a run complete or incomplete, how repeats are stored, how project_id applies to a user-library definition, and how a definition's eval status replaces never_evaluated on a run. Tables are insert-only. Binding: docs/maturity-model/stage-3.md; AGENTS.md (one global SQLite store, insert-only event tables, project_id on every run, Pi is the only runtime, unit tests hermetic with fakes). Vocabulary: GLOSSARY.md (Eval, Rubric, Criterion, Case, Check, Eval run, Iteration).
+
+## Resolution
+
+Closed. Decided with the owner (2026-12-16).
+
+- **Own call table.** Eval calls go in `eval_calls`, not `llm_calls` (which requires a run and a step, and would pollute the run list and the end-to-end success rate). Same cost columns (`cost_basis`, `token_source`, tokens, `method_id`) and the same `db/cost.ts`, plus `role` (`agent` or `judge`) and `tier`. A UNION view over both tables serves Stage 4 5.3 and 5.4. One transcript payload per eval call in the shared `payloads` table. `eval_tool_calls` mirrors `tool_calls` (tool, `args_hash`, `result_hash`, `is_error`, `decision`), denials included, so the tool allowlist is checkable from the database.
+- **Identity.** An eval run covers exactly one definition: `kind`, `name`, `source_layer`, `content_hash`, `status_hash`. `project_id` is NULL for built-in and user-library definitions and set only for a project-layer definition. Status lookup keys on `(kind, name, status_hash)` only.
+- **Repeats and completeness.** One `eval_case_results` row per `(eval_run, case, repeat_index)`, unique. The header records the planned cases, the repeat count, and a `selection` of `full` or `filtered` (with the case list). An infrastructure failure is a case result with status `errored`, never scored as 0. Completion is a `finished` row in `eval_run_events` with outcome `complete` or `incomplete`. `complete` needs a `full` selection and every planned `(case, repeat)` non-errored. Filtered and incomplete runs are kept as evidence but never produce a status or count as an iteration's baseline or result. Scores and aggregates are queries.
+- **Status.** The eval status is a view over complete full eval runs: the latest one for `(kind, name, status_hash)`. No such run, including after any edit that changes `status_hash`, means `never_evaluated`. The result is snapshotted into `run_definitions.eval_status` at admission, as today (replacing the hardcoded value at `runs/manager.ts`). The verdict arithmetic is left to eval-reports-and-verdicts. Variant runs never produce a status.
+- **Checks.** `eval_check_results`: one row per check per case result, with `check_key`, `criterion` (text), `kind` (`deterministic` or `judge`), `passed`, and a reason payload hash. A judge call row carries `check_result_id`. A judge error or unparseable answer records `passed = 0` with reason `judge_error` (fail closed), distinct from an `errored` case. No criterion table: the header stores payload hashes of the exact rubric and cases text used.
+- **Variants and iterations.** `eval_variants` (definition identity, `candidate` or `ablation`, label, `prompt_append` payload hash, optional ablation target). `eval_runs.variant_id` is NULL for the definition as written. `eval_iterations` are registration rows made by a CLI command that reads `evals/iterations/*.md`: DB-generated per-definition number, `baseline_run_id`, `result_run_id`, `change_type`, `phase`, and the payload hash of the registered file. Hypothesis, change and reasoning stay in the markdown. Verification is a query plus a file-hash check.
+- **Skills run on an eval host.** A skill is evaluated on one built-in minimal agent (the Eval host, in `GLOSSARY.md`) that has no tools of its own and runs with exactly the tools the skill declares it needs. A skill's eval cannot choose a different host. The header records the host's name and `content_hash` for a skill eval (NULL for an agent eval); the host stays outside the skill's `status_hash`. The host carries its own small eval (3 criteria) and is subject to the same prompt audit as any built-in. An agent's `status_hash` already covers its referenced skills, so the agent's eval is the integration evidence.
+
+Handed to other tickets: the skill definition format needs a declared-tools field (rubric-case-and-check-format); the host's prompt and eval (new spec, see the map's Not yet specified); the runner must run with a case-filter option and record `selection` (eval-runner); the verdict rule and the per-definition status view (eval-reports-and-verdicts).

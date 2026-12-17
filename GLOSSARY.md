@@ -90,6 +90,14 @@ _Avoid_: Assertion, test
 One execution of an agent's or skill's cases, with its scores and the models used recorded.
 _Avoid_: Test run, benchmark run
 
+**Eval host**:
+The built-in minimal agent that carries a skill through an eval, so the skill is measured alone. It has no tools of its own; it gets exactly the tools the skill declares it needs. An agent under eval is its own host.
+_Avoid_: Test agent, harness
+
+**Variant**:
+A candidate or ablated form of an agent's or skill's prompt, evaluated alongside the definition as written. A variant's results never set the definition's eval status.
+_Avoid_: Branch, fork, experiment
+
 **Iteration**:
 One measured change to an agent or skill: a baseline eval run, a hypothesis, the change, and a result eval run.
 _Avoid_: Version, revision, experiment
