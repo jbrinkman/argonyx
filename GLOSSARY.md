@@ -64,6 +64,36 @@ _Avoid_: Validator, hook, review
 A validation command a project defines (build, lint, format, tests, type check) that the engine runs itself and reads from the project's settings file in the config folder, never from a worktree. A gate returns pass or fail as evidence; a guard turns that evidence into a verdict.
 _Avoid_: Check, test, quality gate
 
+### Evaluation
+
+**Eval**:
+A repeatable measurement of one agent or skill against its rubric.
+_Avoid_: Test, benchmark
+
+**Rubric**:
+The criteria, and the pass threshold, that an agent or skill is measured against.
+_Avoid_: Scorecard, checklist
+
+**Criterion**:
+One distinct dimension of quality in a rubric. Two criteria that are variations of the same test count as one.
+_Avoid_: Metric, requirement
+
+**Case**:
+One input scenario that an agent or skill is run against in an eval.
+_Avoid_: Test case, example, scenario
+
+**Check**:
+One pass-or-fail test of a case's result. It belongs to exactly one criterion and is either deterministic or judged by a model. It is not a gate (a project's validation command) or a guard (the engine's verdict between steps).
+_Avoid_: Assertion, test
+
+**Eval run**:
+One execution of an agent's or skill's cases, with its scores and the models used recorded.
+_Avoid_: Test run, benchmark run
+
+**Iteration**:
+One measured change to an agent or skill: a baseline eval run, a hypothesis, the change, and a result eval run.
+_Avoid_: Version, revision, experiment
+
 ### Configuration
 
 **Config folder**:

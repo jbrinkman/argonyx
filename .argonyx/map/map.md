@@ -21,6 +21,36 @@ Settled at charting:
 
 Ticket files live in `tickets/`. Types: `research` (AFK), `grilling` (HITL), `prototype` (HITL), `task`. A ticket is on the frontier when its status is `open`, it has no claim, and every ticket in `Blocked by` is `closed`.
 
+## Stage 3 eval effort (added 2026-12-16)
+
+The MVP now runs, so the held Stage 3 fog (eval framework, evidence workflow) is charted here. Tickets for this effort are listed in its frontier below; their decisions are added to Decisions so far as they close.
+
+### Destination
+
+An ordered set of buildable `epic:stage-3` specs in `.argonyx/spec/`, built by Argonyx itself. Once built, every Stage 3 checkbox, plus the eval-adjacent Stage 4 items, has evidence that can be checked from the database for every built-in agent and skill. This effort plans and builds nothing.
+
+### Notes
+
+- Binding: `docs/maturity-model/stage-3.md`, and the Stage 4 criteria named under Scope. Stage 5 stays aspirational.
+- Scope, settled with the owner: the framework works for any agent or skill. Shipped evals and prompt rework cover the built-in library's agents and skills. Stage 4 items are in scope when they touch eval code: 1.3 and 1.4 (quality on real work, no manual correction), 2.1 (adversarial review agents), 3.2 (tested punch-out bypass), 4 (end-to-end success rate and trend), 5.3 and 5.4 (per-step model and cost, including eval calls).
+- Evals are database-first, like observability. Eval runs, per-check results and iterations are rows, and every report is a query. Iteration numbers are generated from the database; only hypothesis, change and reasoning are authored, in `evals/iterations/*.md` files that reference run ids.
+- Evals run on Pi only, on a mid-tier tier, and record tier and model for every call. No model-restriction code; "mid-tier or lower" is checked afterwards from the records.
+- Vocabulary (Eval, Rubric, Criterion, Case, Check, Eval run, Iteration) is in `GLOSSARY.md`. A Check is not a Gate or a Guard.
+- Owner preference (2026-12-16): lean heavily on the Kairon eval framework, especially its rubric and test case formats and its check vocabulary, as the starting point. Argonyx stays open to evolving and refining them, and the tickets argue each change, but the default is to carry Kairon's design over onto Pi and the database, not to start fresh. Kairon source: `~/projects/kairon` (`docs/evaluation.md`, `internal/eval`, `internal/checks`), read-only.
+- Kairon concepts (`kairon-concepts-to-carry.findings.md`) are inputs, not decisions. Research output is a local `.argonyx/research/<ticket>.findings.md`; nothing is pushed.
+- Related, already open: issue 55 (sandbox the execution of agent tools and gates).
+
+### Frontier
+
+Open tickets are the files in `tickets/` with `Status: open` for this effort: eval-framework-adopt-or-build, eval-data-model, rubric-case-and-check-format, eval-runner, eval-judge-design, prompt-structure-audit, iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents.
+
+### Not yet specified (Stage 3)
+
+- Per-agent eval and prompt-rework specs for each built-in agent and skill (rubric, cases, load-bearing mapping, at least two documented iterations each).
+- When evals run (on definition change, nightly, on demand) and what a stale or failing eval status does. The MVP blocks nothing.
+- The cost and time budget for eval runs.
+- The final spec breakdown and ordering for `epic:stage-3`.
+
 ## Decisions so far
 
 <!-- one line per closed ticket: [title](tickets/file.md): gist -->
@@ -36,13 +66,12 @@ Ticket files live in `tickets/`. Types: `research` (AFK), `grilling` (HITL), `pr
 - [Argonyx subagent capability](tickets/argonyx-subagent-capability.md): `packages/subagents` is built from scratch on the Pi SDK, in-process, with no code copied from pi-subagents or Pi's example. Isolation from the machine's Pi setup is verified by running (a fixed locked loader, exact tool allowlists, only the worktree's AGENTS.md). Concurrent sessions and per-session abort work. API is one `runAgent(spec, hooks, signal)` with injected hooks and a `submit_result` tool for the validated envelope. No mid-run crash recovery: a lost run is closed `interrupted`, its worktree discarded, and re-admitted as a new run, capped at 3 consecutive interruptions.
 - [Issue mirroring convention and Projects board layout](tickets/issue-mirroring-and-projects-layout.md): mirroring is `gh`-specific repo process. `issue-<alias>-<n>-<slug>` specs come from an issue; `vibe-<alias>-<nn>-<slug>` specs come from any other process, with the issue created afterward. A spec points to its issue, never the reverse (vibe issues are the one exception). Issues follow the Kairon-derived problem-space structure, with binding client constraints allowed, and a strict `Dependencies:` line that admission honors with per-issue backoff. Epics are `epic:<name>` labels, one board per epic with label auto-add; no sub-issues.
 - [MVP scope and spec breakdown](tickets/mvp-scope-and-spec-breakdown.md): the MVP is sixteen `vibe-arg-<nn>` specs in dependency order (scaffolding, subagents runner, observability store, definitions, provider interfaces, file provider, `gh` provider, settings and registry, engine core, guards and gates, plan step, execute plan, run lifecycle, watcher and admission, delivery actions, built-in library). Self-hosting starts after the last one; the first fifteen are built by hand. Node floor 24 (pin 26). Spikes sit in the first task of the spec that needs them, each with a written fallback. The built-in library is four agents and one workflow with no evals. Each spec names the stage criteria it advances; the MVP leaves evals, adversarial review, tested bypass, and the trended end-to-end number to the held Stage 3 and 4 work.
+- [Adopt or build: existing eval frameworks versus our own](tickets/eval-framework-adopt-or-build.md): research recommends building a thin eval runner on `runAgent` that writes to our SQLite store and borrowing ideas from Promptfoo and vitest-evals; no candidate stores results in our DB or supplies the audit, ablation or iteration verification. Inputs, not a decision.
 
 ## Not yet specified
 
 Held until the MVP runs (decided with the owner; the MVP is used to build these):
 
-- Stage 3 eval framework design (structure audit, load-bearing mapping, judge, thresholds). Hangs on the Node/TS stack. The Kairon concepts and the definition format are settled.
-- Stage 3 evidence workflow: documented iterations, EDD red/green/refactor, anti-fabrication verification.
 - Stage 4 guardrails: adversarial review agents, hooks, sentinel files, positioned between steps.
 - Stage 4 punch-outs and actively tested bypass attempts, including separating "fail workflow" from "punch to human".
 - How the end-to-end success rate is measured and trended.
@@ -59,3 +88,4 @@ Next work for the MVP (no decision left open):
 - Using Kairon at runtime or as a build engine.
 - An Argonyx-owned Harness interface or per-harness adapter specs. (The `IssueSource` and `CodeHost` provider interfaces are in scope; Jira and Octokit implementations are not.)
 - Stage 5 items (dispatch-only coordinator, multi-workflow scoping). Aspirational; may be noted in specs but never block them.
+- Stage 3 effort: hooks and sentinel files, guardrail placement between steps, how workflow definitions declare human decision points, and workflow documentation (Stage 4 guard and workflow code, charted separately); the rich TUI; certification packaging.
