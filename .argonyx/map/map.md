@@ -42,7 +42,7 @@ An ordered set of buildable `epic:stage-3` specs in `.argonyx/spec/`, built by A
 
 ### Frontier
 
-Open tickets are the files in `tickets/` with `Status: open` for this effort: rubric-case-and-check-format, eval-runner, eval-judge-design, prompt-structure-audit, iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents.
+Open tickets are the files in `tickets/` with `Status: open` for this effort: eval-runner, eval-judge-design, prompt-structure-audit, iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents.
 
 ### Not yet specified (Stage 3)
 
@@ -50,6 +50,7 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: ru
 - When evals run (on definition change, nightly, on demand) and what a stale or failing eval status does. The MVP blocks nothing.
 - The cost and time budget for eval runs.
 - The eval host agent: its minimal prompt, its small eval, and the skill definition's declared-tools field (from eval-data-model).
+- Migrating the eval file layout: `rubric.md` to `rubric.yaml` in the hash code, `docs/definitions.md` and tests, and rewriting the built-in architect eval (from rubric-case-and-check-format).
 - The final spec breakdown and ordering for `epic:stage-3`.
 
 ## Decisions so far
@@ -70,6 +71,7 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: ru
 - [Adopt or build: existing eval frameworks versus our own](tickets/eval-framework-adopt-or-build.md): research recommends building a thin eval runner on `runAgent` that writes to our SQLite store and borrowing ideas from Promptfoo and vitest-evals; no candidate stores results in our DB or supplies the audit, ablation or iteration verification. Inputs, not a decision.
 
 - [Eval data model in the database](tickets/eval-data-model.md): separate `eval_calls` and `eval_tool_calls` (same cost columns, plus role and tier) with a UNION view for per-step cost; one eval run per definition keyed by `(kind, name, status_hash)`, `project_id` only for project-layer definitions; one case result per case and repeat, `errored` never scored 0, only complete `full` runs give a status or iteration evidence; status is a view that falls back to `never_evaluated` on any hash change; variants and iteration registration rows; skills are evaluated on a built-in tool-less eval host that receives only the skill's declared tools.
+- [Rubric and case format, the check vocabulary, and scoring semantics](tickets/rubric-case-and-check-format.md): pure YAML (`rubric.yaml`, `cases/<name>.yaml`, fixtures under `cases/`); checks-only, pooled score against 95 with an always-on per-criterion floor of 80 and rubric-set repeats (default 3); criteria carry a closed `dimension` and at least 3 must be distinct; agent-caused endings score 0, provider errors are `errored`; Kairon's checks plus `result_field`, `tool_called` and `tool_not_called`; skills declare tools in `allowed-tools`. Renames `rubric.md` to `rubric.yaml` in `docs/definitions.md` and the hash code.
 
 ## Not yet specified
 
