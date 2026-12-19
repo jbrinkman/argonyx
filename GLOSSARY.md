@@ -102,6 +102,22 @@ _Avoid_: Grader, evaluator model
 A candidate or ablated form of an agent's or skill's prompt, evaluated alongside the definition as written. A variant's results never set the definition's eval status.
 _Avoid_: Branch, fork, experiment
 
+**Instruction**:
+One Markdown block of a prompt (a list item, a paragraph or a table row) that the prompt audit counts, maps to a criterion and ablates. Headings are not instructions. In an agent's audit, each referenced skill counts as one instruction.
+_Avoid_: Line, sentence, rule
+
+**Load-bearing**:
+An instruction is load-bearing when it serves at least one criterion: the author maps it to a criterion and to the check that would notice its removal. Ablation tests the claim and never settles it alone.
+_Avoid_: Necessary, essential
+
+**Audit**:
+The static check of a prompt that makes no model call: structure, duplicates, load-bearing coverage and distinct criteria. It is not an eval run.
+_Avoid_: Lint, review
+
+**Ablation**:
+Removing one instruction, or one skill, from an agent or skill and re-running its cases to see whether any check result changes. The result holds only for the tier and model it ran on and for the current cases, so a null result is "no measured effect", never "dead weight".
+_Avoid_: Pruning, dead-weight test
+
 **Iteration**:
 One measured change to an agent or skill: a baseline eval run, a hypothesis, the change, and a result eval run.
 _Avoid_: Version, revision, experiment

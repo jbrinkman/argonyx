@@ -42,7 +42,7 @@ An ordered set of buildable `epic:stage-3` specs in `.argonyx/spec/`, built by A
 
 ### Frontier
 
-Open tickets are the files in `tickets/` with `Status: open` for this effort: prompt-structure-audit, iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents. Also open, and not part of the eval effort: core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink.
+Open tickets are the files in `tickets/` with `Status: open` for this effort: iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents. Also open, and not part of the eval effort: core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink.
 
 ### Not yet specified (Stage 3)
 
@@ -53,6 +53,7 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: pr
 - The `eval-judge` agent and its deterministic eval (known-answer cases), the load-error rule forbidding `judge` checks in its rubric, the `status_hash` inclusion, the 32 KiB and 128 KiB caps and the nonce fencing (from eval-judge-design).
 - The eval host agent: its minimal prompt, its small eval, its `{ answer: string }` result schema (from eval-runner), and the skill definition's declared-tools field (from eval-data-model).
 - Migrating the eval file layout: `rubric.md` to `rubric.yaml` in the hash code, `docs/definitions.md` and tests, and rewriting the built-in architect eval (from rubric-case-and-check-format).
+- The prompt audit and ablation implementation: `eval_audits`, `eval_ablation_sessions`, `load-bearing.yaml`, the variant skill-list override on the runner, the ablation noise constants (provisional until real runs), and a mapping for the built-in architect (from prompt-structure-audit).
 - The final spec breakdown and ordering for `epic:stage-3`.
 
 ## Decisions so far
@@ -77,6 +78,8 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: pr
 - [Eval runner: running a definition headless on Pi](tickets/eval-runner.md): a core module with injected dependencies, a typed entry point and a progress-event sink, never printing; a fresh temp workspace per case and repeat with a Git-interface baseline commit; exactly the declared tools plus a file-tool path check, `bash` an accepted documented risk until issue 55; tier is the lower of declared and `mid`, recorded; variants are replacement prompt text; repeats default 3, concurrency 2, Kairon's filter grammar without numeric operators; 10-minute case limit; `output_*` reads `finalText`; one retry of provider errors, no resume; a `Judge` interface left to judge-design.
 
 - [Judge design: pinned model, fail-closed, and trusting the judge](tickets/eval-judge-design.md): the judge is a built-in tool-less `eval-judge` agent on a fixed `mid` tier, with a visible prompt and an eval of deterministic known-answer Checks only (enforced at load); fail closed through a `submit_result` envelope and nonce-fenced untrusted input; pinning is a recorded model checked per call; `status_hash` includes the judge's; no mandated deterministic Check per criterion, and substantiveness is shown by Red/Green iteration evidence.
+
+- [Prompt structure audit: RTCC, load-bearing mapping and ablation](tickets/prompt-structure-audit.md): a static audit (no model call) checks the four RTCC headings case-insensitively, counts Markdown blocks as instructions, verifies a hand-written `load-bearing.yaml` at 90% (agents audited as a closure, each skill one block), rejects duplicates and identical Check sets, and records `eval_audits` rows. Ablation is on-demand supporting evidence: leave-one-out per block or skill, 5 repeats, per tier and model, verdicts such as `no measured effect` computed from rows and never called dead weight.
 
 ## Not yet specified
 
