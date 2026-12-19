@@ -94,6 +94,10 @@ _Avoid_: Test run, benchmark run
 The built-in minimal agent that carries a skill through an eval, so the skill is measured alone. It has no tools of its own; it gets exactly the tools the skill declares it needs. An agent under eval is its own host.
 _Avoid_: Test agent, harness
 
+**Judge**:
+The built-in agent that answers the yes/no question of a judged Check. Its own eval uses deterministic Checks only, so it is never graded by a judge.
+_Avoid_: Grader, evaluator model
+
 **Variant**:
 A candidate or ablated form of an agent's or skill's prompt, evaluated alongside the definition as written. A variant's results never set the definition's eval status.
 _Avoid_: Branch, fork, experiment

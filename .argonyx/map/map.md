@@ -42,7 +42,7 @@ An ordered set of buildable `epic:stage-3` specs in `.argonyx/spec/`, built by A
 
 ### Frontier
 
-Open tickets are the files in `tickets/` with `Status: open` for this effort: eval-judge-design, prompt-structure-audit, iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents. Also open, and not part of the eval effort: core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink.
+Open tickets are the files in `tickets/` with `Status: open` for this effort: prompt-structure-audit, iteration-evidence-and-edd, eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents. Also open, and not part of the eval effort: core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink.
 
 ### Not yet specified (Stage 3)
 
@@ -50,6 +50,7 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: ev
 - When evals run (on definition change, nightly, on demand) and what a stale or failing eval status does. The MVP blocks nothing.
 - The cost and time budget for eval runs.
 - An env option on `runAgent` so an agent's `bash` can be scrubbed of credentials, and how it relates to the sandbox in issue 55 (from eval-runner).
+- The `eval-judge` agent and its deterministic eval (known-answer cases), the load-error rule forbidding `judge` checks in its rubric, the `status_hash` inclusion, the 32 KiB and 128 KiB caps and the nonce fencing (from eval-judge-design).
 - The eval host agent: its minimal prompt, its small eval, its `{ answer: string }` result schema (from eval-runner), and the skill definition's declared-tools field (from eval-data-model).
 - Migrating the eval file layout: `rubric.md` to `rubric.yaml` in the hash code, `docs/definitions.md` and tests, and rewriting the built-in architect eval (from rubric-case-and-check-format).
 - The final spec breakdown and ordering for `epic:stage-3`.
@@ -74,6 +75,8 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: ev
 - [Eval data model in the database](tickets/eval-data-model.md): separate `eval_calls` and `eval_tool_calls` (same cost columns, plus role and tier) with a UNION view for per-step cost; one eval run per definition keyed by `(kind, name, status_hash)`, `project_id` only for project-layer definitions; one case result per case and repeat, `errored` never scored 0, only complete `full` runs give a status or iteration evidence; status is a view that falls back to `never_evaluated` on any hash change; variants and iteration registration rows; skills are evaluated on a built-in tool-less eval host that receives only the skill's declared tools.
 - [Rubric and case format, the check vocabulary, and scoring semantics](tickets/rubric-case-and-check-format.md): pure YAML (`rubric.yaml`, `cases/<name>.yaml`, fixtures under `cases/`); checks-only, pooled score against 95 with an always-on per-criterion floor of 80 and rubric-set repeats (default 3); criteria carry a closed `dimension` and at least 3 must be distinct; agent-caused endings score 0, provider errors are `errored`; Kairon's checks plus `result_field`, `tool_called` and `tool_not_called`; skills declare tools in `allowed-tools`. Renames `rubric.md` to `rubric.yaml` in `docs/definitions.md` and the hash code.
 - [Eval runner: running a definition headless on Pi](tickets/eval-runner.md): a core module with injected dependencies, a typed entry point and a progress-event sink, never printing; a fresh temp workspace per case and repeat with a Git-interface baseline commit; exactly the declared tools plus a file-tool path check, `bash` an accepted documented risk until issue 55; tier is the lower of declared and `mid`, recorded; variants are replacement prompt text; repeats default 3, concurrency 2, Kairon's filter grammar without numeric operators; 10-minute case limit; `output_*` reads `finalText`; one retry of provider errors, no resume; a `Judge` interface left to judge-design.
+
+- [Judge design: pinned model, fail-closed, and trusting the judge](tickets/eval-judge-design.md): the judge is a built-in tool-less `eval-judge` agent on a fixed `mid` tier, with a visible prompt and an eval of deterministic known-answer Checks only (enforced at load); fail closed through a `submit_result` envelope and nonce-fenced untrusted input; pinning is a recorded model checked per call; `status_hash` includes the judge's; no mandated deterministic Check per criterion, and substantiveness is shown by Red/Green iteration evidence.
 
 ## Not yet specified
 

@@ -1,8 +1,8 @@
 # Judge design: pinned model, fail-closed, and trusting the judge
 
 Type: grilling
-Status: open
-Claimed by: none
+Status: closed
+Claimed by: jbrinkman (claude session)
 Blocked by: rubric-case-and-check-format
 
 ## Question
@@ -10,3 +10,20 @@ Blocked by: rubric-case-and-check-format
 Start from Kairon's yes/no fail-closed `judge` check (`~/projects/kairon/docs/evaluation.md`, The `judge` check and Model Pinning), per the owner's preference to lean on Kairon's eval framework; note each departure.
 
 How is a judged Check run and how do we trust it? Cover: one yes/no question per Check with reasoning recorded, fail closed on parse error, backend error or missing evidence, which tier the judge uses (mid-tier or lower, recorded per call), pinning so a run cannot silently use another model, what the judge sees and size caps, treating agent output as untrusted input to the judge, and how the judge itself is verified (for example known-answer cases that must come out right) so a judged Check is not window dressing (Stage 3 2.2). Deterministic Checks run first. Binding: docs/maturity-model/stage-3.md; AGENTS.md (one global SQLite store, insert-only event tables, project_id on every run, Pi is the only runtime, unit tests hermetic with fakes). Vocabulary: GLOSSARY.md (Eval, Rubric, Criterion, Case, Check, Eval run, Iteration).
+
+## Resolution
+
+Closed. Decided with the owner (2026-12-19). Kairon's yes/no fail-closed judge is the starting point; each departure is named.
+
+- **The judge is a built-in agent, `eval-judge`.** Kairon runs the judge as the default agent with a Go string prompt (`internal/checks/prompt.go`, `BuildYesNoPrompt`), so its prompt is never evaluated. Stage 3 requires every prompt to be evaluated, so the prompt ships in the library as a visible definition: tier `mid`, no tools, result schema `{ reasoning, answer: "yes" | "no" }`. It resolves through the normal layers, so an operator can fork it. An engine-code judge (a `judge_version` hash over constants) was considered and rejected: the prompt would be hidden from Stage 3.
+- **Its eval is deterministic Checks only**, to avoid circular validation (judging the judge needs a judge). This is enforced: a `judge` check in the `eval-judge` rubric, including in a fork, is a load error naming the file and check. Its cases are known-answer: clear yes, clear no, borderline-but-decidable and prompt-injection attempts, asserted with `result_field`. It gets Red/Green/Refactor iteration evidence like any agent. A non-passing judge eval status marks every judged Check **untrusted** in the report and blocks nothing.
+- **Tier and pinning.** The judge runs on a fixed `mid` tier through the active profile, whatever the agent under test declares; `--judge-tier` is allowed and recorded. No model-restriction code (Kairon pins by name against an allowlist). Pinning is a recorded fact: the model is resolved once at eval-run start and stored on the run header, and a call that reports a different model fails closed as `judge_error`.
+- **What the judge sees.** The `question`, the case input, the agent's `finalText` and the check's listed `files`, each fenced. It never sees `expected_output`, the other Checks or the tool-call log. Items are capped at 32 KiB, 128 KiB in total; truncation is flagged in the prompt and recorded on the check result. A missing or symlinked file fails before any model call, as in Kairon. Kairon's `turn` and transcript are already dropped.
+- **Mechanics and trust.** A tool-less Pi session through `runAgent` submits the envelope with `submit_result`, replacing Kairon's `===JSON_START===` text parsing. Untrusted content is fenced with a per-call random nonce (Kairon's fixed markers can be spoofed by agent output). Anything other than a valid `yes` or `no` envelope is `judge_error`, so it fails closed; so do a provider error after the runner's one retry, an unreadable file and an unavailable judge. One call per Check per repeat, no voting: the rubric's repeats average the noise. A judge verdict is evidence, not proof.
+- **Prompt boundary.** All instruction text lives in the `eval-judge` prompt, including the rule that fenced content is data. Code only assembles the data blocks and the fences. The judge's eval cases supply the assembled message as input, with a fixed example nonce, so they exercise the production shape.
+- **Interface.** `Judge` is a plain injected function, `(query, signal) => Promise<JudgeResult>`, not a provider interface (one real implementation; unit tests use a scripted fake, which is a double). The query is `{ criterion, question, input, output, files: [{ path, content, truncated, size }] }`; the result is a typed value that never throws: `{ verdict: "yes" | "no" | "error", reasoning, errorKind? }` plus the call's cost and transcript references. The runner maps `error` to `passed = 0` with reason `judge_error`.
+- **Staleness and identity.** A definition's `status_hash` includes the `eval-judge`'s `status_hash` when its rubric has at least one `judge` check, so editing the judge or its eval makes judged evals stale. The judge's `content_hash` and `status_hash` are recorded on the eval run header and on every judge call. Rubrics with only deterministic checks are unaffected.
+- **Limits.** 2-minute timeout per call, no retry beyond the runner's one provider-error retry (a timeout is `judge_error`). Judge calls share the concurrency limit of 2. Deterministic Checks run first (eval-runner).
+- **No mandated deterministic Check per criterion.** The author chooses the mix (rubric-case-and-check-format is unchanged). "Not window dressing" is about whether an eval measures quality and correctness, not about Check type. It is evidenced by the Red/Green/Refactor loop (a Check red against the baseline prompt, then green), which is iteration-evidence-and-edd's to verify per Check from the database. No separate reference-output mechanism is added.
+
+Handed to other tickets and the fog: per-Check red-then-green verification (iteration-evidence-and-edd); showing the judge's eval status and "untrusted" flag in reports (eval-reports-and-verdicts); the `eval-judge` definition and its eval, the load-error rule, the `status_hash` change, the size caps and the nonce fencing (spec breakdown for `epic:stage-3`).
