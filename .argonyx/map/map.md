@@ -42,7 +42,7 @@ An ordered set of buildable `epic:stage-3` specs in `.argonyx/spec/`, built by A
 
 ### Frontier
 
-Open tickets are the files in `tickets/` with `Status: open` for this effort: end-to-end-success-rate (now unblocked), punch-out-bypass-evals, adversarial-review-agents. Also open, and not part of the eval effort: database-backup-and-restore (snapshots, retention and restore for the global SQLite store; raised 2026-12-20, because eval evidence and iterations live only in the database), and core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink.
+Open tickets are the files in `tickets/` with `Status: open` for this effort: punch-out-bypass-evals, adversarial-review-agents. Also open, and not part of the eval effort: database-backup-and-restore (snapshots, retention and restore for the global SQLite store; raised 2026-12-20, because eval evidence and iterations live only in the database), and core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink.
 
 ### Not yet specified (Stage 3)
 
@@ -56,6 +56,7 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: en
 - The prompt audit and ablation implementation: `eval_audits`, `eval_ablation_sessions`, `load-bearing.yaml`, the variant skill-list override on the runner, the ablation noise constants (provisional until real runs), and a mapping for the built-in architect (from prompt-structure-audit).
 - The reports and CLI implementation: the `eval_reviews` table, the verdict and status views, the `report`, `trend` and iteration `--json` schemas, the exit-code rule, `report --check`, and the `eval_status` snapshot at admission (from eval-reports-and-verdicts).
 - The production quality section and verdict command (from production-quality-signal): the per-agent report section and `--json` shape, the derivation of first-pass acceptance and attribution from `steps`, `step_events`, `guard_results` and plan rounds, the resolution rate for intake and the architect, the per-job breakdown, the `eval does not predict production` flag, the 30-step window and 10-step minimum constants, the CLI command that writes the human `verdict` run event, and (later) measuring human edits after delivery through a `CodeHost` read.
+- The end-to-end success rate query and report section: the cause-class table, the sliding series, the `quality.window` and `quality.min_runs` settings, the command and `--json` shape, and whether they share a setting with the production quality window (from end-to-end-success-rate).
 - The final spec breakdown and ordering for `epic:stage-3`.
 
 ## Decisions so far
@@ -87,13 +88,14 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: en
 - [Reports and verdicts: the per-checkbox Stage 3 report and the CLI](tickets/eval-reports-and-verdicts.md): 13 verdicts per definition (`met`, `not met`, `stale`, `no evidence`, `needs review`) computed at report time from rows; person-only sign-offs in `eval_reviews` for the judgment checkboxes; the stored `eval_status` stays passing, failing or never evaluated; one `argonyx eval` group with `--json`, exit codes 0, 1 and 2, `report --check` as the opt-in gate, a trend view that never merges tiers; `validate` stays offline.
 - [Production quality signal](tickets/production-quality-signal.md): per agent step keyed by `(agent, content_hash)`, computed at report time. First-pass acceptance at or above 95% (guards pass on the first attempt, result `status` never decides) and correction rate at or below 5% (rejected punch-outs and `needed_rework` verdicts), never blended with the eval score, over the last 30 steps with a minimum of 10 pooled across runs; resolution rate for intake and the architect, per-job rates for the validator, and an `eval does not predict production` flag.
 
+- [End-to-end success rate and its trend](tickets/end-to-end-success-rate.md): per finished run, `success / (success + failed)`; cancelled and interrupted excluded, pre-workflow failures counted; success split into automated and with-punch-out; failure breakdown by cause class; last 30 runs, minimum 10, both configurable (`quality.window`, `quality.min_runs`, project override); per project and workflow, never merged; trend is a sliding point per run, no label; a query over run tables, shown by the report CLI.
+
 ## Not yet specified
 
 Held until the MVP runs (decided with the owner; the MVP is used to build these):
 
 - Stage 4 guardrails: adversarial review agents, hooks, sentinel files, positioned between steps.
 - Stage 4 punch-outs and actively tested bypass attempts, including separating "fail workflow" from "punch to human".
-- How the end-to-end success rate is measured and trended.
 - The rich TUI: views, navigation, how it reads the observability store.
 
 Next work for the MVP (no decision left open):
