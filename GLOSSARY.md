@@ -119,8 +119,16 @@ Removing one instruction, or one skill, from an agent or skill and re-running it
 _Avoid_: Pruning, dead-weight test
 
 **Iteration**:
-One measured change to an agent or skill: a baseline eval run, a hypothesis, the change, and a result eval run.
+One measured change to an agent or skill: a baseline eval run, a hypothesis, the change, and a result eval run. It is opened before the result run and closed after it, and is recorded only in the database.
 _Avoid_: Version, revision, experiment
+
+**Phase**:
+Which step of Red, Green, Refactor an iteration is. Red adds a Check that fails, green changes the prompt so a failed Check passes, refactor tidies the prompt without lowering the score.
+_Avoid_: Stage, step
+
+**Target**:
+A Check an iteration names as the one it is about. The database verifies the claim: a red target is new and failing, a green target failed before and now passes.
+_Avoid_: Goal, objective
 
 ### Configuration
 

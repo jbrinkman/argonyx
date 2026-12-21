@@ -1,8 +1,8 @@
 # Iteration evidence and EDD (red, green, refactor)
 
 Type: grilling
-Status: open
-Claimed by: none
+Status: closed
+Claimed by: jbrinkman (session 2026-12-20)
 Blocked by: eval-data-model, rubric-case-and-check-format
 
 ## Question
@@ -10,3 +10,26 @@ Blocked by: eval-data-model, rubric-case-and-check-format
 Start from Kairon's iteration-log and verify-log rules (`~/projects/kairon/docs/evaluation.md`, Iteration Logs and verify-log), per the owner's preference to lean on Kairon's eval framework; note each departure, including moving numbers into the database.
 
 How are Stage 3 section 3 criteria evidenced? Settled with the owner: iteration numbers (baseline run, result run, scores, which Checks were red then green) are generated from the database; only hypothesis, change and reasoning are authored, in evals/iterations/*.md files that reference run ids. Open: the file format and front matter, red/green/refactor semantics verified per Check (a failing Check added first, then fixed, then a refactor that held the score), chronology and cause and effect (each result ties to a prompt version through its hash), the rule for iterations copied by a fork (project-model decision 9 keeps them as read-only lineage), how a claim that disagrees with the database is reported, and what stops a lower-tier model from fabricating prose that cites real run ids. Binding: docs/maturity-model/stage-3.md; AGENTS.md (one global SQLite store, insert-only event tables, project_id on every run, Pi is the only runtime, unit tests hermetic with fakes). Vocabulary: GLOSSARY.md (Eval, Rubric, Criterion, Case, Check, Eval run, Iteration).
+
+## Resolution
+
+Closed. Decided with the owner (2026-12-20). Kairon's iteration-log and `verify-log` rules (`docs/evaluation.md`) are the starting point, moved into the database; each departure is named.
+
+- **No iteration files (departure, and a reversal of the 2026-12-16 `evals/iterations/*.md` decision).** Nothing is maintained on disk. `argonyx eval iteration open` records the definition, `phase`, `baseline_run`, `targets`, hypothesis and change as payloads in `eval_iterations`. `close` records the `result_run` and the reasoning and assigns the DB-generated number. Prose is entered from stdin, `$EDITOR` or `--from-file` (read once as input). The Markdown report is generated on demand and may be exported; it is never an input. Tables are insert-only, so a closed iteration is immutable and there is no drift to detect.
+- **Derived, never authored.** Number, dates, scores and change type come from the database. Change type is derived from the two runs' recorded hashes: `prompt` when the suite (rubric and cases payload hashes) is identical and `content_hash` or a referenced definition's `status_hash` differs (a changed referenced skill is a `prompt` change to its agent); `eval` when `content_hash` and referenced hashes are identical and the suite differs; both changed or neither is a violation. Agent tier and model must match across the two runs, and the judge model must match for `prompt` iterations (Kairon's `run-config`).
+- **Check identity.** (case name, criterion, `check_key`), where `check_key` is derived from the Check's type and salient fields (for example `output_contains:/ready/i`) and an optional authored `id` on a Check overrides it. Inserting a Check never renames the others. (Kairon: printed label without its index.)
+- **Phases (departure: `baseline` dropped).** Red: `eval` change, and a target Check is absent from the baseline run and fails in some repeat of the result run (stricter than Kairon's "failing now, not before"). Green: `prompt` change, a target that failed in the baseline passes in every repeat of the result run, pooled score not lower. Refactor: `prompt` change, pooled score not lower. Red and green name `targets` (Check identities) and the database verifies them. Both runs are complete full runs (eval-data-model).
+- **Minimum evidence.** A red, a later green, and at least one refactor (Kairon's `--require-cycle`, always on). This covers Stage 3's two-iteration floor.
+- **Two-step registration.** The result run must start after `open` was registered, so "the hypothesis preceded the measurement" is a query. `close` runs every check and refuses on any violation, listing all of them, and then creates no row.
+- **Chain, chronology, currency.** The first iteration may start from any complete full run of the current state; each later one starts from the previous closed iteration's `result_run` (a re-run baseline is not allowed, so a poor baseline cannot be picked). Baseline finished before `open`, `open` before the result run started, the result run finished before `close`, all from stored timestamps. `open` requires the `baseline_run` to be the latest complete full run for the current `status_hash`. The newest closed iteration's `result_run` should hold the definition's current status; otherwise the report flags `unexplained change since last iteration`. How that flag enters a verdict belongs to eval-reports-and-verdicts.
+- **Retries, no `abandon`.** Several iterations may be open at once. One that never closes shows as "opened, never closed" (a visible negative result), and `close` accepts any later complete full result run. The report discloses how many complete full runs of the definition came between `open` and `close`, so cherry-picking shows. Retrying in place is allowed.
+- **Fabrication guards.** Report numbers always come from the database. Any run id in the prose must be the iteration's baseline run, its result run or a candidate variant run of the same definition; any percentage figure must equal a recorded score for the two runs (pooled or per criterion, to one decimal); a violation refuses the registration. The prose is shown as "authored, not verified". `open` and `close` record the author (person or agent, with tier and model). The stated limit: a model can still write a false causal story around true numbers, and a reviewer is the last check.
+- **Forks.** Lineage is followed through `forked_from` and the content hash, never copied (departure from project-model decision 9's copied log; no copy means no drift). The cycle is judged over the whole chain, and the fork's first own iteration may start from the upstream's last result run when it still matches the fork's state. An unmodified fork inherits status and needs no iterations. An edited fork shows `unexplained change since last iteration` until it registers its own.
+
+Consequences for other work:
+- eval-data-model: "registration reads `evals/iterations/*.md`" and the file-hash check no longer apply. `eval_iterations` holds the prose payloads, author, phase, targets and the open and close rows. `change_type` is derived rather than authored.
+- rubric-case-and-check-format: the `evals/iterations/` directory leaves the layout. Checks gain an optional `id` and a derived `check_key`.
+- `docs/definitions.md` (iteration logs in the layout and the hash text) and project-model decisions 9 and 10 (the iteration log copied by a fork) change. Update by the spec breakdown, not here.
+- eval-reports-and-verdicts: the generated iteration report, the currency flag in the verdict, and the "authored, not verified" label.
+- Spec breakdown: `check_key` derivation, the `open` and `close` commands, the `eval_iterations` columns and the validations above.
+- Raised and charted separately: database-backup-and-restore.
