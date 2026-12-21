@@ -174,6 +174,10 @@ _Avoid_: Outdated, expired
 A person's recorded judgment of a checkbox that rows alone cannot decide. It holds only for the version of the definition it was made on, and an agent cannot give one.
 _Avoid_: Approval, review
 
+**Snapshot**:
+A consistent point-in-time copy of the global store, taken while Argonyx runs and checked before it counts. It is the only form of backup of the audit trail and eval evidence; the exported JSON of one run is not one.
+_Avoid_: Backup file, dump, export
+
 ### Configuration
 
 **Config folder**:
