@@ -52,9 +52,25 @@ _Avoid_: Pipeline, process
 One execution of a workflow for one issue.
 _Avoid_: Job, build
 
+**Pause**:
+A named point where a run stops until a human resumes it. A pause is either a punch-out or a limit pause.
+_Avoid_: Breakpoint
+
 **Punch-out**:
-A named point where a run pauses so that a human can decide how to proceed.
+A pause the workflow takes because an agent signalled that a human decision or information is required. This is the narrow sense that Stage 4 uses; limit pauses are not punch-outs.
 _Avoid_: Escalation, handoff, breakpoint
+
+**Outcome**:
+The class of an agent's result, assigned by the agent's own declaration: success, failure, stop, or replan. Workflows and the engine route on the outcome, never on the raw status value.
+_Avoid_: Status class, verdict
+
+**Stop signal**:
+A result value an agent declares as the stop outcome: a human decision or information is required, for example intake returning `blocked`. The workflow's punch-out is the handler for it.
+_Avoid_: Agent punch-out
+
+**Limit pause**:
+A pause taken because an attempt or iteration limit ran out. It is resumable, driven by engine counters, and not a punch-out.
+_Avoid_: Exhaustion punch-out
 
 **Guard**:
 A deterministic check the engine applies before or after an agent step. It returns a verdict (pass, retry, fail, or punch-out) that the engine routes on. An agent cannot name, skip, or reorder a guard.
