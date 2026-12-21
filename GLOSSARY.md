@@ -130,6 +130,18 @@ _Avoid_: Stage, step
 A Check an iteration names as the one it is about. The database verifies the claim: a red target is new and failing, a green target failed before and now passes.
 _Avoid_: Goal, objective
 
+**Verdict**:
+The state of one Stage 3 checkbox for one definition, computed from the database when a report is run and never stored: met, not met, stale, no evidence or needs review.
+_Avoid_: Score, grade, result
+
+**Stale**:
+A verdict state meaning evidence exists only for an older version of the definition, its eval, or its audit mapping. Editing a definition makes its verdicts stale until the evidence is produced again.
+_Avoid_: Outdated, expired
+
+**Sign-off**:
+A person's recorded judgment of a checkbox that rows alone cannot decide. It holds only for the version of the definition it was made on, and an agent cannot give one.
+_Avoid_: Approval, review
+
 ### Configuration
 
 **Config folder**:

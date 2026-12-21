@@ -42,7 +42,7 @@ An ordered set of buildable `epic:stage-3` specs in `.argonyx/spec/`, built by A
 
 ### Frontier
 
-Open tickets are the files in `tickets/` with `Status: open` for this effort: eval-reports-and-verdicts, production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents. Also open, and not part of the eval effort: database-backup-and-restore (snapshots, retention and restore for the global SQLite store; raised 2026-12-20, because eval evidence and iterations live only in the database), and core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink.
+Open tickets are the files in `tickets/` with `Status: open` for this effort: production-quality-signal, end-to-end-success-rate, punch-out-bypass-evals, adversarial-review-agents. Also open, and not part of the eval effort: database-backup-and-restore (snapshots, retention and restore for the global SQLite store; raised 2026-12-20, because eval evidence and iterations live only in the database), and core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink.
 
 ### Not yet specified (Stage 3)
 
@@ -54,6 +54,7 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: ev
 - The eval host agent: its minimal prompt, its small eval, its `{ answer: string }` result schema (from eval-runner), and the skill definition's declared-tools field (from eval-data-model).
 - Migrating the eval file layout: `rubric.md` to `rubric.yaml` in the hash code, `docs/definitions.md` and tests, and rewriting the built-in architect eval (from rubric-case-and-check-format).
 - The prompt audit and ablation implementation: `eval_audits`, `eval_ablation_sessions`, `load-bearing.yaml`, the variant skill-list override on the runner, the ablation noise constants (provisional until real runs), and a mapping for the built-in architect (from prompt-structure-audit).
+- The reports and CLI implementation: the `eval_reviews` table, the verdict and status views, the `report`, `trend` and iteration `--json` schemas, the exit-code rule, `report --check`, and the `eval_status` snapshot at admission (from eval-reports-and-verdicts).
 - The final spec breakdown and ordering for `epic:stage-3`.
 
 ## Decisions so far
@@ -81,6 +82,8 @@ Open tickets are the files in `tickets/` with `Status: open` for this effort: ev
 
 - [Prompt structure audit: RTCC, load-bearing mapping and ablation](tickets/prompt-structure-audit.md): a static audit (no model call) checks the four RTCC headings case-insensitively, counts Markdown blocks as instructions, verifies a hand-written `load-bearing.yaml` at 90% (agents audited as a closure, each skill one block), rejects duplicates and identical Check sets, and records `eval_audits` rows. Ablation is on-demand supporting evidence: leave-one-out per block or skill, 5 repeats, per tier and model, verdicts such as `no measured effect` computed from rows and never called dead weight.
 - [Iteration evidence and EDD (red, green, refactor)](tickets/iteration-evidence-and-edd.md): iterations are database rows only (no iteration files), opened before the result run and closed after it; change type is derived from hashes; phases red, green and refactor with verified targets and a required cycle; strict chain, timestamps and a currency flag; prose guarded by run-id and percentage checks and labeled unverified; forks follow lineage by lookup.
+
+- [Reports and verdicts: the per-checkbox Stage 3 report and the CLI](tickets/eval-reports-and-verdicts.md): 13 verdicts per definition (`met`, `not met`, `stale`, `no evidence`, `needs review`) computed at report time from rows; person-only sign-offs in `eval_reviews` for the judgment checkboxes; the stored `eval_status` stays passing, failing or never evaluated; one `argonyx eval` group with `--json`, exit codes 0, 1 and 2, `report --check` as the opt-in gate, a trend view that never merges tiers; `validate` stays offline.
 
 ## Not yet specified
 
