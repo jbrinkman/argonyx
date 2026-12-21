@@ -3,7 +3,7 @@
 Type: grilling
 Status: open
 Claimed by: none
-Blocked by: eval-data-model, production-quality-signal
+Blocked by: eval-data-model
 
 ## Question
 
