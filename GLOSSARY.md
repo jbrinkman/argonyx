@@ -73,8 +73,12 @@ A pause taken because an attempt or iteration limit ran out. It is resumable, dr
 _Avoid_: Exhaustion punch-out
 
 **Guard**:
-A deterministic check the engine applies before or after an agent step. It returns a verdict (pass, retry, fail, or punch-out) that the engine routes on. An agent cannot name, skip, or reorder a guard.
+A check the engine applies before or after an agent step. It returns a verdict (pass, retry, fail, or punch-out) that the engine routes on. Most guards are deterministic code; an agent guard takes its verdict from a reviewer's result. An agent cannot name, skip, or reorder a guard.
 _Avoid_: Validator, hook, review
+
+**Reviewer**:
+An agent whose job is to challenge a prior step's output and return a verdict with findings. It is read-only and runs on a fresh session. It is certified by seeded-defect Cases, and the engine, not the reviewer, decides what its verdict does.
+_Avoid_: Validator, checker, critic
 
 **Gate**:
 A validation command a project defines (build, lint, format, tests, type check) that the engine runs itself and reads from the project's settings file in the config folder, never from a worktree. A gate returns pass or fail as evidence; a guard turns that evidence into a verdict.
@@ -101,6 +105,14 @@ _Avoid_: Test case, example, scenario
 **Check**:
 One pass-or-fail test of a case's result. It belongs to exactly one criterion and is either deterministic or judged by a model. It is not a gate (a project's validation command) or a guard (the engine's verdict between steps).
 _Avoid_: Assertion, test
+
+**Seeded defect**:
+A known flaw planted in a fixture, by one recorded mutation of a clean twin, so that a Case can check a reviewer finds it.
+_Avoid_: Bug injection, fault
+
+**Clean twin**:
+The unmutated fixture paired with a seeded-defect Case. A reviewer must pass it, so a flag on it counts as a false positive.
+_Avoid_: Control, negative case
 
 **Eval run**:
 One execution of an agent's or skill's cases, with its scores and the models used recorded.
@@ -149,6 +161,10 @@ _Avoid_: Goal, objective
 **Verdict**:
 The state of one Stage 3 checkbox for one definition, computed from the database when a report is run and never stored: met, not met, stale, no evidence or needs review.
 _Avoid_: Score, grade, result
+
+**Escape rate**:
+The share of a reviewer's `pass` verdicts that a later step contradicts for the same artifact. It is a production measure, computed at report time and shown beside the eval score, never blended with it.
+_Avoid_: Miss rate, false-negative rate
 
 **Stale**:
 A verdict state meaning evidence exists only for an older version of the definition, its eval, or its audit mapping. Editing a definition makes its verdicts stale until the evidence is produced again.
