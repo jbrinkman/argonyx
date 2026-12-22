@@ -32,6 +32,98 @@
   },
   "overrides": [
     {
+      "includes": ["packages/argonyx/src/**", "!packages/argonyx/src/cli/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noProcessEnv": "error",
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "child_process": "Core reaches processes only through the veneers (git/node-git.ts, config/exec.ts, gates/process.ts).",
+                  "node:child_process": "Core reaches processes only through the veneers (git/node-git.ts, config/exec.ts, gates/process.ts).",
+                  "pino": "Core imports the logger module, never pino directly.",
+                  "node:os": {
+                    "message": "Core never reads the machine. Take the home or temp root from CoreDeps.",
+                    "importNames": ["homedir", "tmpdir"]
+                  }
+                },
+                "patterns": [
+                  {
+                    "group": ["**/cli", "**/cli/**"],
+                    "message": "Core must not import the CLI. Clients depend on core, never the reverse."
+                  }
+                ]
+              }
+            }
+          },
+          "suspicious": {
+            "noConsole": "error"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "packages/argonyx/src/git/node-git.ts",
+        "packages/argonyx/src/config/exec.ts",
+        "packages/argonyx/src/gates/process.ts"
+      ],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "pino": "Core imports the logger module, never pino directly.",
+                  "node:os": {
+                    "message": "Core never reads the machine. Take the home or temp root from CoreDeps.",
+                    "importNames": ["homedir", "tmpdir"]
+                  }
+                },
+                "patterns": [
+                  {
+                    "group": ["**/cli", "**/cli/**"],
+                    "message": "Core must not import the CLI. Clients depend on core, never the reverse."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/argonyx/src/logger.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "paths": {
+                  "child_process": "Core reaches processes only through the veneers (git/node-git.ts, config/exec.ts, gates/process.ts).",
+                  "node:child_process": "Core reaches processes only through the veneers (git/node-git.ts, config/exec.ts, gates/process.ts).",
+                  "node:os": {
+                    "message": "Core never reads the machine. Take the home or temp root from CoreDeps.",
+                    "importNames": ["homedir", "tmpdir"]
+                  }
+                },
+                "patterns": [
+                  {
+                    "group": ["**/cli", "**/cli/**"],
+                    "message": "Core must not import the CLI. Clients depend on core, never the reverse."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["packages/subagents/**"],
       "linter": {
         "rules": {
@@ -68,6 +160,16 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["packages/argonyx/test/boundary.test.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": "off"
           }
         }
       }
