@@ -42,7 +42,7 @@ An ordered set of buildable `epic:stage-3` specs in `.argonyx/spec/`, built by A
 
 ### Frontier
 
-No ticket of this effort is open; the next step is the final spec breakdown and ordering for `epic:stage-3`. One ticket is still open, and it is not part of the eval effort: core-api-and-client-boundary (how the core stays separate from the CLI, TUI and GUI, and which deployment shapes, including a container or the cloud, stay open). It blocks nothing; eval-runner closed with the rule that the runner is a core module with a progress-event sink. Database-backup-and-restore closed on 2026-12-21.
+No ticket of this effort is open; the next step is the final spec breakdown and ordering for `epic:stage-3`. Core-api-and-client-boundary closed on 2026-12-21, as did database-backup-and-restore; the eval-runner rule that the runner is a core module with a progress-event sink stands.
 
 ### Not yet specified (Stage 3)
 
@@ -60,6 +60,7 @@ No ticket of this effort is open; the next step is the final spec breakdown and 
 - The outcome classification and bypass evidence (from punch-out-bypass-evals): the `outcomes:` front-matter schema and its load rules, `steps.<id>.outcome` and the load finding for literal routing, `outcomeOf` and every cutover site, the boundary test, rewriting the built-in agents and `issue-to-pr`, the `argonyx update` path for forks, the `unhandled_stop` handler check and its row, the `outcome` Check, the `bypasses` and `route` Case fields, the report lines, whether the workflow `punch_outs:` key is renamed, and the builder `blocked` prompt wording.
 - The reviewer agents and their evidence (from adversarial-review-agents): splitting the `validator` into `plan-reviewer`, `change-reviewer` and a new `titler`, the `findings` and `refuted` result schemas, the `result_field` array-item matcher, the clean-twin and `scope`-criterion load rules, the fixtures and mutations per defect class, the agent guard kind (config shape, verdict mapping, stored evidence), the `issue-to-pr` rewrite and `argonyx update` path, the escape-rate query, and the tests that name `validator`.
 - The database backup and restore spec (from database-backup-and-restore): the `backup.directory`, `backup.keep`, `backup.keep_pre_migration` and `backup.interval_hours` settings, the `argonyx backup` and `argonyx restore` commands (with `--verify-only`), the snapshot module and its typed results, the pre-migration hook in `openStore` that blocks a migration when its snapshot fails, the watcher schedule, the retention pruner, and the tests.
+- The core API and client boundary specs (from core-api-and-client-boundary): the boundary and composition root (restricted imports, `createCore(deps)`, the ambient-read audit of eight files, the executor seam for shells and gates), the core API contract with background operations and shared contract tests, and the HTTP adapter (runtime file and token, generated OpenAPI with a drift check, event cursor and SSE, protocol version). Their epic placement is left to the breakdown.
 - The final spec breakdown and ordering for `epic:stage-3`.
 
 ## Decisions so far
@@ -98,6 +99,8 @@ No ticket of this effort is open; the next step is the final spec breakdown and 
 - [Adversarial review agents, proven with seeded-defect cases](tickets/adversarial-review-agents.md): the `validator` is split into `plan-reviewer` and `change-reviewer` (both `mid`), plus a non-reviewer `titler`; an adversarial prompt with a `findings` and `refuted` result contract; every seeded defect has a clean twin, detection is a deterministic `result_field` item match, and a clean-twin `scope` criterion with an at-least-as-many-clean rule bounds false positives; the agent guard kind is defined here and built later; the escape rate is the production metric; breaking cutover of `issue-to-pr`.
 
 - [Database backup, snapshot and restore for the global SQLite store](tickets/database-backup-and-restore.md): `VACUUM INTO` snapshots through `Db`, renamed into place after an integrity check; taken manually, before any pending migration (which blocks the migration if it fails) and daily by the watcher; kept in `backup.directory` with count-based retention (14, and 5 pre-migration); restore is offline, refuses a newer schema, and moves the old store aside instead of deleting it; the snapshot file is the portable form, with no encryption and no second redaction.
+
+- [Core API and client boundary](tickets/core-api-and-client-boundary.md): a language-neutral core API decided now (non-Node TUI and GUI): HTTP+JSON with an event cursor and optional SSE, a generated additive OpenAPI contract, the API as the only read path (the database schema stays private), and a per-start runtime file and token so users never handle a credential. Lint-enforced boundary now with a package split later, `createCore(deps)` replaces the `cli/watch.ts` root, five rules keep container and cloud shapes open, the watcher hosts the server, long operations are background operations, and the sandbox scope stays with issue 55 behind an executor seam. Three specs handed to the breakdown.
 
 ## Not yet specified
 

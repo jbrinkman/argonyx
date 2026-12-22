@@ -183,3 +183,17 @@ _Avoid_: Backup file, dump, export
 **Config folder**:
 The one folder, outside every repository and worktree, that holds everything an operator edits: the user settings, each project's settings and gates, and every agent, skill and workflow. Argonyx reads it once, when the watcher starts. It is found through `ARGONYX_CONFIG_REPO`, then a pointer file, then the platform default.
 _Avoid_: Config repo, settings repo
+
+### Clients
+
+**Client**:
+A program that uses Argonyx only through the Core API: the CLI, a TUI or a GUI, in any language.
+_Avoid_: Frontend, UI, consumer
+
+**Core API**:
+The typed operations and events a Client uses, and the only supported way to read or change Argonyx from outside it.
+_Avoid_: Internal API, SDK, database access
+
+**Background operation**:
+A long-running operation, such as an eval, a backup or a prune, that a Client starts and then follows by id until it finishes or is cancelled.
+_Avoid_: Job, task, run
