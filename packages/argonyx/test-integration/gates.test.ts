@@ -130,8 +130,11 @@ test("[gate-runner:real] an aborted command and its descendants are gone when ru
   let pids: [number, number] | undefined;
   try {
     pids = await waitForPids(pidFile);
+    const abortedAt = Date.now();
     controller.abort();
     const result = await pending;
+    // Well inside the 5 s grace period: a taskkill that ran to its bound must not pass.
+    expect(Date.now() - abortedAt).toBeLessThan(4000);
     expect(result).toMatchObject({ aborted: true, timedOut: false });
     // Windows has no reaping delay and its taskkill is awaited, so both pids must already be gone
     // when runProcess resolves. POSIX gets a short allowance for init to reap the killed processes.
