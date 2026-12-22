@@ -9,6 +9,7 @@ import type { Store } from "../../src/db/store.js";
 import { dataDir } from "../../src/paths.js";
 import { acquireWatchLock } from "../../src/watcher/lock.js";
 import { makeRepo, run, type Sandbox, sandbox } from "../config/cli-helpers.js";
+import { fakeMachine, silentLogger } from "../support/core-deps.js";
 import { FakeGit } from "../support/fake-git.js";
 import { removeDir } from "../support/providers/file-support.js";
 
@@ -32,6 +33,8 @@ async function watchOnce(box: Sandbox, builtInDir?: string) {
   const closes: ReturnType<typeof vi.fn>[] = [];
   process.exitCode = undefined;
   const program = buildProgram((line) => lines.push(line), {
+    machine: fakeMachine(),
+    logger: silentLogger(),
     pathEnv: box.env,
     git: new FakeGit(),
     ...(builtInDir ? { builtInDir } : {}),

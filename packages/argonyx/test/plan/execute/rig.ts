@@ -10,6 +10,7 @@ import { createGuardRegistry } from "../../../src/guards/registry.js";
 import { planChecks, planGuards, planHandlers } from "../../../src/plan/index.js";
 import { tempDir } from "../../db/helpers.js";
 import { GOOD_ISSUE } from "../../issues/fixtures.js";
+import { fakeMachine } from "../../support/core-deps.js";
 import { fakeWorktree } from "../../support/engine/fake-worktree.js";
 import { harness } from "../../support/engine/harness.js";
 import type { Reply } from "../../support/engine/scripted-agents.js";
@@ -113,6 +114,7 @@ export function rig(options: RigOptions) {
   const repo = { dir };
   const guardDeps = guardEngineDeps(DEFAULT_PROJECT_SETTINGS, {
     git: new FakeGit(),
+    machine: fakeMachine(),
     extra: planGuards,
   });
   const h = harness({
@@ -133,6 +135,7 @@ export function rig(options: RigOptions) {
       ...wt.deps,
       guards: createGuardRegistry({
         git: new FakeGit(),
+        machine: fakeMachine(),
         extra: { ...planGuards, ...options.extraGuards },
       }),
       handlers: planHandlers(),

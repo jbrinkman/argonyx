@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { childLogger, rootLogger } from "../src/logger.js";
+import * as loggerModule from "../src/logger.js";
+import { createRootLogger } from "../src/logger.js";
 
 // Matches `from "pino"`, `import "pino"`, `import("pino")`, `require("pino")`, and pino subpaths.
 const PINO_IMPORT = /(?:from|import|require)\s*\(?\s*["']pino(?:\/[^"']*)?["']/;
@@ -13,10 +14,16 @@ function sourceFiles(dir: string): string[] {
     .map((e) => join(e.parentPath, e.name));
 }
 
-test("child logger binds context fields", () => {
-  const log = childLogger({ project_id: "p", run_id: "r", step_id: "s" });
+test("[ambient-audit] createRootLogger takes its level from its options and a child binds context fields", () => {
+  const root = createRootLogger({ level: "warn", pretty: false, destination: 2 });
+  expect(root.level).toBe("warn");
+  const log = root.child({ project_id: "p", run_id: "r", step_id: "s" });
   expect(log.bindings()).toEqual({ project_id: "p", run_id: "r", step_id: "s" });
-  expect(rootLogger.level).toBe(process.env.LOG_LEVEL ?? "info");
+});
+
+test("[ambient-audit] the logger module has no root singleton, so nothing logs before a client sets it up", () => {
+  expect(Object.keys(loggerModule)).not.toContain("rootLogger");
+  expect(Object.keys(loggerModule)).not.toContain("childLogger");
 });
 
 test("only logger.ts imports pino", () => {

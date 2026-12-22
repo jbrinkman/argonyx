@@ -15,7 +15,7 @@ import { packageVersion } from "./version.js";
 
 export interface UpdateDeps {
   write: (line: string) => void;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
   builtInDir?: string;
   now?: () => Date;
 }

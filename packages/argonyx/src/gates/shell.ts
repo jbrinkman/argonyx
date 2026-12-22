@@ -9,10 +9,16 @@ export type ShellResolution =
   | { ok: true; file: string; args: string[]; label: string; verbatim: boolean }
   | { ok: false; error: string };
 
-/** True when an executable called `name` is on PATH. */
-export function onPath(name: string): boolean {
-  const dirs = (process.env.PATH ?? "").split(delimiter).filter((d) => d !== "");
-  const exts = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
+/** The environment and platform a PATH lookup reads. Passed in: this module reads neither. */
+export interface PathLookup {
+  env: Readonly<Record<string, string | undefined>>;
+  platform: NodeJS.Platform;
+}
+
+/** True when an executable called `name` is on the PATH of `lookup.env`. */
+export function onPath(name: string, lookup: PathLookup): boolean {
+  const dirs = (lookup.env.PATH ?? "").split(delimiter).filter((d) => d !== "");
+  const exts = lookup.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
   for (const dir of dirs) {
     for (const ext of exts) {
       try {
@@ -28,7 +34,7 @@ export function onPath(name: string): boolean {
 export function resolveShell(
   shell: string | undefined,
   script: string,
-  has: (name: string) => boolean = onPath,
+  has: (name: string) => boolean,
 ): ShellResolution {
   switch (shell ?? "sh") {
     case "sh":

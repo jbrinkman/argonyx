@@ -18,14 +18,6 @@ export interface RunGhOptions {
   timeoutMs?: number;
 }
 
-function inheritedEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (value !== undefined) env[name] = value;
-  }
-  return env;
-}
-
 /**
  * The subcommand for logs: the first word and, for `api graphql` or `issue edit`, the second.
  * Paths, numbers, flags, and every later argument are left out.
@@ -44,8 +36,9 @@ export function subcommandOf(args: readonly string[]): string {
 }
 
 /**
- * Runs `gh` through the injected `ExecFn` with an argument array and no shell. The inherited
- * environment passes through unchanged; this module never reads or logs token variables.
+ * Runs `gh` through the injected `ExecFn` with an argument array and no shell. The `ExecFn` adds
+ * this call's two non-interactive settings to the parent environment it was built with; this module
+ * never reads the environment or logs token variables.
  * A missing binary becomes `ProviderError("unavailable")`.
  */
 export async function runGh(
@@ -60,7 +53,7 @@ export async function runGh(
       ...(options.stdin === undefined ? {} : { input: options.stdin }),
       timeoutMs: options.timeoutMs ?? DEFAULT_GH_TIMEOUT_MS,
       maxBuffer: GH_MAX_BUFFER,
-      env: { ...inheritedEnv(), GH_PROMPT_DISABLED: "1", NO_COLOR: "1" },
+      env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" },
     });
   } catch (error) {
     if ((error as { code?: unknown }).code === "ENOENT") {

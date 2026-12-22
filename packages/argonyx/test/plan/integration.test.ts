@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
@@ -8,6 +9,7 @@ import { createGuardRegistry } from "../../src/guards/registry.js";
 import { loadPlan, planChecks, planGuards, planHandlers } from "../../src/plan/index.js";
 import { gitWorktree } from "../../src/plan/worktree.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { harness, startedKeys } from "../support/engine/harness.js";
 import { FakeGit } from "../support/fake-git.js";
 import { logSubjects, tempRepo } from "../support/fake-repo-fixture.js";
@@ -47,11 +49,15 @@ function rig(architect: unknown[]) {
       "plan-reviewer": [{ ok: { status: "pass" } }],
     },
     deps: {
-      guards: createGuardRegistry({ git: new FakeGit(), extra: planGuards }),
+      guards: createGuardRegistry({
+        git: new FakeGit(),
+        machine: fakeMachine(),
+        extra: planGuards,
+      }),
       handlers: planHandlers(),
       checks: planChecks(),
       commitAccepted: (wt, msg) => commitAccepted(repo.git, wt, msg),
-      worktree: gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git),
+      worktree: gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git, tmpdir()),
     },
   });
   h.ctx.worktreePath = repo.dir;

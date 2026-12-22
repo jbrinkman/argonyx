@@ -18,7 +18,7 @@ import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
 import { ensureExcluded } from "../git/exclude.js";
 import type { Git } from "../git/types.js";
-import { childLogger } from "../logger.js";
+import type { Logger } from "../logger.js";
 import { dataDir, dbPath, type PathEnv } from "../paths.js";
 import type { ExecFn } from "../providers/registry.js";
 import { requireConfigFolder } from "./config-folder.js";
@@ -38,10 +38,11 @@ export function parseRemote(url: string): { owner: string; repo: string } | unde
 
 export interface ProjectDeps {
   write: (line: string) => void;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
   /** For `gh`; git goes through `git`. */
   exec?: ExecFn;
   git: Git;
+  logger: Logger;
   /** Opens the global store; tests pass a temporary one. */
   openStore?: () => Store;
   /** Asks a yes/no question. Absent means no answer is possible, so the answer is no. */
@@ -220,8 +221,8 @@ async function projectAdd(target: string, options: AddOptions, deps: ProjectDeps
   }
   const resolved = resolveProjectProviders(record, settings, {
     dataDir: dataDir(env),
-    logger: childLogger({ project_id: record.project_id }),
-    exec: deps.exec ?? nodeExec,
+    logger: deps.logger.child({ project_id: record.project_id }),
+    exec: deps.exec ?? nodeExec({ env: env.env }),
     git,
   });
   if (!resolved.ok) return fail(deps, resolved.errors.join("; "));

@@ -1,4 +1,5 @@
 import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { snapshotWorktree } from "../../src/gates/snapshot.js";
@@ -75,39 +76,39 @@ test("[checkpoint] a discard in a directory git cannot read is an error, not suc
 
 test("[checkpoint] the fingerprint is stable when nothing changes and differs for edits, new files and deletions", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n", "b.txt": "b\n" });
-  const clean = await worktreeFingerprint(git, dir);
+  const clean = await worktreeFingerprint(git, dir, tmpdir());
   expect(clean.ok).toBe(true);
-  expect(sameFingerprint(clean, await worktreeFingerprint(git, dir))).toBe(true);
+  expect(sameFingerprint(clean, await worktreeFingerprint(git, dir, tmpdir()))).toBe(true);
   write(dir, "a.txt", "two\n");
-  const edited = await worktreeFingerprint(git, dir);
+  const edited = await worktreeFingerprint(git, dir, tmpdir());
   expect(sameFingerprint(clean, edited)).toBe(false);
   write(dir, "c.txt", "new\n");
-  const added = await worktreeFingerprint(git, dir);
+  const added = await worktreeFingerprint(git, dir, tmpdir());
   expect(sameFingerprint(edited, added)).toBe(false);
   rmSync(join(dir, "b.txt"));
-  expect(sameFingerprint(added, await worktreeFingerprint(git, dir))).toBe(false);
+  expect(sameFingerprint(added, await worktreeFingerprint(git, dir, tmpdir()))).toBe(false);
 });
 
 test("[checkpoint] the fingerprint sees changes past the diff's size cap, which the diff cannot show", async () => {
   const { dir, git } = tempRepo();
   write(dir, "big.txt", `${"x".repeat(250_000)}\n`);
-  const before = await worktreeFingerprint(git, dir);
+  const before = await worktreeFingerprint(git, dir, tmpdir());
   writeFileSync(join(dir, "z.txt"), "added later\n");
-  expect(sameFingerprint(before, await worktreeFingerprint(git, dir))).toBe(false);
+  expect(sameFingerprint(before, await worktreeFingerprint(git, dir, tmpdir()))).toBe(false);
 });
 
 test("[checkpoint] the fingerprint leaves the real index untouched", async () => {
   const { dir, git } = tempRepo();
   write(dir, "new.txt", "x\n");
-  await worktreeFingerprint(git, dir);
+  await worktreeFingerprint(git, dir, tmpdir());
   expect(await git.statusPaths(dir)).toEqual(["new.txt"]);
   expect(git.callsTo("readTree").every((c) => c.args[2] !== undefined)).toBe(true);
 });
 
 test("[checkpoint] an unreadable worktree has no fingerprint and never counts as unchanged", async () => {
   const { dir, git } = tempRepo();
-  const ok = await worktreeFingerprint(git, dir);
-  const bad = await worktreeFingerprint(git, join(dir, "missing"));
+  const ok = await worktreeFingerprint(git, dir, tmpdir());
+  const bad = await worktreeFingerprint(git, join(dir, "missing"), tmpdir());
   expect(bad.ok).toBe(false);
   expect(sameFingerprint(bad, bad)).toBe(false);
   expect(sameFingerprint(ok, bad)).toBe(false);
@@ -115,7 +116,7 @@ test("[checkpoint] an unreadable worktree has no fingerprint and never counts as
 
 test("[checkpoint] the git worktree reports the paths changed since a snapshot, commits included", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   const before = await snapshotWorktree(dir, git);
   write(dir, "src/x.ts", "x\n");
   await commitAll(git, dir, "feat: x");

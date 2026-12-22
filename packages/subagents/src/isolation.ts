@@ -1,5 +1,6 @@
 import { relative, resolve, sep } from "node:path";
 import {
+  type BashOperations,
   type CreateAgentSessionResult,
   createAgentSession,
   createBashToolDefinition,
@@ -34,17 +35,25 @@ function beforeToolCallBridge(hooks: RunHooks): ExtensionFactory {
   };
 }
 
-/** The built-in `bash` tool with a deadline on every command (spike 1). */
-function boundedBash(cwd: string, toolTimeoutMs: number): ToolDefinition {
-  const local = createLocalBashOperations();
-  const limitSeconds = toolTimeoutMs / 1000;
+/**
+ * The built-in `bash` tool over `operations`. When `toolTimeoutMs` is set, every call's timeout is
+ * capped at it (spike 1), whatever timeout the model asked for.
+ */
+function boundedBash(
+  cwd: string,
+  operations: BashOperations,
+  toolTimeoutMs: number | undefined,
+): ToolDefinition {
+  const limitSeconds = toolTimeoutMs === undefined ? undefined : toolTimeoutMs / 1000;
   return createBashToolDefinition(cwd, {
     operations: {
-      exec: (command, execCwd, options) =>
-        local.exec(command, execCwd, {
+      exec: (command, execCwd, options) => {
+        if (limitSeconds === undefined) return operations.exec(command, execCwd, options);
+        return operations.exec(command, execCwd, {
           ...options,
           timeout: Math.min(options.timeout ?? limitSeconds, limitSeconds),
-        }),
+        });
+      },
     },
   }) as unknown as ToolDefinition;
 }
@@ -99,8 +108,17 @@ export async function createLockedSession(
   await resourceLoader.reload();
 
   const customTools: ToolDefinition[] = [submitTool];
-  if (spec.tools.includes("bash") && spec.limits.toolTimeoutMs !== undefined) {
-    customTools.push(boundedBash(spec.cwd, spec.limits.toolTimeoutMs));
+  if (
+    spec.tools.includes("bash") &&
+    (spec.bashOperations || spec.limits.toolTimeoutMs !== undefined)
+  ) {
+    customTools.push(
+      boundedBash(
+        spec.cwd,
+        spec.bashOperations ?? createLocalBashOperations(),
+        spec.limits.toolTimeoutMs,
+      ),
+    );
   }
 
   return createAgentSession({

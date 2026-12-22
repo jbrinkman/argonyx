@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import type { Gate } from "../../src/config/project-settings.js";
 import type { GateRunInput } from "../../src/db/repositories/checks.js";
 import { runGates } from "../../src/gates/runner.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { fake, fakeCommands } from "../support/fake-commands.js";
 import { tempRepo, write } from "../support/fake-repo-fixture.js";
 
@@ -18,7 +19,7 @@ function setup(files?: Record<string, string>) {
       worktreePath: repo.dir,
       baseSha: repo.base,
       git: repo.git,
-      exec: fakeCommands(),
+      machine: fakeMachine(fakeCommands()),
       recorder: { recordGateRun: (r) => void rows.push(r) },
       stepId: "s1",
       ...extra,
@@ -111,17 +112,15 @@ test("[gate-runner] a setup command that modifies a tracked file fails under the
   expect(r).toMatchObject({ name: "setup:lock", passed: false, reason: "worktree_modified" });
 });
 
-test("[gate-runner] a gate sees the parent environment and the real HOME", async () => {
+test("[gate-runner] a gate sees the parent environment it is given, real HOME included", async () => {
   const { run } = setup();
-  process.env.ARGONYX_TEST_MARKER = "visible";
-  try {
-    const [r] = await run([{ name: "env", run: node("env") }]);
-    expect(r?.output).toContain("MARKER=visible");
-    expect(r?.output).toContain(`HOME=${process.env.HOME ?? ""}`);
-    expect(r?.output).toContain("CI=");
-  } finally {
-    delete process.env.ARGONYX_TEST_MARKER;
-  }
+  const base = fakeMachine(fakeCommands());
+  const env = { ...base.env, HOME: "/home/real", ARGONYX_TEST_MARKER: "visible" };
+  const machine = { ...base, env };
+  const [r] = await run([{ name: "env", run: node("env") }], { machine });
+  expect(r?.output).toContain("MARKER=visible");
+  expect(r?.output).toContain("HOME=/home/real");
+  expect(r?.output).toContain("CI=1");
 });
 
 test("[gate-runner] every run records a gate_runs row with the output, exit code, and shell", async () => {

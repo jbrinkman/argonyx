@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import YAML from "yaml";
@@ -11,6 +12,7 @@ import { latestRejection } from "../../src/plan/handler.js";
 import { loadPlan, planChecks, planGuards, planHandlers } from "../../src/plan/index.js";
 import { gitWorktree } from "../../src/plan/worktree.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { exported, harness, runEvents } from "../support/engine/harness.js";
 import { FakeGit } from "../support/fake-git.js";
 import { headChanges, logSubjects, tempRepo } from "../support/fake-repo-fixture.js";
@@ -57,10 +59,14 @@ function rig(o: Opts) {
       ...(o.reviewer ? { "plan-reviewer": o.reviewer as never } : {}),
     },
     deps: {
-      guards: createGuardRegistry({ git: new FakeGit(), extra: planGuards }),
+      guards: createGuardRegistry({
+        git: new FakeGit(),
+        machine: fakeMachine(),
+        extra: planGuards,
+      }),
       handlers: planHandlers(),
       checks: planChecks(),
-      worktree: gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git),
+      worktree: gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git, tmpdir()),
       ...(o.commit === "none"
         ? {}
         : { commitAccepted: o.commit ?? ((wt, msg) => commitAccepted(repo.git, wt, msg)) }),

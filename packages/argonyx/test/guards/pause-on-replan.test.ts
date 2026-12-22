@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { pauseOnReplanGuard } from "../../src/guards/pause-on-replan.js";
 import { createGuardRegistry } from "../../src/guards/registry.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { FakeGit } from "../support/fake-git.js";
 import { guardRig } from "./support.js";
 
@@ -30,7 +31,7 @@ test("[pause-on-replan] any other result passes", async () => {
 });
 
 test("[pause-on-replan] the registry resolves pause_on_replan:<punch-out>", () => {
-  const registry = createGuardRegistry({ git: new FakeGit() });
+  const registry = createGuardRegistry({ git: new FakeGit(), machine: fakeMachine() });
   expect(registry.resolve("pause_on_replan:qa-replan")?.name).toBe("pause_on_replan:qa-replan");
   expect(registry.resolve("pause_on_replan:")).toBeUndefined();
 });

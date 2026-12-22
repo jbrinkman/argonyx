@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import type { GuardRegistry } from "../../src/engine/guards.js";
@@ -71,7 +72,7 @@ function scopeRun(workflow: string) {
     deps: { guards: withScope(fakeGuards({})) },
   });
   git.createRepo(h.worktree, { files: { [IN_SCOPE]: "export const x = 1;\n" } });
-  h.deps.worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  h.deps.worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   h.deps.snapshot = (p) => snapshotWorktree(p, git);
   const refs = () => git.repoAt(h.worktree).pins;
   return { h, git, refs };

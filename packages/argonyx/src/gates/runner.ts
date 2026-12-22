@@ -1,11 +1,11 @@
 import type { Gate, SetupEntry } from "../config/project-settings.js";
 import { DEFAULT_GATE_TIMEOUT_SECONDS } from "../config/project-settings.js";
+import type { Machine } from "../core/machine.js";
 import type { GateRunInput } from "../db/repositories/checks.js";
 import type { Git } from "../git/types.js";
 import { gateEnv } from "./env.js";
 import { matchesAny } from "./globs.js";
-import { type ProcessRunner, runProcess } from "./process.js";
-import { resolveShell } from "./shell.js";
+import { onPath, resolveShell } from "./shell.js";
 import { changedSinceBase, diffSnapshots, snapshotWorktree } from "./snapshot.js";
 import { redactedTail } from "./tail.js";
 
@@ -43,10 +43,9 @@ export interface RunGatesOptions {
   signal?: AbortSignal;
   /** Stop at the first failure. Default true. */
   stopOnFail?: boolean;
-  env?: Record<string, string | undefined>;
+  /** The environment and process runner gates run with; passed in, never read here. */
+  machine: Machine;
   killGraceMs?: number;
-  /** Starts the command. Default: a real process. Unit tests pass a scripted runner. */
-  exec?: ProcessRunner;
 }
 
 /**
@@ -106,7 +105,8 @@ async function runOne(
     });
     return r;
   };
-  const resolved = resolveShell(gate.shell, gate.run);
+  const { machine } = opts;
+  const resolved = resolveShell(gate.shell, gate.run, (name) => onPath(name, machine));
   const failed = (output: string, reason: GateRunResult["reason"]): GateRunResult => ({
     name,
     ran: true,
@@ -122,12 +122,12 @@ async function runOne(
   if (!resolved.ok) return record(failed(resolved.error, "no_shell"), gate.shell ?? "sh");
 
   const before = await snapshotWorktree(opts.worktreePath, opts.git);
-  const run = await (opts.exec ?? runProcess)({
+  const run = await machine.processRunner({
     file: resolved.file,
     args: resolved.args,
     windowsVerbatimArguments: resolved.verbatim,
     cwd: opts.worktreePath,
-    env: gateEnv(opts.env),
+    env: gateEnv(machine.env),
     timeoutMs: timeoutSeconds * 1000,
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.killGraceMs !== undefined ? { killGraceMs: opts.killGraceMs } : {}),

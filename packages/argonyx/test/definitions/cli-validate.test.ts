@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { gitFake, type Sandbox, sandbox } from "../config/cli-helpers.js";
+import { fakeMachine, fakePathEnv, silentLogger } from "../support/core-deps.js";
 import { removeDir } from "../support/providers/file-support.js";
 import { agentMd, layerDir, libraryYaml, put } from "./fixtures.js";
 
@@ -15,7 +16,10 @@ afterEach(async () => {
 async function run(args: string[], builtInDir?: string) {
   const lines: string[] = [];
   const program = buildProgram((line) => lines.push(line), {
+    machine: fakeMachine(),
+    logger: silentLogger(),
     git: gitFake,
+    pathEnv: fakePathEnv("/argonyx-fake"),
     ...(builtInDir ? { builtInDir } : {}),
   });
   program.exitOverride();
@@ -52,6 +56,8 @@ async function validateWith(
   const lines: string[] = [];
   process.exitCode = undefined;
   const program = buildProgram((line) => lines.push(line), {
+    machine: fakeMachine(),
+    logger: silentLogger(),
     git: gitFake,
     useConfigRepo: true,
     pathEnv: { ...box.env, env: { ...box.env.env, ...env } },

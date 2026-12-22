@@ -10,7 +10,7 @@ import {
 
 export interface ConfigDeps {
   write: (line: string) => void;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
 }
 
 function fail(deps: ConfigDeps, message: string): void {
@@ -43,7 +43,7 @@ export function registerConfig(program: Command, deps: ConfigDeps): void {
       if (!existsSync(join(target, "settings.yaml"))) {
         return fail(deps, `${target} holds no settings.yaml, so it is not a config folder`);
       }
-      await writeConfigLocation(deps.pathEnv ?? {}, target);
+      await writeConfigLocation(deps.pathEnv, target);
       // The variable outranks the pointer, so say what later commands will actually use.
       const effective = resolveConfigFolder(deps.pathEnv);
       if (effective.ok && effective.source === "env") {

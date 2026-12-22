@@ -1,21 +1,10 @@
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dbPath } from "../paths.js";
 import { type Db, openDb } from "./sqlite.js";
 import { createReadOnlyStore, createStore, type ReadOnlyStore, type Store } from "./store.js";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("./migrations/", import.meta.url));
-
-/** Database location; the logic lives in `paths`. */
-export function defaultDbPath(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-  home: string = homedir(),
-): string {
-  return dbPath({ env, platform, home });
-}
 
 export interface Migration {
   version: number;
@@ -77,7 +66,7 @@ export function applyStorePragmas(db: Db, options: OpenStoreOptions = {}): void 
 }
 
 /** Opens (creating if needed) the global store and brings it to the latest schema. */
-export function openStore(path: string = defaultDbPath(), options: OpenStoreOptions = {}): Store {
+export function openStore(path: string, options: OpenStoreOptions = {}): Store {
   mkdirSync(dirname(path), { recursive: true });
   const db = openDb(path);
   try {
@@ -91,7 +80,7 @@ export function openStore(path: string = defaultDbPath(), options: OpenStoreOpti
 }
 
 /** A second, read-only connection for readers such as `export`. Applies no migrations. */
-export function openReadOnlyStore(path: string = defaultDbPath()): ReadOnlyStore {
+export function openReadOnlyStore(path: string): ReadOnlyStore {
   const db = openDb(path, { readOnly: true });
   db.exec("PRAGMA busy_timeout = 5000");
   return createReadOnlyStore(db);

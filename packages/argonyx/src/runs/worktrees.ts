@@ -1,12 +1,29 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { ensureExcluded } from "../git/exclude.js";
 import { type Git, GitError } from "../git/types.js";
 
 /** `<repo>/.argonyx/worktrees`, where every run's worktree lives. */
 export function worktreesDir(repoPath: string): string {
   return join(repoPath, ".argonyx", "worktrees");
+}
+
+/**
+ * The worktree path a run row stores: relative to the repository, so no row holds the host path.
+ * The repository path is supplied again when the row is read (`worktreeOfRow`).
+ */
+export function worktreeRowPath(repoPath: string, worktreePath: string): string {
+  return relative(repoPath, worktreePath);
+}
+
+/**
+ * The absolute worktree of a run row. An empty value stays empty (no worktree). A row written
+ * before rows stored relative paths already holds an absolute one, which is returned as it is.
+ */
+export function worktreeOfRow(repoPath: string, stored: string): string {
+  if (stored === "") return "";
+  return isAbsolute(stored) ? stored : join(repoPath, stored);
 }
 
 const EXCLUDE_LINE = ".argonyx/worktrees/";

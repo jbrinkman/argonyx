@@ -5,6 +5,7 @@ import { openReadOnlyStore } from "../../src/db/open.js";
 import { addSecretValue, resetSharedRedactor } from "../../src/db/redact.js";
 import { openDb, type Params } from "../../src/db/sqlite.js";
 import { createReadOnlyStore, type Store } from "../../src/db/store.js";
+import { fakeMachine, fakePathEnv, silentLogger } from "../support/core-deps.js";
 import { FakeGit } from "../support/fake-git.js";
 import { seeded, tempDir } from "./helpers.js";
 
@@ -64,13 +65,12 @@ function seedRichRun() {
 
 function runCli(path: string, args: string[]): string {
   const lines: string[] = [];
-  buildProgram((l) => lines.push(l), { git: new FakeGit() }).parse([
-    "node",
-    "argonyx",
-    ...args,
-    "--db",
-    path,
-  ]);
+  buildProgram((l) => lines.push(l), {
+    machine: fakeMachine(),
+    logger: silentLogger(),
+    git: new FakeGit(),
+    pathEnv: fakePathEnv("/argonyx-fake"),
+  }).parse(["node", "argonyx", ...args, "--db", path]);
   return lines.join("\n");
 }
 

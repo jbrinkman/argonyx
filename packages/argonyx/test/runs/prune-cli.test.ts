@@ -4,8 +4,9 @@ import { afterEach, expect, test } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { appendProjectRecord } from "../../src/config/registry.js";
 import { openStore } from "../../src/db/open.js";
-import { createWorktree, planWorktree } from "../../src/runs/worktrees.js";
+import { createWorktree, planWorktree, worktreeRowPath } from "../../src/runs/worktrees.js";
 import { type Sandbox, sandbox } from "../config/cli-helpers.js";
+import { fakeMachine, silentLogger } from "../support/core-deps.js";
 import { FakeGit } from "../support/fake-git.js";
 import { removeDir } from "../support/providers/file-support.js";
 
@@ -18,7 +19,12 @@ async function run(
 ): Promise<{ out: string; exitCode: number }> {
   const lines: string[] = [];
   process.exitCode = undefined;
-  const program = buildProgram((line) => lines.push(line), { pathEnv: box.env, git: box.git });
+  const program = buildProgram((line) => lines.push(line), {
+    machine: fakeMachine(),
+    logger: silentLogger(),
+    pathEnv: box.env,
+    git: box.git,
+  });
   program.exitOverride();
   await program.parseAsync(["node", "argonyx", ...args]);
   const exitCode = Number(process.exitCode ?? 0);
@@ -62,7 +68,7 @@ async function setup(outcome: "success" | "failed") {
     issueRef: "1",
     workflow: "w",
     branch: plan.branch,
-    worktreePath: plan.path,
+    worktreePath: worktreeRowPath(repo, plan.path),
   });
   if (!created.ok) throw new Error("run");
   store.appendRunEvent({
@@ -79,7 +85,12 @@ test("[prune] prune --help is available", async () => {
   const box = await sandbox();
   roots.push(box.root);
   const lines: string[] = [];
-  const program = buildProgram((l) => lines.push(l), { pathEnv: box.env, git: new FakeGit() });
+  const program = buildProgram((l) => lines.push(l), {
+    machine: fakeMachine(),
+    logger: silentLogger(),
+    pathEnv: box.env,
+    git: new FakeGit(),
+  });
   const help = program.commands.find((c) => c.name() === "prune")?.helpInformation() ?? "";
   expect(help).toContain("--dry-run");
   expect(help).toContain("--include-failed");

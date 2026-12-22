@@ -5,6 +5,7 @@ import { createGuardRegistry } from "../../src/guards/registry.js";
 import { planChecks, planGuards, planHandlers } from "../../src/plan/index.js";
 import { BRANCH, StubCodeHost } from "../actions/rig.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { harness } from "../support/engine/harness.js";
 import { FakeGit } from "../support/fake-git.js";
 import { createFileIssueSourceFixture } from "../support/providers/file-fixture.js";
@@ -54,7 +55,11 @@ test("[plan-reviewer] reviewer sees original: after update_issue the reviewer's 
         "plan-reviewer": [asOk({ status: "pass" })],
       },
       deps: {
-        guards: createGuardRegistry({ git: new FakeGit(), extra: planGuards }),
+        guards: createGuardRegistry({
+          git: new FakeGit(),
+          machine: fakeMachine(),
+          extra: planGuards,
+        }),
         handlers: planHandlers(),
         checks: planChecks(),
         actions: createActionRegistry({

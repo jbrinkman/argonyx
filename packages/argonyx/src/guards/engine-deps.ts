@@ -24,7 +24,7 @@ export function guardEngineDeps(
   return {
     guards: createGuardRegistry(options),
     snapshot,
-    worktree: gitWorktree(snapshot, git),
+    worktree: gitWorktree(snapshot, git, options.machine.tmpDir),
     toolPolicy: scopedToolPolicy(projectSettings.protected_paths),
     commitAccepted: (worktreePath, message) => commitAccepted(git, worktreePath, message),
   };

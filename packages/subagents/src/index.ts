@@ -4,6 +4,7 @@ export type {
   AgentRunResult,
   AgentRunSpec,
   AgentSessionEvent,
+  BashOperations,
   ExtensionRef,
   ModelRuntime,
   RunHooks,

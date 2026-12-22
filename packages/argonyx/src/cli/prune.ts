@@ -10,7 +10,7 @@ import { requireConfigFolder } from "./config-folder.js";
 
 export interface PruneDeps {
   write: (line: string) => void;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
   git: Git;
   openStore?: () => Store;
 }

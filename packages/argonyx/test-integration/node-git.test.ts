@@ -4,12 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { nodeGit } from "../src/git/node-git.js";
+import type { Git } from "../src/git/types.js";
 import { gitContract } from "../test/support/git-contract.js";
+
+/** The real implementation over this process's environment, as `cli/main.ts` builds it. */
+const realGit = (): Git => nodeGit({ env: process.env, platform: process.platform });
 
 // The same contract the unit suite runs on FakeGit, here on the real implementation.
 gitContract(
   "nodeGit",
-  () => nodeGit(),
+  () => realGit(),
   {
     attachOrigin: (_git, root) => {
       const bare = join(tmp(), "origin.git");
@@ -64,7 +68,7 @@ function seededRepo(): { root: string; remote: string } {
 
 describe("nodeGit against a local bare remote", () => {
   test("isShallow is true for a --depth 1 clone of a repository with more than one commit", async () => {
-    const git = nodeGit();
+    const git = realGit();
     const { root } = seededRepo();
     writeFileSync(join(root, "b.txt"), "b\n");
     raw(root, "add", "-A");
@@ -76,7 +80,7 @@ describe("nodeGit against a local bare remote", () => {
   });
 
   test("remote url, fetch with a refspec, and ls-remote exit codes", async () => {
-    const git = nodeGit();
+    const git = realGit();
     const { root, remote } = seededRepo();
     expect(await git.remoteUrl(root, "origin")).toBe(remote);
     expect(await git.remoteUrl(root, "upstream")).toBeUndefined();
@@ -95,7 +99,7 @@ describe("nodeGit against a local bare remote", () => {
   });
 
   test("a push lands on the branch of the same name even when the user's config remaps pushes", async () => {
-    const git = nodeGit();
+    const git = realGit();
     const { root, remote } = seededRepo();
     // The user's own setup: every branch is pushed, forced, into a personal namespace.
     raw(root, "config", "remote.origin.push", "+refs/heads/*:refs/heads/wip/*");
@@ -107,7 +111,7 @@ describe("nodeGit against a local bare remote", () => {
   });
 
   test("origin/HEAD is read as a short symbolic ref", async () => {
-    const git = nodeGit();
+    const git = realGit();
     const { root } = seededRepo();
     raw(root, "fetch", "-q", "origin");
     raw(root, "remote", "set-head", "origin", "main");
@@ -117,7 +121,7 @@ describe("nodeGit against a local bare remote", () => {
 
 describe("nodeGit commit", () => {
   test("runs the project's hooks, never bypasses them, and commits as Argonyx", async () => {
-    const git = nodeGit();
+    const git = realGit();
     const { root } = seededRepo();
     const hooks = join(root, ".git", "hooks");
     mkdirSync(hooks, { recursive: true });
@@ -137,7 +141,7 @@ describe("nodeGit commit", () => {
   });
 
   test("a hook that outlives the timeout is reported as timed out", async () => {
-    const git = nodeGit();
+    const git = realGit();
     const { root } = seededRepo();
     const hooks = join(root, ".git", "hooks");
     mkdirSync(hooks, { recursive: true });

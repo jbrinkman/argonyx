@@ -3,6 +3,7 @@ import { createGuardRegistry } from "../../src/guards/registry.js";
 import { planGuards } from "../../src/plan/index.js";
 import { issueBodyGuard, issueStandardCheck } from "../../src/plan/intake.js";
 import { GOOD_ISSUE } from "../issues/fixtures.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { harness } from "../support/engine/harness.js";
 import { FakeGit } from "../support/fake-git.js";
 
@@ -45,6 +46,8 @@ test("[intake] the issue_body guard returns retry with findings for an ok artifa
 
 test("[intake] the guard registry resolves issue_body through planGuards", () => {
   expect(
-    createGuardRegistry({ git: new FakeGit(), extra: planGuards }).resolve("issue_body")?.name,
+    createGuardRegistry({ git: new FakeGit(), machine: fakeMachine(), extra: planGuards }).resolve(
+      "issue_body",
+    )?.name,
   ).toBe("issue_body");
 });

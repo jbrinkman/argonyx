@@ -1,16 +1,18 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import Type from "typebox";
 import Value from "typebox/value";
 import { writeFileAtomic } from "./providers/file/atomic.js";
 
-/** Everything a path function reads from the machine, injectable so tests never touch the real one. */
+/**
+ * Everything a path function reads from the machine. Required: only `realCoreDeps()` reads the
+ * real machine, so a caller always says which environment, platform and home it means.
+ */
 export interface PathEnv {
-  env?: NodeJS.ProcessEnv;
-  platform?: NodeJS.Platform;
-  home?: string;
+  env: NodeJS.ProcessEnv;
+  platform: NodeJS.Platform;
+  home: string;
 }
 
 interface Resolved {
@@ -23,10 +25,10 @@ interface Resolved {
 }
 
 function resolveEnv(options: PathEnv): Resolved {
-  const windows = (options.platform ?? process.platform) === "win32";
+  const windows = options.platform === "win32";
   return {
-    env: options.env ?? process.env,
-    home: options.home ?? homedir(),
+    env: options.env,
+    home: options.home,
     windows,
     // The path flavor follows `platform`, not the host running this code.
     join: windows ? win32.join : posix.join,
@@ -36,7 +38,7 @@ function resolveEnv(options: PathEnv): Resolved {
 }
 
 /** The global store, the issue files of the file provider, and other data. */
-export function dataDir(options: PathEnv = {}): string {
+export function dataDir(options: PathEnv): string {
   const r = resolveEnv(options);
   if (r.windows) {
     return r.join(r.env.LOCALAPPDATA ?? r.join(r.home, "AppData", "Local"), "argonyx");
@@ -44,24 +46,24 @@ export function dataDir(options: PathEnv = {}): string {
   return r.join(r.env.XDG_DATA_HOME ?? r.join(r.home, ".local", "share"), "argonyx");
 }
 
-export function dbPath(options: PathEnv = {}): string {
+export function dbPath(options: PathEnv): string {
   return resolveEnv(options).join(dataDir(options), "argonyx.db");
 }
 
 /** Machine-specific state: the config-location pointer. */
-export function stateDir(options: PathEnv = {}): string {
+export function stateDir(options: PathEnv): string {
   const r = resolveEnv(options);
   if (r.windows) return r.join(dataDir(options), "state");
   return r.join(r.env.XDG_STATE_HOME ?? r.join(r.home, ".local", "state"), "argonyx");
 }
 
 /** The file older versions kept project paths in. Nothing reads it; `init` removes a leftover one. */
-export function legacyPathsFile(options: PathEnv = {}): string {
+export function legacyPathsFile(options: PathEnv): string {
   return resolveEnv(options).join(stateDir(options), "paths.json");
 }
 
 /** The pointer file that records where the config folder is. */
-export function configLocationFile(options: PathEnv = {}): string {
+export function configLocationFile(options: PathEnv): string {
   return resolveEnv(options).join(stateDir(options), "config-location.json");
 }
 
@@ -77,7 +79,7 @@ export type ConfigFolder =
  * that is unreadable, malformed, relative, or names a folder that is gone is an error: falling
  * back to the default would silently start a second configuration.
  */
-export function resolveConfigFolder(options: PathEnv = {}): ConfigFolder {
+export function resolveConfigFolder(options: PathEnv): ConfigFolder {
   const r = resolveEnv(options);
   const override = r.env.ARGONYX_CONFIG_REPO;
   if (override !== undefined && override !== "") {
@@ -133,7 +135,7 @@ export async function writeConfigLocation(options: PathEnv, dir: string): Promis
 }
 
 /** The platform default config folder, or `ARGONYX_CONFIG_REPO` (the pointer is not consulted). */
-export function configRepoPath(options: PathEnv = {}): string {
+export function configRepoPath(options: PathEnv): string {
   const r = resolveEnv(options);
   const override = r.env.ARGONYX_CONFIG_REPO;
   if (override !== undefined && override !== "") return override;

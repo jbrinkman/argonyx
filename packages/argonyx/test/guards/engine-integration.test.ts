@@ -3,6 +3,8 @@ import type { Gate } from "../../src/config/project-settings.js";
 import { DEFAULT_PROJECT_SETTINGS } from "../../src/config/project-settings.js";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { guardEngineDeps } from "../../src/guards/engine-deps.js";
+import { tempDir } from "../db/helpers.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { exported, harness } from "../support/engine/harness.js";
 import { fake, fakeCommands } from "../support/fake-commands.js";
 import { logSubjects, tempRepo, write } from "../support/fake-repo-fixture.js";
@@ -33,7 +35,10 @@ function rig(finalGates: Gate[], script: NonNullable<Parameters<typeof harness>[
     script,
     deps: {
       projectSettings: settings,
-      ...guardEngineDeps(settings, { git: repo.git, exec: fakeCommands() }),
+      ...guardEngineDeps(settings, {
+        git: repo.git,
+        machine: fakeMachine(fakeCommands(), tempDir()),
+      }),
     },
   });
   h.ctx.worktreePath = repo.dir;

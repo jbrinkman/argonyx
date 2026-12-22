@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { snapshotWorktree } from "../../src/gates/snapshot.js";
@@ -10,7 +11,7 @@ import { tempRepo, write } from "../support/fake-repo-fixture.js";
 
 test("[worktree] restore returns the worktree to a recorded fingerprint, keeping ignored files", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   write(dir, "a.txt", "two\n");
   write(dir, "pre.txt", "pre\n");
   const recorded = await worktree.fingerprint(dir);
@@ -32,7 +33,7 @@ test("[worktree] restore returns the worktree to a recorded fingerprint, keeping
 
 test("[worktree] a refused restore is returned as { ok: false, error } and does not throw", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
   git.failOn("restoreTree", "fatal: failed to unpack tree object");
@@ -45,7 +46,7 @@ test("[worktree] a refused restore is returned as { ok: false, error } and does 
 
 test("[worktree] a tree git does not hold is refused as a value", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   writeFileSync(join(dir, "a.txt"), "two\n");
   const out = await worktree.restore(dir, "0".repeat(40));
   expect(out.ok).toBe(false);
@@ -54,7 +55,7 @@ test("[worktree] a tree git does not hold is refused as a value", async () => {
 
 test("[worktree] a refused restore leaves untracked files alone: clean is never asked", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
   write(dir, "mine.txt", "keep\n");
@@ -67,7 +68,7 @@ test("[worktree] a refused restore leaves untracked files alone: clean is never 
 
 test("[worktree] a refused clean after the tree was read back is returned as a value", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
   git.failOn("clean", "fatal: could not remove");
@@ -77,7 +78,7 @@ test("[worktree] a refused clean after the tree was read back is returned as a v
 
 test("[worktree] restore keeps a file the saved tree's ignore rule hides, even when a failed attempt dropped the rule", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   write(dir, "cache/build.bin", "keep me\n");
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
@@ -90,7 +91,7 @@ test("[worktree] restore keeps a file the saved tree's ignore rule hides, even w
 
 test("[worktree] restore refuses when a failed attempt dropped an ignore rule and staged the hidden file with addAll", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   write(dir, "cache/build.bin", "keep me\n");
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
@@ -104,7 +105,7 @@ test("[worktree] restore refuses when a failed attempt dropped an ignore rule an
 
 test("[worktree] restore refuses when a failed attempt dropped an ignore rule and marked the hidden file intent-to-add", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   write(dir, "cache/build.bin", "keep me\n");
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
@@ -118,7 +119,7 @@ test("[worktree] restore refuses when a failed attempt dropped an ignore rule an
 
 test("[worktree] restore refuses when the dropped ignore rule was staged and the .gitignore put back on disk only", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   write(dir, "cache/build.bin", "keep me\n");
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
@@ -133,7 +134,7 @@ test("[worktree] restore refuses when the dropped ignore rule was staged and the
 
 test("[worktree] restore refuses when a hidden nested .gitignore was staged beside the root one", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n", ".gitignore": "cache/\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   write(dir, "cache/.gitignore", "x\n");
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
@@ -147,7 +148,7 @@ test("[worktree] restore refuses when a hidden nested .gitignore was staged besi
 
 test("[worktree] a failed diff during the restore check is returned as { ok: false, error }, not thrown", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
   write(dir, "a.txt", "two\n");
@@ -163,7 +164,7 @@ test("[worktree] a failed diff during the restore check is returned as { ok: fal
 
 test("[worktree] restore fails when a file the attempt hid with its own ignore rule is left behind", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
   // The saved tree has no .gitignore; the attempt adds one that hides the file it strays with.
@@ -176,7 +177,7 @@ test("[worktree] restore fails when a file the attempt hid with its own ignore r
 
 test("[worktree] pin keeps a fingerprint under the run's restore ref; unpin removes it", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   const recorded = await worktree.fingerprint(dir);
   if (!recorded.ok) throw new Error("the fingerprint should be readable");
   expect(await worktree.pin(dir, "run-1", recorded.tree)).toEqual({ ok: true });
@@ -187,7 +188,7 @@ test("[worktree] pin keeps a fingerprint under the run's restore ref; unpin remo
 
 test("[worktree] a refused pin or unpin is returned as { ok: false, error }, not thrown", async () => {
   const { dir, git } = tempRepo({ "a.txt": "one\n" });
-  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  const worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   // A tree git does not have is refused by update-ref.
   const refused = await worktree.pin(dir, "run-1", "1".repeat(40));
   expect(refused.ok).toBe(false);

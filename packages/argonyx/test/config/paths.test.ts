@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { defaultDbPath } from "../../src/db/open.js";
 import { configRepoPath, dataDir, dbPath, legacyPathsFile, stateDir } from "../../src/paths.js";
 
 const linux = { platform: "linux" as const, home: "/h" };
@@ -42,9 +41,12 @@ describe("platform directories (spec 08 R1, paths)", () => {
     ).toBe("D:\\cfg");
   });
 
-  it("the DB default path comes from paths (R10)", () => {
-    expect(defaultDbPath({ XDG_DATA_HOME: "/x" }, "linux", "/h")).toBe(
-      dbPath({ env: { XDG_DATA_HOME: "/x" }, platform: "linux", home: "/h" }),
+  it("the DB path is the data directory's argonyx.db for each platform", () => {
+    expect(dbPath({ env: { XDG_DATA_HOME: "/x" }, platform: "linux", home: "/h" })).toBe(
+      "/x/argonyx/argonyx.db",
+    );
+    expect(dbPath({ env: {}, platform: "win32", home: "C:\\h" })).toBe(
+      "C:\\h\\AppData\\Local\\argonyx\\argonyx.db",
     );
   });
 });

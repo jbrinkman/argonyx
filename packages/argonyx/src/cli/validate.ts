@@ -29,7 +29,7 @@ export interface ValidateDeps {
   builtInDir?: string;
   /** Default the user library to the config folder, and read project overrides from it. */
   useConfigRepo?: boolean;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
 }
 
 function format(kind: "error" | "warning", issue: Issue): string {
@@ -177,9 +177,7 @@ export function registerValidate(program: Command, deps: ValidateDeps): void {
         configDir !== undefined && existsSync(configDir)
           ? await settingsIssues(configDir, options.project)
           : undefined;
-      const tier = settings
-        ? tierCheck(loaded.set, settings.user, deps.pathEnv?.env ?? process.env)
-        : undefined;
+      const tier = settings ? tierCheck(loaded.set, settings.user, deps.pathEnv.env) : undefined;
       const result = validateDefinitions(
         loaded.set,
         {
