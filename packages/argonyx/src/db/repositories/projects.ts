@@ -17,8 +17,7 @@ export interface ProjectByAlias {
 }
 
 export type RegisterProjectResult =
-  | { ok: true }
-  | { ok: false; reason: "project_exists" | "alias_taken" };
+  { ok: true } | { ok: false; reason: "project_exists" | "alias_taken" };
 
 export function projectsRepo(ctx: Ctx) {
   const { db } = ctx;

@@ -20,13 +20,7 @@ export type LimitKey =
   | "max_delivery_attempts";
 
 export type LimitSource =
-  | "code_default"
-  | "user_settings"
-  | "project_settings"
-  | "workflow"
-  | "agent"
-  | "step"
-  | "gate";
+  "code_default" | "user_settings" | "project_settings" | "workflow" | "agent" | "step" | "gate";
 
 export interface ResolvedLimit {
   value: number;

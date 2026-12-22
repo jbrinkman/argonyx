@@ -2,13 +2,7 @@ import type { DefinitionKind } from "../definitions/sources.js";
 import type { LockEntry } from "./library-lock.js";
 
 export type DefinitionState =
-  | "current"
-  | "update available"
-  | "modified"
-  | "conflict"
-  | "new"
-  | "missing"
-  | "removed upstream";
+  "current" | "update available" | "modified" | "conflict" | "new" | "missing" | "removed upstream";
 
 export interface StatusInput {
   lock: readonly LockEntry[];

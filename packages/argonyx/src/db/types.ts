@@ -14,33 +14,16 @@ export type RunEventKind =
   | "finished"
   | "verdict";
 export type StepKind =
-  | "agent"
-  | "check"
-  | "plan"
-  | "execute_plan"
-  | "loop"
-  | "punch_out"
-  | "actions"
-  | "task"
-  | "setup";
+  "agent" | "check" | "plan" | "execute_plan" | "loop" | "punch_out" | "actions" | "task" | "setup";
 export type StepEventKind = "started" | "finished" | "retry" | "skipped";
 export type ProjectEventKind =
-  | "registered"
-  | "removed"
-  | "unavailable"
-  | "available"
-  | "renamed"
-  | "moved";
+  "registered" | "removed" | "unavailable" | "available" | "renamed" | "moved";
 export type ProjectStatus = "available" | "unavailable" | "removed";
 export type SourceLayer = "project" | "user" | "built_in";
 export type EvalStatus = "passing" | "failing" | "never_evaluated";
 export type IntentEventKind = "pending" | "done" | "failed";
 export type ProviderEventKind =
-  | "marker_changed"
-  | "blocked"
-  | "dependency_hint"
-  | "admission_failed"
-  | "poll_error";
+  "marker_changed" | "blocked" | "dependency_hint" | "admission_failed" | "poll_error";
 
 export interface ProjectRow {
   project_id: string;

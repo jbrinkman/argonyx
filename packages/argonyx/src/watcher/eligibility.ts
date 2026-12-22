@@ -4,8 +4,7 @@ import { admissionNotice } from "./notices.js";
 import type { StructuredLogger } from "./types.js";
 
 export type Eligibility =
-  | { eligible: true; previousRunId?: string }
-  | { eligible: false; reason: string };
+  { eligible: true; previousRunId?: string } | { eligible: false; reason: string };
 
 const MINUTE_MS = 60_000;
 

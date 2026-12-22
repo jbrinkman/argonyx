@@ -10,11 +10,7 @@ import { MARKERS, type Marker } from "../types.js";
 export const COMMENTS_HEADING = "## Comments";
 
 export type FormatProblemKind =
-  | "no_front_matter"
-  | "bad_yaml"
-  | "missing_title"
-  | "invalid_state"
-  | "invalid_marker";
+  "no_front_matter" | "bad_yaml" | "missing_title" | "invalid_state" | "invalid_marker";
 
 export interface FormatProblem {
   kind: FormatProblemKind;
