@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentRunResult } from "@argonyx/subagents";
+import type { AgentRunResult, BashOperations } from "@argonyx/subagents";
 import { afterEach } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { loadLibrary } from "../../src/config/library.js";
@@ -100,6 +100,8 @@ export interface RigOptions {
   realActions?: boolean;
   /** The manager's `reportCapacity` option (the watcher turns it off). */
   reportCapacity?: boolean;
+  /** The machine's executor for agent `bash` commands; unset means the local shell. */
+  shell?: BashOperations;
 }
 
 export async function makeRig(options: RigOptions = {}) {
@@ -260,6 +262,7 @@ export async function makeRig(options: RigOptions = {}) {
       platform: process.platform,
       tmpDir,
       processRunner: options.exec ?? nodeProcessRunner({ platform: process.platform }),
+      ...(options.shell ? { shell: options.shell } : {}),
     },
     ...(options.realActions ? {} : { actions }),
     ...(options.modelRuntime === "default" ? {} : { modelRuntime: options.modelRuntime ?? null }),

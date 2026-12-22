@@ -1,3 +1,4 @@
+import type { BashOperations } from "@argonyx/subagents";
 import type { ProcessRunner } from "../gates/process.js";
 
 /**
@@ -12,4 +13,6 @@ export interface Machine {
   tmpDir: string;
   /** Starts gate and setup commands. Tests pass a scripted runner. */
   processRunner: ProcessRunner;
+  /** Where every agent step's `bash` tool runs its commands. Unset means the local shell. */
+  shell?: BashOperations;
 }

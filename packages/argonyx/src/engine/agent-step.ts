@@ -341,6 +341,7 @@ async function runAgentCore(
           contextFiles: agent.projectContext ? "project" : "none",
           task: buildTaskPrompt(ctx.input, named),
           resultSchema: agent.result,
+          ...(deps.shell ? { bashOperations: deps.shell } : {}),
           limits: {
             stepTimeoutMs: timeout.value * 1000,
             maxResultRetries: deps.limits.max_result_retries.value,

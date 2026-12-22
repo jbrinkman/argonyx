@@ -1,11 +1,12 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type {
   AgentSessionEvent,
+  BashOperations,
   ExtensionFactory,
   ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
 
-export type { AgentSessionEvent, ModelRuntime, ThinkingLevel };
+export type { AgentSessionEvent, BashOperations, ModelRuntime, ThinkingLevel };
 
 /** An extension the caller names explicitly. Nothing is ever discovered. */
 export type ExtensionRef = { factory: ExtensionFactory } | { path: string };
@@ -38,6 +39,11 @@ export interface AgentRunSpec {
   extensions?: readonly ExtensionRef[];
   /** Explicit skill directory paths. */
   skills?: readonly string[];
+  /**
+   * Where the `bash` tool runs its commands. Omitted means Pi's local shell. When set, every
+   * `bash` command goes through it, still under `limits.toolTimeoutMs`.
+   */
+  bashOperations?: BashOperations;
   contextFiles: "project" | "none";
   /** Input with artifacts already resolved by the engine. */
   task: string;

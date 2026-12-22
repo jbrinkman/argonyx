@@ -152,6 +152,7 @@ export function buildEngineDeps(w: EngineWiring): EngineDeps {
     allowedModels: user.allowed_models,
     runAgent: wrapped,
     ...(w.modelRuntime ? { modelRuntime: w.modelRuntime } : {}),
+    ...(w.machine.shell ? { shell: w.machine.shell } : {}),
     handlers: planHandlers(),
     actions: w.actions,
     checks: planChecks(),

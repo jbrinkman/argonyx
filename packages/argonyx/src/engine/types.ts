@@ -1,4 +1,5 @@
 import type {
+  BashOperations,
   ModelRuntime,
   runAgent,
   StructuredLogger,
@@ -33,6 +34,8 @@ export interface EngineDeps {
   allowedModels: readonly string[];
   runAgent: typeof runAgent;
   modelRuntime?: ModelRuntime;
+  /** Where every agent step's `bash` tool runs its commands. Unset means the local shell. */
+  shell?: BashOperations;
   guards: GuardRegistry;
   handlers: StepHandlerRegistry;
   actions: ActionRegistry;
