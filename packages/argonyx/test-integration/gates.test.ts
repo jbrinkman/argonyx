@@ -133,8 +133,13 @@ test("[gate-runner:real] an aborted command and its descendants are gone when ru
     controller.abort();
     const result = await pending;
     expect(result).toMatchObject({ aborted: true, timedOut: false });
-    const deadline = Date.now() + 3000;
-    while (pids.some(isAlive) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+    // Windows has no reaping delay and its taskkill is awaited, so both pids must already be gone
+    // when runProcess resolves. POSIX gets a short allowance for init to reap the killed processes.
+    if (process.platform !== "win32") {
+      const deadline = Date.now() + 3000;
+      while (pids.some(isAlive) && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 50));
+    }
     expect(pids.map(isAlive)).toEqual([false, false]);
   } finally {
     controller.abort();
