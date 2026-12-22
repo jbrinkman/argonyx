@@ -90,7 +90,7 @@ describe("project settings come from the config folder and are read once (vibe-a
 });
 
 describe("nothing re-reads or reads through git (vibe-arg-18 criteria 4 and D1)", () => {
-  it("[settings-at-start] only CLI commands load settings (watch at start, validate on request), so nothing re-reads them on a poll", () => {
+  it("[settings-at-start] only watch at start (core/create-core.ts) and validate on request (cli/validate.ts) load settings, so nothing re-reads them on a poll", () => {
     const readers = sources()
       .filter((f) =>
         /\b(loadUserSettings|readProjectSettings|loadLibrary)\(/.test(readFileSync(f, "utf8")),
@@ -104,14 +104,11 @@ describe("nothing re-reads or reads through git (vibe-arg-18 criteria 4 and D1)"
             "config/library.ts",
           ].includes(f),
       );
-    // Only one-shot CLI commands read settings: `watch` at start, `validate` to check them. No
-    // run or poll module does, so nothing re-reads them while the watcher runs.
-    expect(readers).toContain("cli/watch.ts");
-    expect(readers.filter((f) => !f.startsWith("cli/"))).toEqual([]);
-    expect(readers.filter((f) => f.startsWith("cli/")).sort()).toEqual([
-      "cli/validate.ts",
-      "cli/watch.ts",
-    ]);
+    // Only watch's start-up (core/create-core.ts) and the one-shot `validate` command read settings.
+    // No run or poll module does, so nothing re-reads them while the watcher runs.
+    expect(readers).toContain("core/create-core.ts");
+    expect(readers.filter((f) => !f.startsWith("cli/")).sort()).toEqual(["core/create-core.ts"]);
+    expect(readers.filter((f) => f.startsWith("cli/")).sort()).toEqual(["cli/validate.ts"]);
   });
 
   it("[settings-at-start] no message or locator names the repository settings file, which is read only once by project add", () => {
