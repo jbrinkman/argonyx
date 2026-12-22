@@ -28,7 +28,7 @@ import { requireConfigFolder, shippedLibraryDir } from "./config-folder.js";
 
 export interface WatchDeps {
   write: (line: string) => void;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
   git: Git;
   exec?: ExecFn;
   openStore?: () => Store;

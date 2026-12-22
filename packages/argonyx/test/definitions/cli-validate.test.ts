@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { gitFake, type Sandbox, sandbox } from "../config/cli-helpers.js";
+import { fakePathEnv } from "../support/core-deps.js";
 import { removeDir } from "../support/providers/file-support.js";
 import { agentMd, layerDir, libraryYaml, put } from "./fixtures.js";
 
@@ -16,6 +17,7 @@ async function run(args: string[], builtInDir?: string) {
   const lines: string[] = [];
   const program = buildProgram((line) => lines.push(line), {
     git: gitFake,
+    pathEnv: fakePathEnv("/argonyx-fake"),
     ...(builtInDir ? { builtInDir } : {}),
   });
   program.exitOverride();

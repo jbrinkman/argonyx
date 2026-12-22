@@ -12,7 +12,7 @@ export function shippedLibraryDir(): string {
  */
 export function requireConfigFolder(deps: {
   write: (line: string) => void;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
 }): string | undefined {
   const found = resolveConfigFolder(deps.pathEnv);
   if (!found.ok) {

@@ -1,5 +1,6 @@
 import { createInterface } from "node:readline/promises";
 import { Command } from "commander";
+import { pathEnvOf, realCoreDeps } from "../core/deps.js";
 import type { Store } from "../db/store.js";
 import { nodeGit } from "../git/node-git.js";
 import type { Git } from "../git/types.js";
@@ -23,7 +24,7 @@ export function buildProgram(
     /** The one `Git` every command uses. `main` builds the real one; tests pass `FakeGit`. */
     git: Git;
     builtInDir?: string;
-    pathEnv?: PathEnv;
+    pathEnv: PathEnv;
     exec?: ExecFn;
     openStore?: () => Store;
     /** Answers a yes/no question; without it a question is answered no. */
@@ -39,31 +40,31 @@ export function buildProgram(
     .action(() => {
       write(packageVersion());
     });
-  registerExport(program, { write });
+  registerExport(program, { write, pathEnv: options.pathEnv });
   registerValidate(program, {
     write,
     ...(options.builtInDir ? { builtInDir: options.builtInDir } : {}),
     ...(options.useConfigRepo ? { useConfigRepo: true } : {}),
-    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+    pathEnv: options.pathEnv,
   });
   const shared = {
     write,
-    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+    pathEnv: options.pathEnv,
     ...(options.exec ? { exec: options.exec } : {}),
     git: options.git,
   };
   registerInit(program, {
     write,
-    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+    pathEnv: options.pathEnv,
     ...(options.builtInDir ? { builtInDir: options.builtInDir } : {}),
   });
   registerConfig(program, {
     write,
-    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+    pathEnv: options.pathEnv,
   });
   registerUpdate(program, {
     write,
-    ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+    pathEnv: options.pathEnv,
     ...(options.builtInDir ? { builtInDir: options.builtInDir } : {}),
   });
   registerProject(program, {
@@ -96,8 +97,10 @@ async function askOnTerminal(question: string): Promise<boolean> {
 }
 
 export async function main(argv: string[]): Promise<void> {
+  const deps = realCoreDeps();
   await buildProgram(console.log, {
     git: nodeGit(),
+    pathEnv: pathEnvOf(deps),
     useConfigRepo: true,
     confirm: askOnTerminal,
   }).parseAsync(argv);

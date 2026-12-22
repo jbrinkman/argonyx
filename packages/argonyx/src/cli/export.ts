@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
 import type { Command } from "commander";
-import { defaultDbPath, openReadOnlyStore } from "../db/open.js";
+import { openReadOnlyStore } from "../db/open.js";
 import { redactDeep } from "../db/redact.js";
+import { dbPath, type PathEnv } from "../paths.js";
 
 export interface ExportDeps {
   write: (line: string) => void;
-  dbPath?: () => string;
+  pathEnv: PathEnv;
 }
 
 /** `argonyx export run <run-id>`: a read-only JSON dump of one run's records. */
@@ -18,7 +19,7 @@ export function registerExport(program: Command, deps: ExportDeps): void {
     .option("--db <path>", "database file (default: the user data directory)")
     .description("print one run's records as JSON")
     .action((runId: string, options: { withPayloads?: boolean; db?: string }) => {
-      const path = options.db ?? deps.dbPath?.() ?? defaultDbPath();
+      const path = options.db ?? dbPath(deps.pathEnv);
       if (!existsSync(path)) {
         console.error(`no database at ${path}`);
         process.exitCode = 1;

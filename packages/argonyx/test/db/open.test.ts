@@ -1,13 +1,7 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import {
-  applyStorePragmas,
-  defaultDbPath,
-  loadMigrations,
-  migrate,
-  openStore,
-} from "../../src/db/open.js";
+import { applyStorePragmas, loadMigrations, migrate, openStore } from "../../src/db/open.js";
 import { openDb } from "../../src/db/sqlite.js";
 import { tempDir, tempStore } from "./helpers.js";
 
@@ -99,14 +93,5 @@ describe("openStore", () => {
     expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
     expect(db.get("SELECT 1 FROM sqlite_master WHERE name = 'b'")).toBeUndefined();
     db.close();
-  });
-
-  it("picks the platform data directory", () => {
-    expect(defaultDbPath({ XDG_DATA_HOME: "/x" }, "linux", "/h")).toBe("/x/argonyx/argonyx.db");
-    expect(defaultDbPath({}, "darwin", "/h")).toBe("/h/.local/share/argonyx/argonyx.db");
-    expect(defaultDbPath({ LOCALAPPDATA: "C:\\L" }, "win32", "C:\\h")).toBe(
-      "C:\\L\\argonyx\\argonyx.db",
-    );
-    expect(defaultDbPath({}, "win32", "C:\\h")).toBe("C:\\h\\AppData\\Local\\argonyx\\argonyx.db");
   });
 });

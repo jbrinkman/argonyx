@@ -101,7 +101,7 @@ async function undoInit(path: string, existed: boolean): Promise<void> {
 
 export interface InitDeps {
   write: (line: string) => void;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
   builtInDir?: string;
 }
 
@@ -150,7 +150,7 @@ export function registerInit(program: Command, deps: InitDeps): void {
         process.exitCode = 1;
         return;
       }
-      if (options.path !== undefined) await writeConfigLocation(deps.pathEnv ?? {}, result.path);
+      if (options.path !== undefined) await writeConfigLocation(deps.pathEnv, result.path);
       // Older versions kept project paths here. They now live in each project's record.
       const leftover = legacyPathsFile(deps.pathEnv);
       if (existsSync(leftover)) {

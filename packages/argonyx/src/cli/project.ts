@@ -38,7 +38,7 @@ export function parseRemote(url: string): { owner: string; repo: string } | unde
 
 export interface ProjectDeps {
   write: (line: string) => void;
-  pathEnv?: PathEnv;
+  pathEnv: PathEnv;
   /** For `gh`; git goes through `git`. */
   exec?: ExecFn;
   git: Git;
