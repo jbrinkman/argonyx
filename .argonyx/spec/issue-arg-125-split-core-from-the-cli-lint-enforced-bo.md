@@ -37,29 +37,17 @@ none
 
 ## Design
 
-- **Boundary rules (done).** `biome.json` override for `packages/argonyx/src/**` (excluding `src/cli/**`) enables `noProcessEnv`, `noConsole`, `noRestrictedImports`. Veneers `git/node-git.ts`, `config/exec.ts`, `gates/process.ts` are exempt for `child_process` only, and `logger.ts` for `pino` only. `packages/argonyx/test/boundary.test.ts` (tags `[boundary-rules]`, `[ambient-audit]`) scans core sources and names file and line. Two scan tests stay red until core-deps and ambient-audit land.
-- **CoreDeps.** `packages/argonyx/src/core/` (new) holds `CoreDeps` (`env`, `platform`, `home`, `tmpDir`, `now`, `logger`, `git`, `exec`, `processRunner`, `shell`) and `realCoreDeps()`, the only reader of the machine, called in `cli/main.ts`. `PathEnv` fields (`env`, `platform`, `home`) are required: `paths.ts` and `db/open.ts` (`defaultDbPath` removed; `openStore(path, options)` and `openReadOnlyStore(path)` require a path) are already edited. This breaks CLI callers that pass an optional `pathEnv` (`cli/init.ts`, `config.ts`, `config-folder.ts`, `update.ts`, `validate.ts`, `watch.ts`, `project.ts`, `prune.ts`, `export.ts`, `main.ts`), so core-deps covers all of `packages/argonyx/src/cli/**`; they receive a required `pathEnv` derived from `CoreDeps` through `main.ts`. `cli/export.ts` takes a db path from deps.
-- **Audit of the eleven files:** `paths.ts` required fields; `db/open.ts` as above; `logger.ts` `createRootLogger({ level, pretty, destination })` with no `rootLogger` singleton (`cli/main.ts` passes `LOG_LEVEL` and `NODE_ENV` from `realCoreDeps()`; `cli/watch.ts` and `cli/project.ts` stop importing it); `gates/env.ts` parent env required; `gates/shell.ts` `onPath(name, { env, platform })`; `gates/process.ts` `nodeProcessRunner({ platform })`; `config/exec.ts` `nodeExec({ env })`; `providers/github/exec.ts` remove `inheritedEnv()`; `git/node-git.ts` `nodeGit({ env })`; `plan/checkpoint.ts` and `engine/agent-step.ts` take `tmpDir` from `CoreDeps`.
-- **Host path.** A new test checks that after a run against a fake provider no run, step or event row contains the repository path. Fix any leak found.
-- **Executor seam.** `AgentRunSpec` in `packages/subagents/src/types.ts` gains optional `bashOperations` (Pi `BashOperations`). `packages/subagents/src/isolation.ts` passes it to `createBashToolDefinition` in place of `createLocalBashOperations()`, under the existing `toolTimeoutMs` deadline. `CoreDeps.shell` reaches every agent step and `CoreDeps.processRunner` every gate and setup command. Tests tagged `[executor-seam]`.
-- **createCore.** `src/core/create-core.ts` exports `createCore(deps): Core`. `Core.watch(options, signal, notices)` does what `watch()` in `cli/watch.ts` does today. Each `deps.write` becomes a `CoreNotice` (`{ level, code, message }`). Each `fail` becomes `{ ok: false, reason, message }`, reason one of `no_config_folder`, `lock_held`, `invalid_projects`, `config_inside_repo`, `invalid_settings`, `lock_lost`, message text unchanged. `cli/watch.ts` keeps commander wiring, SIGINT/SIGTERM handling, `--once`, notice printing and `process.exitCode`. Tests tagged `[create-core]`.
-- **Existing tests that must change with the code:**
-  - `packages/argonyx/test/db/open.test.ts`: asserts `defaultDbPath` and `openStore` calls.
-  - `packages/argonyx/test/config/paths.test.ts`: asserts `defaultDbPath`.
-  - `packages/argonyx/test/logger.test.ts`: asserts `rootLogger.level` follows `LOG_LEVEL`.
-  - `packages/argonyx/test/providers/registry.test.ts`: uses `rootLogger`.
-  - `packages/argonyx/test/gates/helpers.test.ts`: asserts `gateEnv` and `resolveShell`.
-  - `packages/argonyx/test/gates/runner.test.ts`: asserts gate env inherits `process.env`.
-  - `packages/argonyx/test/config/cli-helpers.ts` and `config-location.test.ts`: build `PathEnv`.
-  - `packages/argonyx/test/watcher/cli-watch.test.ts`: asserts `watch --once` behavior; output must stay the same.
-  - `packages/argonyx/test/watcher/settings-at-start.test.ts`: asserts `cli/watch.ts` reads settings and library (becomes `core/create-core.ts`).
-  - `packages/argonyx/test/engine/agent-step.test.ts` and `test/plan/checkpoint.test.ts`: temp dirs now from `tmpDir`.
-  - `packages/argonyx/test/providers/github/exec.test.ts`: asserts `runGh` env.
-  - `packages/argonyx/test-integration/gates.test.ts`: calls `runProcess`, asserts env passthrough.
-  - `packages/argonyx/test-integration/node-git.test.ts`: calls `nodeGit()`.
-  - `packages/argonyx/test/support/fake-commands.ts` and `test/runs/rig.ts`: use the `ProcessRunner` type.
-  - `packages/subagents/test/isolation.test.ts`, `bash-deadline.test.ts`, `boundary.test.ts`: bash wiring, deadline, package boundary.
-- Constraints: git only through `Git`, built once in `cli/main.ts`; `node:path` for paths; watch output and exit codes unchanged; the `AGENTS.md` edit is the boundary rule only.
+- **Boundary rules (done).** `biome.json` override for `packages/argonyx/src/**` (excluding `src/cli/**`). `packages/argonyx/test/boundary.test.ts` carries the tags `[boundary-rules]` and `[ambient-audit]`.
+- **CoreDeps (done).** `src/core/deps.ts` holds `CoreDeps` and `pathEnvOf()`. `realCoreDeps` lives in `src/cli/real-core-deps.ts`. `PathEnv` fields are required, `defaultDbPath` is removed, and `openStore(path, ...)` requires a path.
+- **Ambient audit (done).** The eleven files are fixed. `Machine` (`src/core/machine.ts`) carries `env`, `platform`, `tmpDir` and `processRunner`. The host-path test is `test/runs/host-path.test.ts`.
+- **Executor seam (partly done).** Done: `AgentRunSpec.bashOperations` in `packages/subagents/src/types.ts`, wired in `isolation.ts` under `toolTimeoutMs`. `EngineDeps.shell` is passed to every agent step in `engine/agent-step.ts`. Gates and setup already use `Machine.processRunner`. Remaining: add optional `shell?: BashOperations` to `Machine`, set `shell` from `w.machine.shell` in `buildEngineDeps` (`runs/engine-wiring.ts`) only when defined (`exactOptionalPropertyTypes`), and add a test in `test/runs/` tagged `[executor-seam]`. `cli/main.ts` leaves the shell unset (local shell).
+- **createCore.** `src/core/create-core.ts` exports `createCore(deps): Core`. `Core.watch(options, signal, notices)` does what `watch()` in `cli/watch.ts` does today. Each write becomes a `CoreNotice` `{ level, code, message }`. Each refusal becomes `{ ok: false, reason, message }`, with reason one of `no_config_folder`, `lock_held`, `invalid_projects`, `config_inside_repo`, `invalid_settings`, `lock_lost`, and the message text unchanged. `cli/watch.ts` keeps commander wiring, signals, `--once`, notice printing and the exit code. Tests are tagged `[create-core]`.
+- **Existing tests that must change:**
+  - `test/watcher/cli-watch.test.ts` asserts `watch --once` output, which must stay the same.
+  - `test/watcher/settings-at-start.test.ts` asserts that `cli/watch.ts` reads settings and library. The reader moves to `core/create-core.ts`.
+  - `test/runs/rig.ts` and `test/support/fake-commands.ts` use `Machine` and `ProcessRunner`.
+  - `packages/subagents/test/isolation.test.ts`, `bash-deadline.test.ts` and `boundary.test.ts` cover bash wiring, the deadline and the package boundary.
+- Constraints: git only through `Git`. Use `node:path` for paths. Watch output and exit codes are unchanged. The `AGENTS.md` edit is the boundary rule only.
 
 ## Validation
 
@@ -78,17 +66,20 @@ The `process.env` grep matches only under `src/cli/`. `grep` finds no new git pr
 
 ## Tasks
 
-1. **boundary-rules** (builder, done). Biome override and `test/boundary.test.ts`. Scope: `biome.json`, `packages/argonyx/test/boundary.test.ts`.
-2. **core-deps** (builder). Add `src/core/deps.ts`, thread required `pathEnv` through CLI, update path and db tests. Scope: `packages/argonyx/src/core/**`, `packages/argonyx/src/cli/**`, `packages/argonyx/src/paths.ts`, `packages/argonyx/src/db/open.ts`, `packages/argonyx/test/**`.
-3. **ambient-audit** (builder). Fix remaining files and add the host-path test. Depends on core-deps.
-4. **executor-seam** (builder). `bashOperations`, carry `shell` and `processRunner`. Depends on core-deps.
-5. **create-core** (builder). `createCore` and `Core.watch`; reduce `cli/watch.ts`. Depends on ambient-audit, executor-seam.
-6. **docs** (documenter). `docs/core-boundary.md`, `docs/watcher.md`, `AGENTS.md`.
+1. **boundary-rules** (builder, done).
+2. **core-deps** (builder, done).
+3. **ambient-audit** (builder, done).
+4. **executor-seam** (builder). Carry `shell` through `Machine` and `buildEngineDeps`, and add the wiring test.
+   - Acceptance: an unset shell leaves `EngineDeps.shell` undefined. A `Machine` shell reaches `EngineDeps.shell`. The subagents `[executor-seam]` and boundary tests pass.
+   - Scope: `packages/subagents/src/**`, `packages/subagents/test/**`, `packages/argonyx/src/engine/**`, `packages/argonyx/src/gates/**`, `packages/argonyx/src/core/machine.ts`, `packages/argonyx/src/runs/engine-wiring.ts`, `packages/argonyx/src/cli/main.ts`, `packages/argonyx/test/**`.
+5. **create-core** (builder). Depends on executor-seam. Scope: `packages/argonyx/src/core/**`, `packages/argonyx/src/cli/**`, `packages/argonyx/test/**`.
+6. **docs** (documenter). Scope: `docs/**`, `AGENTS.md`.
 7. **validate-change** (validator). Read-only validation of the whole change.
 
 ```argonyx-plan
-summary: Restore completed boundary-rules task verbatim; then core-deps,
-  ambient-audit, executor-seam, create-core, docs, validation.
+summary: boundary-rules, core-deps and ambient-audit are done and kept as they
+  were. executor-seam is finished with a wider scope so the shell flows Machine
+  to buildEngineDeps to EngineDeps. Then create-core, docs and validation.
 tasks:
   - id: boundary-rules
     agent: builder
@@ -166,26 +157,36 @@ tasks:
       - packages/argonyx/test-integration/**
   - id: executor-seam
     agent: builder
-    description: Add optional bashOperations (Pi BashOperations) to AgentRunSpec and
-      pass it in subagents isolation.ts to createBashToolDefinition in place of
-      createLocalBashOperations(), under the existing deadline. Carry
-      CoreDeps.shell to every agent step and CoreDeps.processRunner to every
-      gate and setup command. Add [executor-seam] tests in
-      packages/subagents/test and keep its boundary test passing.
+    description: "Finish the executor seam. The subagents side
+      (AgentRunSpec.bashOperations in isolation.ts under the toolTimeoutMs
+      deadline) and EngineDeps.shell into agent steps are already in the
+      worktree uncommitted; keep them. Add optional `shell?: BashOperations` to
+      Machine in core/machine.ts. In runs/engine-wiring.ts buildEngineDeps, set
+      EngineDeps.shell from w.machine.shell only when defined
+      (exactOptionalPropertyTypes). Leave cli/main.ts unset unless it needs a
+      type fix. Add a test under packages/argonyx/test/runs/ tagged
+      [executor-seam] proving a Machine shell reaches EngineDeps.shell and gates
+      and setup run through Machine.processRunner. Keep the subagents
+      [executor-seam] and boundary tests passing."
     dependencies:
-      - core-deps
+      - ambient-audit
     acceptance_criteria:
       - A spec with no bashOperations runs the local operations as before
       - A spec with bashOperations runs every bash command through them and
         still under the toolTimeoutMs deadline
+      - A test shows Machine.shell is passed to EngineDeps.shell by
+        buildEngineDeps, and an unset shell leaves EngineDeps.shell undefined
+      - Gates and setup commands run through Machine.processRunner
       - packages/subagents imports nothing from packages/argonyx and depends
         only on the Pi SDK
-      - Gates and setup commands run through the processRunner in CoreDeps
     scope:
       - packages/subagents/src/**
       - packages/subagents/test/**
       - packages/argonyx/src/engine/**
       - packages/argonyx/src/gates/**
+      - packages/argonyx/src/core/machine.ts
+      - packages/argonyx/src/runs/engine-wiring.ts
+      - packages/argonyx/src/cli/main.ts
       - packages/argonyx/test/**
   - id: create-core
     agent: builder
@@ -197,7 +198,6 @@ tasks:
       watcher/settings-at-start.test.ts (the reader moves to
       core/create-core.ts).
     dependencies:
-      - ambient-audit
       - executor-seam
     acceptance_criteria:
       - Core.watch never prints and never reads the process environment
