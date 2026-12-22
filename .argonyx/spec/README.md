@@ -128,3 +128,18 @@ Added after review (owner decisions):
 |---|---|---|
 | 16 | A human-written issue that is not in the standard structure is not rejected. A deterministic `issue_standard` check (a new `check` step type) detects it, a non-interactive `intake` agent rewrites it into the standard structure (or punches out with exactly the missing information), and the `update_issue` action replaces the issue body after posting the original text as a comment. This reverses the earlier rule that the issue body is never edited and adds `IssueSource.updateBody`. | 04, 05, 06, 07, 09, 11, 15, 16 |
 | 17 | The library therefore has five agents (`architect`, `builder`, `validator`, `documenter`, `intake`). | 16 |
+
+## Stage 3 foundation specs (epic: stage-3)
+
+Status: draft for owner review. These four come first in the Stage 3 set because they change the architecture the rest of Stage 3 builds on: where the core ends and clients begin, and whether the store that will hold all eval evidence is backed up. Decided in `.argonyx/map/tickets/core-api-and-client-boundary.md` and `database-backup-and-restore.md`. The eval specs follow once these are reviewed.
+
+| # | Spec | Depends on | Advances |
+|---|---|---|---|
+| 21 | [core boundary](vibe-arg-21-core-boundary.md) | the MVP | none (enabling) |
+| 22 | [backup and restore](vibe-arg-22-backup-and-restore.md) | 21 | S4.5; protects S3.2 and S3.3 evidence |
+| 23 | [core API](vibe-arg-23-core-api.md) | 21, 22 | none (enabling) |
+| 24 | [HTTP adapter](vibe-arg-24-http-adapter.md) | 21, 23 | none (enabling) |
+
+Build in numeric order. The backup spec waits for the boundary spec on purpose: the boundary spec creates the single composition root and the injected roots, clock and notice sink that backup, its watcher schedule and the pre-migration hook all use, so backup is written once instead of being rewired. Specs 23 and 24 each add the shared contract suite's second implementation, as AGENTS.md requires for an interface.
+
+Each spec ends with "Choices for review" or lists decisions the owner should confirm; spec 21's open points are in its Decisions table (D8 and D9).
