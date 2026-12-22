@@ -58,7 +58,7 @@ test("[issue-body] rule 4: more than 8 criteria and a criterion without Verify e
   const nine = Array.from({ length: 9 }, (_, i) => `${i + 1}. c${i}\n   Verify: v`).join("\n");
   const start = GOOD_ISSUE.indexOf("1. Clicking");
   const end = GOOD_ISSUE.indexOf("## Constraints");
-  expect(codes(GOOD_ISSUE.slice(0, start) + nine + "\n\n" + GOOD_ISSUE.slice(end))).toContain(
+  expect(codes(`${GOOD_ISSUE.slice(0, start)}${nine}\n\n${GOOD_ISSUE.slice(end)}`)).toContain(
     "criteria_count",
   );
   const r = validateIssueBody(GOOD_ISSUE.replace("   Verify: open the file and count rows\n", ""), {

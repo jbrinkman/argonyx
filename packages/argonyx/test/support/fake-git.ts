@@ -456,7 +456,7 @@ export class FakeGit implements Git {
         out.push({ path, kind: "deleted" });
       } else if (!h) {
         out.push({ path, kind: "new" });
-      } else if (!i || !i.equals(h) || !i.equals(d)) {
+      } else if (!i?.equals(h) || !i.equals(d)) {
         out.push({ path, kind: "modified" });
       }
     }
