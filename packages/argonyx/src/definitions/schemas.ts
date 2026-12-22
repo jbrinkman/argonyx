@@ -14,8 +14,7 @@ export interface Issue {
 }
 
 export type Parsed<T> =
-  | { ok: true; value: T; warnings: Issue[] }
-  | { ok: false; errors: Issue[]; warnings: Issue[] };
+  { ok: true; value: T; warnings: Issue[] } | { ok: false; errors: Issue[]; warnings: Issue[] };
 
 export interface ForkedFrom {
   name: string;
@@ -54,8 +53,7 @@ export interface SkillDoc {
 }
 
 export type GuardRef =
-  | string
-  | { command: { name: string; run: string; shell?: string; whenChanged?: string[] } };
+  string | { command: { name: string; run: string; shell?: string; whenChanged?: string[] } };
 export interface ActionRef {
   name: string;
   args?: Record<string, unknown>;
@@ -132,13 +130,7 @@ export interface ActionsStep extends StepBase {
   actions: ActionRef[];
 }
 export type Step =
-  | AgentStep
-  | CheckStep
-  | PlanStep
-  | ExecutePlanStep
-  | LoopStep
-  | PunchOutStep
-  | ActionsStep;
+  AgentStep | CheckStep | PlanStep | ExecutePlanStep | LoopStep | PunchOutStep | ActionsStep;
 
 export interface WorkflowDoc {
   kind: "workflow";

@@ -66,8 +66,7 @@ function fail(deps: ProjectDeps, message: string): void {
 }
 
 type Identity =
-  | { ok: true; projectId: string; reuse: boolean; name?: string }
-  | { ok: false; error: string };
+  { ok: true; projectId: string; reuse: boolean; name?: string } | { ok: false; error: string };
 
 /**
  * Whether `alias` is a new project or one the database already knows. The recorded root commit is

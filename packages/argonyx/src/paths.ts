@@ -69,8 +69,7 @@ export function configLocationFile(options: PathEnv = {}): string {
 const PointerSchema = Type.Object({ config_dir: Type.String({ minLength: 1 }) });
 
 export type ConfigFolder =
-  | { ok: true; dir: string; source: "env" | "pointer" | "default" }
-  | { ok: false; error: string };
+  { ok: true; dir: string; source: "env" | "pointer" | "default" } | { ok: false; error: string };
 
 /**
  * Where the config folder is: `ARGONYX_CONFIG_REPO`, else `config_dir` in the pointer file, else
