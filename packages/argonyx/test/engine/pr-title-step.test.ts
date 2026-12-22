@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { createGuardRegistry } from "../../src/guards/registry.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { harness } from "../support/engine/harness.js";
 import { commitAll, tempRepo, write } from "../support/fake-repo-fixture.js";
 
@@ -49,7 +50,7 @@ test("[pr-title] the pr-title task holds the issue and the changed paths, and no
       ],
       validator: [{ ok: { status: "pass", summary: "fine", title: "feat: add export" } }],
     },
-    deps: { guards: createGuardRegistry({ git: repo.git }) },
+    deps: { guards: createGuardRegistry({ git: repo.git, machine: fakeMachine() }) },
     input: { title: "Add export", body: "Please add an export button." },
   });
   h.ctx.worktreePath = repo.dir;

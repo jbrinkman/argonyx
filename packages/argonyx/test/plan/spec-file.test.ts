@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import YAML from "yaml";
@@ -14,7 +15,7 @@ import { envelope, plan, SPEC } from "./fixtures.js";
 
 const NAME = "issue-arg-1-x.md";
 const worktreeOf = (repo: ReturnType<typeof tempRepo>) =>
-  gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git);
+  gitWorktree((dir) => snapshotWorktree(dir, repo.git), repo.git, tmpdir());
 const file = (dir: string) => join(dir, ".argonyx", "spec", NAME);
 
 test("[spec-file] a rejected replacement restores the previously committed spec and leaves the tree clean", async () => {

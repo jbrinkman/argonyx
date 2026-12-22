@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { Gate } from "../src/config/project-settings.js";
-import { runProcess } from "../src/gates/process.js";
+import type { Machine } from "../src/core/machine.js";
+import { nodeProcessRunner } from "../src/gates/process.js";
 import { runGates } from "../src/gates/runner.js";
 import { tempRepo } from "../test/support/fake-repo-fixture.js";
 
@@ -14,6 +15,16 @@ import { tempRepo } from "../test/support/fake-repo-fixture.js";
 const SCRIPT = join(import.meta.dirname, "support", "fake-gate.mjs");
 const node = (...args: string[]) => `node "${SCRIPT}" ${args.join(" ")}`;
 
+/** The real machine view: this process's environment, with a real process runner. */
+function realMachine(): Machine {
+  return {
+    env: process.env,
+    platform: process.platform,
+    tmpDir: tmpdir(),
+    processRunner: nodeProcessRunner({ platform: process.platform }),
+  };
+}
+
 function run(gates: Gate[], extra: Partial<Parameters<typeof runGates>[0]> = {}) {
   const repo = tempRepo();
   return runGates({
@@ -23,6 +34,7 @@ function run(gates: Gate[], extra: Partial<Parameters<typeof runGates>[0]> = {})
     git: repo.git,
     recorder: { recordGateRun: () => {} },
     stepId: "s1",
+    machine: realMachine(),
     ...extra,
   });
 }
@@ -103,7 +115,7 @@ async function waitForPids(path: string): Promise<[number, number]> {
   throw new Error(`pids were not written to ${path}`);
 }
 
-test("[gate-runner:real] an aborted command and its descendants are gone when runProcess resolves", async () => {
+test("[gate-runner:real] an aborted command and its descendants are gone when the process runner resolves", async () => {
   const pidFile = join(tmpdir(), `argonyx-abort-${process.pid}-${Date.now()}.pid`);
   // The command starts a descendant, writes both pids, then hangs. No outer shell: the script is one argument.
   const script = [
@@ -119,7 +131,7 @@ test("[gate-runner:real] an aborted command and its descendants are gone when ru
     ),
   );
   const controller = new AbortController();
-  const pending = runProcess({
+  const pending = nodeProcessRunner({ platform: process.platform })({
     file: process.execPath,
     args: ["-e", script],
     cwd: tmpdir(),
@@ -137,7 +149,7 @@ test("[gate-runner:real] an aborted command and its descendants are gone when ru
     expect(Date.now() - abortedAt).toBeLessThan(4000);
     expect(result).toMatchObject({ aborted: true, timedOut: false });
     // Windows has no reaping delay and its taskkill is awaited, so both pids must already be gone
-    // when runProcess resolves. POSIX gets a short allowance for init to reap the killed processes.
+    // when the process runner resolves. POSIX gets a short allowance for init to reap the killed processes.
     if (process.platform !== "win32") {
       const deadline = Date.now() + 3000;
       while (pids.some(isAlive) && Date.now() < deadline)

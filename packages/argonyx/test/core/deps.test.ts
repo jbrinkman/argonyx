@@ -1,7 +1,8 @@
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { pathEnvOf, realCoreDeps } from "../../src/core/deps.js";
+import { realCoreDeps } from "../../src/cli/real-core-deps.js";
+import { pathEnvOf } from "../../src/core/deps.js";
 import { configRepoPath, dataDir, dbPath, stateDir } from "../../src/paths.js";
 import { fakeCoreDeps } from "../support/core-deps.js";
 
@@ -32,5 +33,7 @@ describe("CoreDeps (core boundary: roots come in, nothing is read ambiently)", (
     expect(deps.platform).toBe(process.platform);
     expect(deps.home).toBe(homedir());
     expect(deps.tmpDir).toBe(tmpdir());
+    expect(deps.logLevel).toBe(process.env.LOG_LEVEL ?? "info");
+    expect(deps.nodeEnv).toBe(process.env.NODE_ENV);
   });
 });

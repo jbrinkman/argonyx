@@ -46,6 +46,8 @@ export interface EngineDeps {
   logger: StructuredLogger;
   now: () => Date;
   newId: () => string;
+  /** Where agent skill folders and checkpoint indexes are written (outside every worktree). */
+  tmpDir: string;
 }
 
 /** Issue content. Untrusted: it is data for the agents, never instructions. */

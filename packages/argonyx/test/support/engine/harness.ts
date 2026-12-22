@@ -143,6 +143,7 @@ export function harness(options: HarnessOptions): Harness {
     profile: { name: "test", tiers: options.tiers ?? { mid: "fake/mid-model" } },
     limits: limits(options.limits),
     allowedModels: options.allowedModels ?? [],
+    tmpDir: tempDir(),
     runAgent: scripted.run as EngineDeps["runAgent"],
     guards: fakeGuards(options.guards ?? {}) as GuardRegistry,
     handlers: fakeHandlers(options.handlers ?? {}) as StepHandlerRegistry,

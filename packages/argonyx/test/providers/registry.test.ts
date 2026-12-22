@@ -1,6 +1,5 @@
 import Type from "typebox";
 import { afterEach, describe, expect, it } from "vitest";
-import { rootLogger } from "../../src/logger.js";
 import {
   clearProviders,
   type ProviderContext,
@@ -9,13 +8,14 @@ import {
   resolveIssueSource,
 } from "../../src/providers/registry.js";
 import type { CodeHost, IssueSource } from "../../src/providers/types.js";
+import { silentLogger } from "../support/core-deps.js";
 import { FakeGit } from "../support/fake-git.js";
 
 const ctx: ProviderContext = {
   projectId: "p1",
   repoPath: "/repo",
   dataDir: "/data",
-  logger: rootLogger,
+  logger: silentLogger(),
   exec: async () => ({ stdout: "", stderr: "", code: 0 }),
   git: new FakeGit(),
 };

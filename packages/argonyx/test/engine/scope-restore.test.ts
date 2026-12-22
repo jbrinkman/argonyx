@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import type { GuardRegistry } from "../../src/engine/guards.js";
@@ -152,7 +153,7 @@ test("[engine-restore] AC1: over gitWorktree and FakeGit, approval restores a di
     files: { [IN_SCOPE]: "export const x = 1;\n" },
     ignore: ["cache/"],
   });
-  h.deps.worktree = gitWorktree((p) => snapshotWorktree(p, git), git);
+  h.deps.worktree = gitWorktree((p) => snapshotWorktree(p, git), git, tmpdir());
   h.deps.snapshot = (p) => snapshotWorktree(p, git);
   // Before the step: a person's uncommitted edit and an ignored build cache.
   write(h.worktree, { [IN_SCOPE]: "export const x = 1.5;\n", "cache/build.bin": "cache\n" });

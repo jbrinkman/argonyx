@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import type { Marker } from "../../src/providers/types.js";
 import { pruneRuns, sweepRuns } from "../../src/runs/sweep.js";
-import { createWorktree, planWorktree, worktreesDir } from "../../src/runs/worktrees.js";
+import {
+  createWorktree,
+  planWorktree,
+  worktreeRowPath,
+  worktreesDir,
+} from "../../src/runs/worktrees.js";
 import { makeRig, type Rig } from "./rig.js";
 
 /** A run as a crashed process leaves it: a row, an `active_runs` claim, a worktree, a marker. */
@@ -31,7 +36,7 @@ async function leftover(rig: Rig, title: string, markers: Marker[] = ["running"]
     issueRef: key,
     workflow: "flow",
     branch: plan.branch,
-    worktreePath: plan.path,
+    worktreePath: worktreeRowPath(rig.repo, plan.path),
   });
   if (!created.ok) throw new Error("run");
   return { key, plan, runId: created.runId };

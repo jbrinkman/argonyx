@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../../src/cli/main.js";
 import { gitFake, type Sandbox, sandbox } from "../config/cli-helpers.js";
 import { agentMd, layerDir, libraryYaml, put } from "../definitions/fixtures.js";
+import { fakeMachine, silentLogger } from "../support/core-deps.js";
 import { removeDir } from "../support/providers/file-support.js";
 
 const roots: string[] = [];
@@ -46,6 +47,8 @@ async function validate(box: Sandbox, builtIn: string, args: string[] = []) {
   const lines: string[] = [];
   process.exitCode = undefined;
   const program = buildProgram((line) => lines.push(line), {
+    machine: fakeMachine(),
+    logger: silentLogger(),
     builtInDir: builtIn,
     pathEnv: box.env,
     git: gitFake,

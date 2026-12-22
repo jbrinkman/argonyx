@@ -38,8 +38,12 @@ export const TASKKILL_WAIT_MS = 5000;
  * Kills the process tree. On Windows it resolves when taskkill exits or errors, or after
  * TASKKILL_WAIT_MS, so the caller can wait for descendants to be gone. POSIX is synchronous.
  */
-function killTree(pid: number, signal: "SIGTERM" | "SIGKILL"): Promise<void> | undefined {
-  if (process.platform === "win32") {
+function killTree(
+  platform: NodeJS.Platform,
+  pid: number,
+  signal: "SIGTERM" | "SIGKILL",
+): Promise<void> | undefined {
+  if (platform === "win32") {
     return new Promise<void>((resolve) => {
       const bound = setTimeout(resolve, TASKKILL_WAIT_MS);
       const settle = () => {
@@ -71,8 +75,15 @@ function killTree(pid: number, signal: "SIGTERM" | "SIGKILL"): Promise<void> | u
 /** Runs one command. Code that runs project commands takes this so unit tests can script it. */
 export type ProcessRunner = (spec: ProcessSpec) => Promise<ProcessResult>;
 
-/** Runs one command with no outer shell, a timeout, and a process-tree kill on expiry or abort. */
-export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
+/**
+ * The real `ProcessRunner`: one command with no outer shell, a timeout, and a process-tree kill on
+ * expiry or abort. `platform` picks the kill and detach rules; nothing here reads the machine.
+ */
+export function nodeProcessRunner(options: { platform: NodeJS.Platform }): ProcessRunner {
+  return (spec) => runOne(options.platform, spec);
+}
+
+function runOne(platform: NodeJS.Platform, spec: ProcessSpec): Promise<ProcessResult> {
   return new Promise((resolve) => {
     const started = Date.now();
     const chunks: Buffer[] = [];
@@ -87,7 +98,7 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
       child = spawn(spec.file, [...spec.args], {
         cwd: spec.cwd,
         env: spec.env,
-        detached: process.platform !== "win32",
+        detached: platform !== "win32",
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         ...(spec.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
@@ -112,9 +123,9 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
     };
     const stop = (): void => {
       if (child.pid === undefined) return;
-      track(killTree(child.pid, "SIGTERM"));
+      track(killTree(platform, child.pid, "SIGTERM"));
       escalate = setTimeout(() => {
-        if (child.pid !== undefined) track(killTree(child.pid, "SIGKILL"));
+        if (child.pid !== undefined) track(killTree(platform, child.pid, "SIGKILL"));
       }, spec.killGraceMs ?? KILL_GRACE_MS);
     };
     const timer = setTimeout(() => {
@@ -142,7 +153,7 @@ export function runProcess(spec: ProcessSpec): Promise<ProcessResult> {
       // Once the gate is being finalized nothing may outlive it, so a pending SIGKILL escalation
       // must not be dropped: descendants that ignored SIGTERM get SIGKILL now.
       if ((timedOut || aborted || drained) && child.pid !== undefined) {
-        track(killTree(child.pid, "SIGKILL"));
+        track(killTree(platform, child.pid, "SIGKILL"));
       }
       clearTimeout(timer);
       if (drain) clearTimeout(drain);

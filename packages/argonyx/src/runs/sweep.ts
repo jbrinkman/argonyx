@@ -8,7 +8,7 @@ import type { Git } from "../git/types.js";
 import { errorText } from "./errors.js";
 import { clearMarkerIntent } from "./projection.js";
 import type { ProjectRuntime } from "./types.js";
-import { removeWorktree, worktreesDir } from "./worktrees.js";
+import { removeWorktree, worktreeOfRow, worktreeRowPath, worktreesDir } from "./worktrees.js";
 
 export interface SweepReport {
   /** Runs this sweep closed. */
@@ -90,7 +90,8 @@ async function closeLost(
     report.warnings.push(`could not clear running on issue ${run.issue_ref}: ${errorText(error)}`);
   }
   if (run.worktree_path) {
-    await removeTree(input, project, run.worktree_path, run.branch ?? "", delivered, report);
+    const path = worktreeOfRow(project.repoPath, run.worktree_path);
+    await removeTree(input, project, path, run.branch ?? "", delivered, report);
   }
 }
 
@@ -127,7 +128,7 @@ export async function sweepRuns(input: SweepInput): Promise<SweepReport> {
     const names = existsSync(dir) ? await readdir(dir) : [];
     for (const name of names.sort()) {
       const path = join(dir, name);
-      const run = store.findRunByWorktreePath(projectId, path);
+      const run = store.findRunByWorktreePath(projectId, worktreeRowPath(project.repoPath, path));
       const state = run ? store.getRunState(run.run_id) : undefined;
       if (run && (state === "running" || state === "paused")) continue;
       if (state === "failed" || state === "cancelled") {
@@ -175,8 +176,9 @@ export async function pruneRuns(input: PruneInput): Promise<PruneAction[]> {
     const runs = TERMINAL.flatMap((state) => store.listRunsByState(state, project.projectId));
     runs.sort((a, b) => a.at.localeCompare(b.at));
     for (const run of runs) {
-      const path = run.worktree_path;
-      if (!path || !existsSync(path)) continue;
+      if (!run.worktree_path) continue;
+      const path = worktreeOfRow(project.repoPath, run.worktree_path);
+      if (!existsSync(path)) continue;
       const state = store.getRunState(run.run_id);
       let remove = true;
       if (state === "failed" || state === "cancelled") {

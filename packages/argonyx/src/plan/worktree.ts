@@ -106,12 +106,13 @@ export const restoreRefName = (runId: string): string => `refs/argonyx/restore/$
 export function gitWorktree(
   snapshot: (worktreePath: string) => Promise<WorktreeSnapshot>,
   git: Git,
+  tmpDir: string,
 ): Worktree {
   return {
     diffSinceCheckpoint: (path) => diffSinceCheckpoint(git, path),
     changeSummary: (path) => changeSummary(git, path),
     discardUncommitted: (path) => discardUncommitted(git, path),
-    fingerprint: (path) => worktreeFingerprint(git, path),
+    fingerprint: (path) => worktreeFingerprint(git, path, tmpDir),
     restore: (path, tree) => restoreWorktree(git, path, tree),
     pin: async (path, runId, tree) => {
       const out = await git.pinTree(path, restoreRefName(runId), tree);

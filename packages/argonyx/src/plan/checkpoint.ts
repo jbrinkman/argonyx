@@ -1,5 +1,4 @@
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { redact } from "../db/redact.js";
 import type { EngineDeps } from "../engine/types.js";
@@ -96,8 +95,12 @@ export type Fingerprint = { ok: true; tree: string } | { ok: false; error: strin
  * `diffSinceCheckpoint` it is neither redacted nor capped, so it is what an integrity check
  * compares. A worktree git cannot read is an error, never "unchanged".
  */
-export async function worktreeFingerprint(git: Git, worktreePath: string): Promise<Fingerprint> {
-  const dir = await mkdtemp(join(tmpdir(), "argonyx-index-"));
+export async function worktreeFingerprint(
+  git: Git,
+  worktreePath: string,
+  tmpDir: string,
+): Promise<Fingerprint> {
+  const dir = await mkdtemp(join(tmpDir, "argonyx-index-"));
   try {
     const indexFile = join(dir, "index");
     const read = await git.readTree(worktreePath, "HEAD", indexFile);

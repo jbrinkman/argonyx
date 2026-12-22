@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { KNOWN_GUARDS } from "../../src/definitions/known-names.js";
 import { prChangesGuard } from "../../src/guards/pr-changes.js";
 import { createGuardRegistry } from "../../src/guards/registry.js";
+import { fakeMachine } from "../support/core-deps.js";
 import { FakeGit } from "../support/fake-git.js";
 import { commitAll, write } from "../support/fake-repo-fixture.js";
 import { guardRig } from "./support.js";
@@ -29,7 +30,7 @@ test("[pr-changes] with no changes the guard passes with an empty changed_files"
 });
 
 test("[pr-changes] the registry resolves pr_changes and KNOWN_GUARDS contains it", () => {
-  const registry = createGuardRegistry({ git: new FakeGit() });
+  const registry = createGuardRegistry({ git: new FakeGit(), machine: fakeMachine() });
   expect(registry.resolve("pr_changes")?.name).toBe("pr_changes");
   expect(KNOWN_GUARDS.has("pr_changes")).toBe(true);
 });

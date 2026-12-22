@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import type { ProjectSettings } from "../../src/config/project-settings.js";
 import { DEFAULT_PROJECT_SETTINGS } from "../../src/config/project-settings.js";
 import type { GuardInput } from "../../src/engine/guards.js";
@@ -26,7 +27,7 @@ export function guardRig(
     agents: { builder: { result: agentResult as never } },
     deps: {
       projectSettings: { ...DEFAULT_PROJECT_SETTINGS, ...settings },
-      worktree: gitWorktree(snapshot, repo.git),
+      worktree: gitWorktree(snapshot, repo.git, tmpdir()),
     },
   });
   h.ctx.worktreePath = repo.dir;

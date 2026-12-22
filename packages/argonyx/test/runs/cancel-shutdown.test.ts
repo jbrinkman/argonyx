@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { COMMENT_HEADERS } from "../../src/actions/comment-shape.js";
 import { GitError } from "../../src/git/types.js";
 import { restoreRefName } from "../../src/plan/worktree.js";
+import { worktreeOfRow } from "../../src/runs/worktrees.js";
 import { ignoresAbort, makeRig, PAUSING, waitFor } from "./rig.js";
 
 const HANG = { worker: [{ hang: true as const }] };
@@ -22,7 +23,9 @@ test("[cancel-shutdown] cancel finishes the run cancelled, leaves the trigger ma
   await rig.manager.whenIdle();
   expect(rig.store.getRunState(runId)).toBe("cancelled");
   expect(await rig.markers()).toEqual(["trigger"]);
-  expect(existsSync(rig.store.getRun(runId)?.worktree_path ?? "")).toBe(true);
+  expect(existsSync(worktreeOfRow(rig.repo, rig.store.getRun(runId)?.worktree_path ?? ""))).toBe(
+    true,
+  );
   expect(rig.scheduler.running()).toBe(0);
   expect(rig.settled).toEqual([{ runId, outcome: "cancelled" }]);
 });
@@ -54,7 +57,7 @@ test("[cancel-shutdown] shutdown closes a run that settles in the grace period a
   await rig.manager.shutdown(5000);
   const end = rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
   expect(end).toMatchObject({ outcome: "interrupted", reason: "shutdown" });
-  expect(existsSync(run?.worktree_path ?? "")).toBe(false);
+  expect(existsSync(worktreeOfRow(rig.repo, run?.worktree_path ?? ""))).toBe(false);
   expect(await rig.markers()).toEqual(["trigger"]);
   expect(rig.store.findActiveRun("p1", rig.key)).toBeUndefined();
 });
@@ -174,7 +177,7 @@ test("[cancel-shutdown] shutdown during setup closes the run interrupted with re
   await rig.manager.shutdown(5000);
   const end = rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
   expect(end).toMatchObject({ outcome: "interrupted", reason: "shutdown" });
-  expect(existsSync(run?.worktree_path ?? "")).toBe(false);
+  expect(existsSync(worktreeOfRow(rig.repo, run?.worktree_path ?? ""))).toBe(false);
   expect(rig.scheduler.running()).toBe(0);
   expect(await rig.markers()).toEqual(["trigger"]);
 });
@@ -188,7 +191,7 @@ test("[cancel-shutdown] shutdown closes runs that do not settle within the grace
   expect(Date.now() - started).toBeLessThan(5000);
   const end = rig.store.exportRun(runId)?.events.find((e) => e.kind === "finished");
   expect(end).toMatchObject({ outcome: "interrupted", reason: "shutdown" });
-  expect(existsSync(run?.worktree_path ?? "")).toBe(false);
+  expect(existsSync(worktreeOfRow(rig.repo, run?.worktree_path ?? ""))).toBe(false);
   expect(rig.scheduler.running()).toBe(0);
   expect(await rig.markers()).toEqual(["trigger"]);
 });
@@ -241,7 +244,7 @@ test("[cancel-shutdown] a run that already failed durably keeps its worktree whe
     () => rig.store.getRunState(r.runId) === "failed",
     "the run to be recorded as failed",
   );
-  const worktree = rig.store.getRun(r.runId)?.worktree_path ?? "";
+  const worktree = worktreeOfRow(rig.repo, rig.store.getRun(r.runId)?.worktree_path ?? "");
   await rig.manager.shutdown(100);
   expect(rig.store.getRunState(r.runId)).toBe("failed");
   expect(rig.store.exportRun(r.runId)?.events.filter((e) => e.kind === "finished")).toHaveLength(1);

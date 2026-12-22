@@ -10,7 +10,7 @@ import { settingsRecordText } from "../../src/config/startup.js";
 import { DEFAULT_USER_SETTINGS, type UserSettings } from "../../src/config/user-settings.js";
 import { FsSource } from "../../src/definitions/sources.js";
 import type { ActionRegistry, EngineAction } from "../../src/engine/registries.js";
-import type { ProcessRunner } from "../../src/gates/process.js";
+import { nodeProcessRunner, type ProcessRunner } from "../../src/gates/process.js";
 import { LocalCodeHost } from "../../src/providers/local/host.js";
 import type { Marker } from "../../src/providers/types.js";
 import { type ManagerDeps, RunManager } from "../../src/runs/manager.js";
@@ -138,6 +138,9 @@ export async function makeRig(options: RigOptions = {}) {
   }
 
   const { store, path: dbPath } = tempStore();
+  // The scratch directory core writes into (checkpoint indexes, skill folders), inside the rig root.
+  const tmpDir = join(root, "tmp");
+  await mkdir(tmpDir);
   store.registerProject({ projectId: "p1", alias: "arg", name: "Argonyx" });
   const fx = await createFileIssueSourceFixture();
   cleanups.push(() => fx.teardown());
@@ -252,7 +255,12 @@ export async function makeRig(options: RigOptions = {}) {
     scheduler,
     runAgent: (options.runAgent ?? scripted.run) as never,
     git: fake,
-    ...(options.exec ? { exec: options.exec } : {}),
+    machine: {
+      env: process.env,
+      platform: process.platform,
+      tmpDir,
+      processRunner: options.exec ?? nodeProcessRunner({ platform: process.platform }),
+    },
     ...(options.realActions ? {} : { actions }),
     ...(options.modelRuntime === "default" ? {} : { modelRuntime: options.modelRuntime ?? null }),
     newId: () => `id-${++n}`,

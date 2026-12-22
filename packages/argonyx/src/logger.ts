@@ -8,19 +8,25 @@ export interface LogContext {
   step_id?: string;
 }
 
-function createRootLogger(): Logger {
-  const level = process.env.LOG_LEVEL ?? "info";
-  if (process.env.NODE_ENV === "development") {
-    return pino({
-      level,
-      transport: { target: "pino-pretty", options: { destination: 2 } },
-    });
-  }
-  return pino({ level }, pino.destination(2));
+export interface RootLoggerOptions {
+  /** The pino level name, for example `info` or `silent`. */
+  level: string;
+  /** Human-readable output (pino-pretty) instead of JSON lines. */
+  pretty: boolean;
+  /** The file descriptor logs go to (2 for stderr). */
+  destination: number;
 }
 
-export const rootLogger: Logger = createRootLogger();
-
-export function childLogger(context: LogContext): Logger {
-  return rootLogger.child(context);
+/**
+ * Builds the process logger from explicit settings. Nothing here reads the environment: the
+ * client that owns the process decides the level and format and passes them in.
+ */
+export function createRootLogger(options: RootLoggerOptions): Logger {
+  if (options.pretty) {
+    return pino({
+      level: options.level,
+      transport: { target: "pino-pretty", options: { destination: options.destination } },
+    });
+  }
+  return pino({ level: options.level }, pino.destination(options.destination));
 }

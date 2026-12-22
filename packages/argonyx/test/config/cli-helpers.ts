@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { buildProgram } from "../../src/cli/main.js";
 import type { PathEnv } from "../../src/paths.js";
 import type { ExecFn } from "../../src/providers/registry.js";
+import { fakeMachine, silentLogger } from "../support/core-deps.js";
 import { FakeGit } from "../support/fake-git.js";
 import { makeTempDir } from "../support/providers/file-support.js";
 
@@ -47,6 +48,8 @@ export async function run(
   const lines: string[] = [];
   process.exitCode = undefined;
   const program = buildProgram((line) => lines.push(line), {
+    machine: fakeMachine(),
+    logger: silentLogger(),
     pathEnv: box.env,
     exec,
     git: gitFake,

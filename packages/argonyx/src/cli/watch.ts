@@ -9,11 +9,12 @@ import { resolveProjectProviders } from "../config/providers.js";
 import { readProjectList } from "../config/registry.js";
 import { fileHashLine, settingsRecordText, updateNotice } from "../config/startup.js";
 import { loadUserSettings } from "../config/user-settings.js";
+import type { Machine } from "../core/machine.js";
 import { openStore } from "../db/open.js";
 import type { Store } from "../db/store.js";
 import { FsSource } from "../definitions/sources.js";
 import type { Git } from "../git/types.js";
-import { childLogger, rootLogger } from "../logger.js";
+import type { Logger } from "../logger.js";
 import { dataDir, dbPath, type PathEnv } from "../paths.js";
 import { registerBuiltinProviders } from "../providers/builtin.js";
 import type { ExecFn } from "../providers/registry.js";
@@ -30,6 +31,8 @@ export interface WatchDeps {
   write: (line: string) => void;
   pathEnv: PathEnv;
   git: Git;
+  machine: Machine;
+  logger: Logger;
   exec?: ExecFn;
   openStore?: () => Store;
   builtInDir?: string;
@@ -97,8 +100,8 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
           updateProjectCap(projectCaps, record.project_id, cap);
           const resolved = resolveProjectProviders(record, settings, {
             dataDir: dataDir(env),
-            logger: childLogger({ project_id: record.project_id }),
-            exec: deps.exec ?? nodeExec,
+            logger: deps.logger.child({ project_id: record.project_id }),
+            exec: deps.exec ?? nodeExec({ env: env.env }),
             git: deps.git,
           });
           return resolved.ok ? { ok: true, ...resolved.value } : resolved;
@@ -112,7 +115,8 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
     try {
       const manager = new RunManager({
         store,
-        logger: rootLogger,
+        logger: deps.logger,
+        machine: deps.machine,
         scheduler: new RunScheduler({
           globalCap: user.settings.concurrency.global,
           perProjectCap: (id) =>
@@ -126,10 +130,10 @@ async function watch(options: { once?: boolean }, deps: WatchDeps): Promise<void
         {
           store,
           manager,
-          logger: rootLogger,
+          logger: deps.logger,
           git: deps.git,
           now: () => new Date(),
-          capacity: new CapacityTracker(store, rootLogger),
+          capacity: new CapacityTracker(store, deps.logger),
           swept: new Set(),
           polling: new Map(),
         },

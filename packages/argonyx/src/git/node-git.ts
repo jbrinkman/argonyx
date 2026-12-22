@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { gateEnv } from "../gates/env.js";
-import { runProcess } from "../gates/process.js";
+import { nodeProcessRunner } from "../gates/process.js";
 import { parseStatusPaths, splitNul } from "./status.js";
 import { type Git, GitError, type GitExit, type GitOutcome } from "./types.js";
 
@@ -14,7 +14,8 @@ interface Ran {
 }
 
 /** One git invocation with an argument array and no shell. A non-zero exit is a result. */
-function run(
+function runGit(
+  parent: Readonly<Record<string, string | undefined>>,
   cwd: string,
   args: readonly string[],
   options: { input?: string; env?: Record<string, string> } = {},
@@ -25,7 +26,7 @@ function run(
       [...args],
       {
         cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", ...options.env },
+        env: { ...parent, GIT_TERMINAL_PROMPT: "0", ...options.env },
         timeout: TIMEOUT_MS,
         maxBuffer: MAX_BUFFER,
         encoding: "buffer",
@@ -49,12 +50,13 @@ const outcome = (r: Ran): GitOutcome =>
   r.code === 0 ? { ok: true } : { ok: false, error: r.stderr.trim() };
 const exit = (r: Ran): GitExit => ({ exitCode: r.code, stderr: r.stderr, stdout: text(r) });
 
-async function must(
+async function mustGit(
+  parent: Readonly<Record<string, string | undefined>>,
   cwd: string,
   args: readonly string[],
   options?: { input?: string; env?: Record<string, string> },
 ): Promise<Ran> {
-  const r = await run(cwd, args, options);
+  const r = await runGit(parent, cwd, args, options);
   if (r.code !== 0) throw new GitError(`git ${args[0]} failed: ${r.stderr.trim()}`);
   return r;
 }
@@ -66,8 +68,24 @@ const indexEnv = (indexFile: string | undefined): { env?: Record<string, string>
  * The real `Git`: one command per method, argument arrays, typed results. It holds no logic and
  * is not covered by unit tests; `test-integration/node-git.test.ts` runs the shared Git contract
  * against it on a temporary repository (nightly, on demand, and on pull requests that touch it).
+ * `env` is the parent environment every git command and hook inherits, and `platform` picks the
+ * process rules for commit; the module reads neither from the machine itself.
  */
-export function nodeGit(): Git {
+export function nodeGit(options: {
+  env: Readonly<Record<string, string | undefined>>;
+  platform: NodeJS.Platform;
+}): Git {
+  const parent = options.env;
+  const run = (
+    cwd: string,
+    args: readonly string[],
+    o?: { input?: string; env?: Record<string, string> },
+  ) => runGit(parent, cwd, args, o);
+  const must = (
+    cwd: string,
+    args: readonly string[],
+    o?: { input?: string; env?: Record<string, string> },
+  ) => mustGit(parent, cwd, args, o);
   return {
     async init(dir, branch) {
       return outcome(await run(dir, ["init", "-b", branch]));
@@ -225,7 +243,7 @@ export function nodeGit(): Git {
       return outcome(await run(cwd, ["reset", "-q", "--", path]));
     },
     async commit(cwd, input) {
-      const r = await runProcess({
+      const r = await nodeProcessRunner({ platform: options.platform })({
         file: "git",
         args: [
           "-c",
@@ -239,7 +257,7 @@ export function nodeGit(): Git {
           "-",
         ],
         cwd,
-        env: gateEnv(input.env),
+        env: gateEnv({ ...parent, ...input.env }),
         timeoutMs: input.timeoutMs,
         input: input.message,
         ...(input.killGraceMs !== undefined ? { killGraceMs: input.killGraceMs } : {}),

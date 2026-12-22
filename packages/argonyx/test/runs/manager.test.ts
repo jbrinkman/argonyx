@@ -6,6 +6,7 @@ import { COMMENT_HEADERS, DETAILS_HEADING } from "../../src/actions/comment-shap
 import { sha256 } from "../../src/db/hash.js";
 import { executeRun } from "../../src/engine/interpreter.js";
 import { isEngineComment } from "../../src/runs/projection.js";
+import { worktreeOfRow, worktreeRowPath } from "../../src/runs/worktrees.js";
 import { agentMd } from "../definitions/fixtures.js";
 import { FLOW, makeRig, PAUSING, type Rig, waitFor } from "./rig.js";
 
@@ -105,7 +106,7 @@ test("[run-start] the run row records workflow, route rule, body hash, profile s
     workflow: "flow",
     route_rule: "default",
     branch: `argonyx/arg-${rig.key}-add-export`,
-    worktree_path: join(rig.repo, ".argonyx", "worktrees", `arg-${rig.key}-r1`),
+    worktree_path: join(".argonyx", "worktrees", `arg-${rig.key}-r1`),
   });
   for (const col of [
     "body_hash",
@@ -223,7 +224,7 @@ test("[run-start] setup commands run in order in the new worktree before the eng
   });
   const runId = await started(rig);
   await waitFor(() => rig.scripted.calls.length > 0, "the first agent call");
-  const worktree = rig.store.getRun(runId)?.worktree_path ?? "";
+  const worktree = worktreeOfRow(rig.repo, rig.store.getRun(runId)?.worktree_path ?? "");
   expect(await rig.setupLog(worktree)).toEqual(["one", "two"]);
   const exp = rig.store.exportRun(runId);
   expect(exp?.gate_runs.map((g) => g.name)).toEqual(["setup:one", "setup:two"]);
@@ -251,8 +252,11 @@ test("[run-start] a failing setup command finishes the run failed with setup_fai
   const [comment] = await rig.comments();
   expect(comment).toContain("setup:boom");
   expect(comment).toContain("setup exploded: fail-here");
-  expect(await rig.setupLog(run.worktree_path ?? "")).toEqual(["one", "fail-here"]);
-  expect(existsSync(run.worktree_path ?? "")).toBe(true);
+  expect(await rig.setupLog(worktreeOfRow(rig.repo, run?.worktree_path ?? ""))).toEqual([
+    "one",
+    "fail-here",
+  ]);
+  expect(existsSync(worktreeOfRow(rig.repo, run?.worktree_path ?? ""))).toBe(true);
   expect(await rig.markers()).toEqual(["failed", "trigger"]);
   expect(rig.scripted.calls).toHaveLength(0);
 });
@@ -291,7 +295,7 @@ test("[run-end] an approved resume clears needs-human, sets running, and continu
   });
   const runId = await started(rig);
   await rig.manager.whenIdle();
-  const worktree = rig.store.getRun(runId)?.worktree_path ?? "";
+  const worktree = worktreeOfRow(rig.repo, rig.store.getRun(runId)?.worktree_path ?? "");
   await rig.fx.human.comment(rig.key, "Looks good, ship it.", rig.author);
   const resumed = await rig.manager.resume(rig.project, runId, {
     kind: "approved",
@@ -300,7 +304,7 @@ test("[run-end] an approved resume clears needs-human, sets running, and continu
   expect(resumed).toMatchObject({ ok: true });
   await rig.manager.whenIdle();
   expect(state(rig, runId)).toBe("success");
-  expect(rig.store.getRun(runId)?.worktree_path).toBe(worktree);
+  expect(rig.store.getRun(runId)?.worktree_path).toBe(worktreeRowPath(rig.repo, worktree));
   expect(await rig.markers()).toEqual(["done", "trigger"]);
   const events = rig.store.exportRun(runId)?.events ?? [];
   expect(events.find((e) => e.kind === "approved")?.actor).toBe("alice");
@@ -535,7 +539,9 @@ test("[run-end] a rejected resume ends the run failed with reason rejected and p
   await rig.manager.whenIdle();
   expect(finished(rig, runId)).toMatchObject({ outcome: "failed", reason: "rejected" });
   expect(await rig.markers()).toEqual(["failed", "trigger"]);
-  expect(existsSync(rig.store.getRun(runId)?.worktree_path ?? "")).toBe(true);
+  expect(existsSync(worktreeOfRow(rig.repo, rig.store.getRun(runId)?.worktree_path ?? ""))).toBe(
+    true,
+  );
   expect(rig.store.exportRun(runId)?.events.find((e) => e.kind === "rejected")?.actor).toBe("bob");
 });
 
@@ -570,14 +576,16 @@ test("[run-end] success removes the worktree and keeps the branch; failed keeps 
   const id = await started(ok);
   await ok.manager.whenIdle();
   const run = ok.store.getRun(id);
-  expect(existsSync(run?.worktree_path ?? "")).toBe(false);
+  expect(existsSync(worktreeOfRow(ok.repo, run?.worktree_path ?? ""))).toBe(false);
   expect(ok.git.repoAt(ok.repo).branchSha(run?.branch ?? "never")).toBeDefined();
 
   const bad = await makeRig({ script: { worker: [{ error: "model exploded" }] } });
   const failedId = await started(bad);
   await bad.manager.whenIdle();
   expect(state(bad, failedId)).toBe("failed");
-  expect(existsSync(bad.store.getRun(failedId)?.worktree_path ?? "")).toBe(true);
+  expect(existsSync(worktreeOfRow(bad.repo, bad.store.getRun(failedId)?.worktree_path ?? ""))).toBe(
+    true,
+  );
   expect(await bad.markers()).toEqual(["failed", "trigger"]);
   const [comment] = await bad.comments();
   expect(comment).toContain(failedId);
@@ -630,7 +638,7 @@ test("[run-start] a later run of the same issue gets the -r2 branch, a fresh wor
   const run = rig.store.getRun(second.runId);
   expect(run).toMatchObject({ run_seq: 2, previous_run_id: first });
   expect(run?.branch).toBe(`argonyx/arg-${rig.key}-add-export-r2`);
-  expect(run?.worktree_path).toBe(join(rig.repo, ".argonyx", "worktrees", `arg-${rig.key}-r2`));
+  expect(run?.worktree_path).toBe(join(".argonyx", "worktrees", `arg-${rig.key}-r2`));
   // The stale `failed` marker from the first run is cleared when the second starts.
   expect(await rig.markers()).toEqual(["done", "trigger"]);
 });

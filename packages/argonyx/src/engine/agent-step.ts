@@ -1,5 +1,4 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentRunResult, AgentRunSpec, ThinkingLevel } from "@argonyx/subagents";
 import type { ResolvedLimit } from "../config/limits.js";
@@ -145,7 +144,7 @@ async function writeSkills(
   agent: AgentDef,
 ): Promise<{ dir?: string; paths: string[]; missing?: string }> {
   if (agent.skills.length === 0) return { paths: [] };
-  const dir = await mkdtemp(join(tmpdir(), "argonyx-skills-"));
+  const dir = await mkdtemp(join(r.deps.tmpDir, "argonyx-skills-"));
   const paths: string[] = [];
   try {
     for (const name of agent.skills) {

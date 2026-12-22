@@ -1,9 +1,9 @@
 import type { Gate } from "../config/project-settings.js";
 import { DEFAULT_GATE_TIMEOUT_SECONDS, PROJECT_SETTINGS_FILE } from "../config/project-settings.js";
+import type { Machine } from "../core/machine.js";
 import type { Guard, GuardInput, GuardVerdict } from "../engine/guards.js";
 import { emitLimitNotice } from "../engine/notices.js";
 import type { RunContext } from "../engine/types.js";
-import type { ProcessRunner } from "../gates/process.js";
 import { type GateRunResult, runGates } from "../gates/runner.js";
 import type { Git } from "../git/types.js";
 
@@ -50,7 +50,7 @@ async function execute(
   input: GuardInput,
   source: GateSource,
   git: Git,
-  exec?: ProcessRunner,
+  machine: Machine,
 ): Promise<GateRunResult[]> {
   const { ctx, deps } = input;
   const results = await runGates({
@@ -61,7 +61,7 @@ async function execute(
     recorder: deps.store,
     stepId: input.stepId,
     signal: ctx.signal,
-    ...(exec ? { exec } : {}),
+    machine,
   });
   results.forEach((r) => {
     if (!r.timedOut) return;
@@ -121,7 +121,7 @@ function emptyList(input: GuardInput, list: GateListName): GuardVerdict {
 }
 
 /** `gates.after_each_task` and `gates.final`: post guards that run the list. */
-export function gateListGuard(list: GateListName, git: Git, exec?: ProcessRunner): Guard {
+export function gateListGuard(list: GateListName, git: Git, machine: Machine): Guard {
   return {
     name: `gates.${list}`,
     async evaluate(input) {
@@ -131,7 +131,7 @@ export function gateListGuard(list: GateListName, git: Git, exec?: ProcessRunner
       }
       const source = listSource(input, list);
       if (source.gates.length === 0) return emptyList(input, list);
-      return verdictOf(await execute(input, source, git, exec));
+      return verdictOf(await execute(input, source, git, machine));
     },
   };
 }
@@ -140,13 +140,13 @@ export function gateListGuard(list: GateListName, git: Git, exec?: ProcessRunner
 const stored = new WeakMap<RunContext, Map<string, GateRunResult[]>>();
 
 /** Pre guard: runs the list, stores the results, and shows them to the agent. */
-export function gatesRunGuard(list: GateListName, git: Git, exec?: ProcessRunner): Guard {
+export function gatesRunGuard(list: GateListName, git: Git, machine: Machine): Guard {
   return {
     name: `gates_run:${list}`,
     async evaluate(input) {
       const source = listSource(input, list);
       if (source.gates.length === 0) return emptyList(input, list);
-      const results = await execute(input, source, git, exec);
+      const results = await execute(input, source, git, machine);
       const byStep = stored.get(input.ctx) ?? new Map<string, GateRunResult[]>();
       stored.set(input.ctx, byStep);
       byStep.set(input.stepId, results);
@@ -192,7 +192,7 @@ export function gatesVerifyGuard(list: GateListName): Guard {
 export function commandGuard(
   command: { name: string; run: string; shell?: string; whenChanged?: string[] },
   git: Git,
-  exec?: ProcessRunner,
+  machine: Machine,
 ): Guard {
   const gate: Gate = {
     name: command.name,
@@ -210,7 +210,7 @@ export function commandGuard(
           `a workflow command has no timeout setting; declare it as a gate with timeout_seconds in ${PROJECT_SETTINGS_FILE}`,
         ],
       };
-      return verdictOf(await execute(input, source, git, exec));
+      return verdictOf(await execute(input, source, git, machine));
     },
   };
 }

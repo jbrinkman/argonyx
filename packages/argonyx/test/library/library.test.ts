@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import { buildProgram } from "../../src/cli/main.js";
 import { KNOWN_TOOLS } from "../../src/definitions/index.js";
-import { fakePathEnv } from "../support/core-deps.js";
+import { fakeMachine, fakePathEnv, silentLogger } from "../support/core-deps.js";
 import { FakeGit } from "../support/fake-git.js";
 import { AGENT_NAMES, LIBRARY_DIR, loadLibrary, validateWithRealNames } from "./support.js";
 
@@ -165,6 +165,8 @@ describe("built-in library files (spec 16 R1, R2, R3)", () => {
   it("[library-files] argonyx validate exits 0 for the library alone", async () => {
     const lines: string[] = [];
     const program = buildProgram((line) => lines.push(line), {
+      machine: fakeMachine(),
+      logger: silentLogger(),
       git: new FakeGit(),
       pathEnv: fakePathEnv("/argonyx-fake"),
       builtInDir: LIBRARY_DIR,

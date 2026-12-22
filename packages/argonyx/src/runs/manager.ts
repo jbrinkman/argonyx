@@ -4,6 +4,7 @@ import type { ModelRuntime, runAgent, StructuredLogger } from "@argonyx/subagent
 import { composeComment, failureComment } from "../actions/comment-shape.js";
 import { createActionRegistry } from "../actions/registry.js";
 import { type ResolvedProfile, resolveProfile, snapshotProfile } from "../config/profiles.js";
+import type { Machine } from "../core/machine.js";
 import { sha256 } from "../db/hash.js";
 import { redact } from "../db/redact.js";
 import type { Store } from "../db/store.js";
@@ -12,7 +13,6 @@ import type { DefinitionSet } from "../definitions/index.js";
 import { executeRun, resumeRun } from "../engine/interpreter.js";
 import type { ActionRegistry } from "../engine/registries.js";
 import type { EngineDeps, RunOutcome as EngineOutcome, RunContext } from "../engine/types.js";
-import type { ProcessRunner } from "../gates/process.js";
 import { runGates } from "../gates/runner.js";
 import type { Git } from "../git/types.js";
 import { renderFinalFindings } from "../plan/findings.js";
@@ -35,7 +35,13 @@ import type { RunScheduler } from "./scheduler.js";
 import { slugify } from "./slug.js";
 import { type SweepReport, sweepRuns } from "./sweep.js";
 import type { Admission, ProjectRuntime, SettledOutcome } from "./types.js";
-import { createWorktree, planWorktree, removeWorktree } from "./worktrees.js";
+import {
+  createWorktree,
+  planWorktree,
+  removeWorktree,
+  worktreeOfRow,
+  worktreeRowPath,
+} from "./worktrees.js";
 
 export interface ManagerDeps {
   store: Store;
@@ -43,8 +49,8 @@ export interface ManagerDeps {
   scheduler: RunScheduler;
   runAgent: typeof runAgent;
   git: Git;
-  /** Starts setup commands. Default: a real process. */
-  exec?: ProcessRunner;
+  /** The environment, platform, scratch directory and process runner every run uses. */
+  machine: Machine;
   /**
    * Replaces the delivery action registry. Default: `createActionRegistry`, built per run from
    * the run's own project, branch and issue (tests inject fakes here).
@@ -167,7 +173,7 @@ export class RunManager {
   private readonly deps: ManagerDeps;
   private readonly store: Store;
   private readonly git: Git;
-  private readonly exec: ProcessRunner | undefined;
+  private readonly machine: Machine;
   private readonly active = new Map<string, ActiveRun>();
   private readonly projects = new Map<string, ProjectRuntime>();
   private readonly listeners: Array<(runId: string, outcome: SettledOutcome) => void> = [];
@@ -176,7 +182,7 @@ export class RunManager {
     this.deps = deps;
     this.store = deps.store;
     this.git = deps.git;
-    this.exec = deps.exec;
+    this.machine = deps.machine;
   }
 
   onSettled(listener: (runId: string, outcome: SettledOutcome) => void): void {
@@ -305,7 +311,7 @@ export class RunManager {
       settingsHash: store.putPayload(project.settingsRecord, "settings"),
       definitionCommitSha: plan.baseSha,
       branch: plan.branch,
-      worktreePath: plan.path,
+      worktreePath: worktreeRowPath(project.repoPath, plan.path),
     });
     if (!created.ok) return { ok: false, reason: "active_run_exists" };
     deps.logger.info(
@@ -503,7 +509,7 @@ export class RunManager {
       recorder: store,
       stepId,
       signal: active.controller.signal,
-      ...(this.exec ? { exec: this.exec } : {}),
+      machine: this.machine,
     });
     const failed = results.find((r) => !r.passed);
     if (!failed) {
@@ -582,7 +588,7 @@ export class RunManager {
       now: this.deps.now ?? (() => new Date()),
       newId: this.deps.newId ?? randomUUID,
       git: this.git,
-      exec: this.exec,
+      machine: this.machine,
     });
     const ctx: RunContext = {
       runId: active.runId,
@@ -974,7 +980,7 @@ export class RunManager {
     if (store.getRunState(runId) !== "paused") {
       return { ok: false, reason: "not_paused", detail: `run ${runId} is not paused` };
     }
-    const worktreePath = run.worktree_path ?? "";
+    const worktreePath = worktreeOfRow(project.repoPath, run.worktree_path ?? "");
     if (worktreePath === "" || !existsSync(worktreePath)) {
       return { ok: false, reason: "worktree_missing", detail: worktreePath };
     }
@@ -1181,7 +1187,7 @@ export class RunManager {
       runId: run.run_id,
       project,
       issueRef: run.issue_ref,
-      worktreePath: run.worktree_path ?? "",
+      worktreePath: worktreeOfRow(project.repoPath, run.worktree_path ?? ""),
       branch: run.branch ?? "",
       controller: new AbortController(),
       shutdown: false,

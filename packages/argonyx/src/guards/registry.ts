@@ -1,5 +1,5 @@
+import type { Machine } from "../core/machine.js";
 import type { Guard, GuardEntry, GuardRegistry } from "../engine/guards.js";
-import type { ProcessRunner } from "../gates/process.js";
 import type { Git } from "../git/types.js";
 import {
   commandGuard,
@@ -16,8 +16,8 @@ import { scopeGuard } from "./scope.js";
 
 export interface GuardRegistryOptions {
   git: Git;
-  /** Starts gate commands. Default: a real process. */
-  exec?: ProcessRunner;
+  /** The environment and process runner gate commands run with. */
+  machine: Machine;
   /** Guards other specs add by name (spec 11 adds `issue_body`). */
   extra?: Readonly<Record<string, Guard>>;
 }
@@ -25,11 +25,11 @@ export interface GuardRegistryOptions {
 /** Resolves the MVP guard names and command objects; anything else is `undefined`. */
 export function createGuardRegistry(options: GuardRegistryOptions): GuardRegistry {
   const { git } = options;
-  const { exec } = options;
+  const { machine } = options;
   const extra = options.extra ?? {};
   return {
     resolve(entry: GuardEntry): Guard | undefined {
-      if (typeof entry !== "string") return commandGuard(entry.command, git, exec);
+      if (typeof entry !== "string") return commandGuard(entry.command, git, machine);
       switch (entry) {
         case "schema":
           return schemaGuard;
@@ -40,12 +40,12 @@ export function createGuardRegistry(options: GuardRegistryOptions): GuardRegistr
         case "pr_changes":
           return prChangesGuard(git);
         case "gates.after_each_task":
-          return gateListGuard("after_each_task", git, exec);
+          return gateListGuard("after_each_task", git, machine);
         case "gates.final":
-          return gateListGuard("final", git, exec);
+          return gateListGuard("final", git, machine);
       }
       for (const [prefix, make] of [
-        ["gates_run:", (l: Parameters<typeof gatesRunGuard>[0]) => gatesRunGuard(l, git, exec)],
+        ["gates_run:", (l: Parameters<typeof gatesRunGuard>[0]) => gatesRunGuard(l, git, machine)],
         ["gates_verify:", gatesVerifyGuard],
       ] as const) {
         if (entry.startsWith(prefix)) {
