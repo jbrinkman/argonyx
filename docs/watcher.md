@@ -7,6 +7,8 @@ argonyx watch          # run until SIGINT or SIGTERM
 argonyx watch --once   # poll every project once, wait for the runs it started, exit
 ```
 
+The watch logic lives in core (`createCore(...).watch` in `packages/argonyx/src/core/create-core.ts`). The CLI (`argonyx watch`, in `src/cli/watch.ts`) only parses arguments, installs signal handlers, prints the notices core emits, and maps the outcome to an exit code. Core never prints. See `docs/core-boundary.md`.
+
 Only one watcher runs per installation. It takes a lock file (`watch.lock`) in the data directory; a second watcher exits with a message naming the holder. A lock that its owner stopped refreshing (a crash) is taken over after about ten seconds. A second SIGINT or SIGTERM while shutting down exits immediately.
 
 ## Settings and definitions are read once
